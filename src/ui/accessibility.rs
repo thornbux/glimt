@@ -128,8 +128,7 @@ pub(crate) fn speak_notice(ui: &egui::Ui, area: egui::Rect, notice: &crate::view
 
 #[cfg(test)]
 mod tests {
-    use crate::support::test_support::app_on;
-    use crate::support::test_support::temp_dir;
+    use crate::support::test_support::{app_on, temp_dir};
     use eframe::egui;
 
     /// Risk: the place is read out as "– of 3".

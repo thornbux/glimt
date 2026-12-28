@@ -249,39 +249,27 @@ mod tests {
         assert!(!app.viewing.is_cropping());
     }
 
-    /// The Enter that opens an image from the grid never saves a part chosen before.
+    /// Also when Esc (or Q) goes back to it. Risk: the Enter that opens an image from the grid
+    /// saves a part chosen before.
     #[test]
     fn the_grid_ends_a_crop() {
         let dir = temp_dir();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
-        let crop = super::Crop {
-            path: dir.join("a.png"),
-            copy_as: app.shown_copy(),
-            anchor: egui::Pos2::ZERO,
-            part: None,
+        let start_crop = |app: &mut crate::App| {
+            app.viewing.start_crop(super::Crop {
+                path: dir.join("a.png"),
+                copy_as: app.shown_copy(),
+                anchor: egui::Pos2::ZERO,
+                part: None,
+            });
         };
-        app.viewing.start_crop(crop);
+        start_crop(&mut app);
         app.run(&ctx, actions::Action::ImageAreaGrid);
         assert!(!app.viewing.is_cropping());
         // Crop chosen in the grid opens the image.
         app.start_crop();
         assert!(app.panel.is_area_grid_on() && !app.panel.is_area_grid_shown());
-    }
-
-    /// Esc (or Q) back to the grid ends a crop, so that the next Enter there does not save it.
-    #[test]
-    fn going_back_to_the_grid_ends_a_crop() {
-        let dir = temp_dir();
-        let (mut app, ctx) = crate::support::test_support::app_on(&dir);
-        app.run(&ctx, actions::Action::ImageAreaGrid);
-        app.panel.open_from_grid();
-        let crop = super::Crop {
-            path: dir.join("a.png"),
-            copy_as: app.shown_copy(),
-            anchor: egui::Pos2::ZERO,
-            part: None,
-        };
-        app.viewing.start_crop(crop);
+        start_crop(&mut app);
         app.run(&ctx, actions::Action::LeaveFullScreen);
         assert!(app.panel.is_area_grid_shown() && !app.viewing.is_cropping());
     }

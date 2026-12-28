@@ -2258,14 +2258,19 @@ pub fn color_image(img: image::DynamicImage) -> egui::ColorImage {
 #[cfg(test)]
 mod tests {
     use crate::files::external;
+    use crate::images::colour;
     use crate::images::save;
     use crate::metadata::exif;
+    use crate::model::listing;
+    use crate::support::format;
     use crate::support::lang;
     use crate::support::test_support::{SimulatedShare, broken, change_shared_settings, temp_dir};
-    use crate::support::threads::lock_even_if_poisoned;
+    use crate::support::threads;
     use std::ffi::OsString;
     use std::fs;
+    use std::io;
     use std::thread;
+    use threads::lock_even_if_poisoned;
     /// Two that each need 60 % of it run one after the other, never together, while small decodes
     /// go through at once beside a large one that runs. One larger than the whole budget is refused
     /// rather than waiting.
@@ -2278,7 +2283,7 @@ mod tests {
         let (running, most) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
         let start_large = |job| {
             let (budget, running, most) = (budget.clone(), running.clone(), most.clone());
-            crate::support::threads::spawn_in_a_test(move || {
+            threads::spawn_in_a_test(move || {
                 budget.take(job, 600, false).unwrap();
                 most.fetch_max(running.fetch_add(1, SeqCst) + 1, SeqCst);
                 thread::sleep(Duration::from_millis(300));
@@ -2291,7 +2296,7 @@ mod tests {
         // One large decode holds 600 now. Thirty small ones of 10 still pass without waiting.
         let (done, small_done) = mpsc::channel();
         let small = budget.clone();
-        crate::support::threads::spawn_in_a_test(move || {
+        threads::spawn_in_a_test(move || {
             for _ in 0..30 {
                 small.take(3, 10, false).unwrap();
                 small.give_back(3);
@@ -2319,7 +2324,7 @@ mod tests {
         let taken = Arc::new(Mutex::new(Vec::new()));
         let start = |name: &'static str, bytes: u64, goes_first: bool| {
             let (budget, taken) = (budget.clone(), taken.clone());
-            let thread = crate::support::threads::spawn_in_a_test(move || {
+            let thread = threads::spawn_in_a_test(move || {
                 budget.take(bytes, bytes, goes_first).unwrap();
                 lock_even_if_poisoned(&taken).push(name);
             });
@@ -2351,7 +2356,7 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         // The decode runs in a thread of its own, with the budget this test holds whole.
         let held = super::budget();
-        crate::support::threads::spawn_in_a_test(move || {
+        threads::spawn_in_a_test(move || {
             super::TEST_BUDGET.set(Some(held));
             let logo = include_bytes!("../../assets/glimt-256.png");
             tx.send(super::decode_glimts_own_image(logo).is_ok())
@@ -2368,8 +2373,7 @@ mod tests {
         let whole = super::reserve_from_budget(super::DECODE_BUDGET).unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
         let other_test = move || tx.send(super::reserve_from_budget(1).is_ok());
-        crate::support::threads::named_thread_in_a_test("other::tests::decodes", other_test)
-            .unwrap();
+        threads::named_thread_in_a_test("other::tests::decodes", other_test).unwrap();
         let taken = rx.recv_timeout(std::time::Duration::from_secs(2));
         drop(whole);
         assert_eq!(
@@ -2383,7 +2387,7 @@ mod tests {
     #[test]
     fn a_reservation_outside_a_job_never_waits_for_itself() {
         let (tx, rx) = std::sync::mpsc::channel();
-        crate::support::threads::spawn_in_a_test(move || {
+        threads::spawn_in_a_test(move || {
             super::TEST_BUDGET.set(Some(super::own_budget()));
             let first = super::reserve_from_budget(super::DECODE_BUDGET / 2 + 1).unwrap();
             let second = super::reserve_from_budget(super::DECODE_BUDGET / 2 + 2).unwrap();
@@ -2407,7 +2411,7 @@ mod tests {
         let budget = super::budget();
         let (taken, stuck_holds) = mpsc::channel();
         let (wake, stuck) = mpsc::channel::<()>();
-        let stuck_one = crate::support::threads::spawn_in_a_test(move || {
+        let stuck_one = threads::spawn_in_a_test(move || {
             super::TEST_BUDGET.set(Some(budget));
             let held = super::reserve_from_budget(total).unwrap();
             taken.send(()).unwrap();
@@ -2416,7 +2420,7 @@ mod tests {
         });
         stuck_holds.recv().unwrap();
         let (done, waited) = mpsc::channel();
-        let waiting = crate::support::threads::spawn_in_a_test(move || {
+        let waiting = threads::spawn_in_a_test(move || {
             super::TEST_BUDGET.set(Some(budget));
             let held = super::reserve_from_budget(total / 2).unwrap();
             done.send(()).unwrap();
@@ -2441,7 +2445,7 @@ mod tests {
         let (taken, slow_holds) = mpsc::channel();
         let (done, waited) = mpsc::channel();
         let done_too = done.clone();
-        let slow_one = crate::support::threads::spawn_in_a_test(move || {
+        let slow_one = threads::spawn_in_a_test(move || {
             super::TEST_BUDGET.set(Some(budget));
             let held = super::reserve_from_budget(total).unwrap();
             taken.send(()).unwrap();
@@ -2453,7 +2457,7 @@ mod tests {
             drop(held);
         });
         slow_holds.recv().unwrap();
-        let waiting = crate::support::threads::spawn_in_a_test(move || {
+        let waiting = threads::spawn_in_a_test(move || {
             super::TEST_BUDGET.set(Some(budget));
             let held = super::reserve_from_budget(total / 2).unwrap();
             done_too.send("waiting").unwrap();
@@ -2483,7 +2487,7 @@ mod tests {
         let stop = Arc::new(AtomicBool::new(false));
         let (taken, slow_holds) = mpsc::channel();
         let stop_spinning = stop.clone();
-        let slow_one = crate::support::threads::spawn_in_a_test(move || {
+        let slow_one = threads::spawn_in_a_test(move || {
             super::TEST_BUDGET.set(Some(budget));
             let held = super::reserve_from_budget(total).unwrap();
             taken.send(()).unwrap();
@@ -2502,7 +2506,7 @@ mod tests {
             }
             done_tx.send(job).unwrap();
         };
-        crate::support::threads::spawn_worker_pool(1, stuck_after, rx, |_| {}, |_| None, work);
+        threads::spawn_worker_pool(1, stuck_after, rx, |_| {}, |_| None, work);
         jobs.send(PathBuf::from("/folder/waits.jpg")).unwrap();
         jobs.send(PathBuf::from("/folder/next.jpg")).unwrap();
         let while_waiting = done.recv_timeout(stuck_after * 5);
@@ -2531,7 +2535,7 @@ mod tests {
         let stop = Arc::new(AtomicBool::new(false));
         let stop_spinning = stop.clone();
         let (taken, endless_holds) = mpsc::channel();
-        let endless = crate::support::threads::spawn_in_a_test(move || {
+        let endless = threads::spawn_in_a_test(move || {
             super::TEST_BUDGET.set(Some(budget));
             let held = super::reserve_from_budget(total).unwrap();
             taken.send(()).unwrap();
@@ -2542,13 +2546,13 @@ mod tests {
         });
         endless_holds.recv().unwrap();
         let (done, went_on) = mpsc::channel();
-        let waiting = crate::support::threads::spawn_in_a_test(move || {
+        let waiting = threads::spawn_in_a_test(move || {
             super::TEST_BUDGET.set(Some(budget));
             let held = super::reserve_from_budget(total / 2).unwrap();
             done.send(()).unwrap();
             drop(held);
         });
-        let ceiling = super::HELD_TOO_LONG * crate::support::threads::Progress::CEILING;
+        let ceiling = super::HELD_TOO_LONG * threads::Progress::CEILING;
         let got_room = went_on.recv_timeout(ceiling * 2);
         stop.store(true, Ordering::SeqCst);
         endless.join().unwrap();
@@ -2587,11 +2591,7 @@ mod tests {
         let file = dir.join("padded.jpg");
         let mut jpeg = Vec::new();
         let img = image::RgbImage::from_fn(64, 64, |x, y| image::Rgb([x as u8, y as u8, 7]));
-        (img.write_to(
-            &mut std::io::Cursor::new(&mut jpeg),
-            image::ImageFormat::Jpeg,
-        ))
-        .unwrap();
+        (img.write_to(&mut io::Cursor::new(&mut jpeg), image::ImageFormat::Jpeg)).unwrap();
         jpeg.extend(vec![0; 4 << 20]);
         fs::write(&file, &jpeg).unwrap();
         let read = jpeg.len() as u64;
@@ -2623,7 +2623,7 @@ mod tests {
         // Another decode holds half, until it is told to let go.
         let (taken, other_holds) = mpsc::channel();
         let (let_go, told) = mpsc::channel::<()>();
-        crate::support::threads::spawn_in_a_test(move || {
+        threads::spawn_in_a_test(move || {
             super::TEST_BUDGET.set(Some(budget));
             let held = super::reserve_from_budget(total / 2).unwrap();
             taken.send(()).unwrap();
@@ -2633,13 +2633,13 @@ mod tests {
         other_holds.recv().unwrap();
         // A third asks for half and waits in line, with a tenth free.
         let in_line = order.clone();
-        let third = crate::support::threads::spawn_in_a_test(move || {
+        let third = threads::spawn_in_a_test(move || {
             super::TEST_BUDGET.set(Some(budget));
             let _held = super::reserve_from_budget(total / 2).unwrap();
             lock_even_if_poisoned(&in_line).push("asked first");
         });
         thread::sleep(Duration::from_millis(100));
-        crate::support::threads::spawn_in_a_test(move || {
+        threads::spawn_in_a_test(move || {
             thread::sleep(Duration::from_millis(200));
             let_go.send(()).unwrap();
         });
@@ -2685,10 +2685,8 @@ mod tests {
         let dir = temp_dir();
         let (file, named_png) = (dir.join("a.jpg"), dir.join("b.png"));
         let mut jpeg = Vec::new();
-        (image::RgbImage::new(8, 8).write_to(
-            &mut std::io::Cursor::new(&mut jpeg),
-            image::ImageFormat::Jpeg,
-        ))
+        (image::RgbImage::new(8, 8)
+            .write_to(&mut io::Cursor::new(&mut jpeg), image::ImageFormat::Jpeg))
         .unwrap();
         fs::write(&file, &jpeg).unwrap();
         fs::write(&named_png, &jpeg).unwrap();
@@ -2697,15 +2695,13 @@ mod tests {
         let length = jpeg.len() as u64;
         assert!(super::read_limited(&file).is_err());
         assert!(super::image_reader(&named_png).is_err());
-        assert!(
-            super::from_decoder(JpegDecoder::new(std::io::Cursor::new(&jpeg)).unwrap()).is_err()
-        );
+        assert!(super::from_decoder(JpegDecoder::new(io::Cursor::new(&jpeg)).unwrap()).is_err());
         {
             let _job = super::start_decode_job();
             let bytes = super::read_limited(&file).unwrap();
             assert!(super::JOB_HOLDS.get().unwrap() >= length);
             let uncounted = jpeg.repeat(2);
-            let over = JpegDecoder::new(std::io::Cursor::new(&uncounted)).unwrap();
+            let over = JpegDecoder::new(io::Cursor::new(&uncounted)).unwrap();
             assert!(super::from_decoder(over).is_err());
             assert!(super::from_memory(&uncounted).is_err());
             assert_eq!(super::from_memory(&bytes).unwrap().width(), 8);
@@ -2736,7 +2732,7 @@ mod tests {
     fn read_limited_refuses_what_is_no_file() {
         // What is no file is refused, a pipe without blocking on it.
         let refused = super::read_limited("/dev/zero").unwrap_err();
-        assert_eq!(refused.kind(), std::io::ErrorKind::InvalidInput);
+        assert_eq!(refused.kind(), io::ErrorKind::InvalidInput);
         let dir = temp_dir();
         let fifo = dir.join("fifo");
         assert!(
@@ -2747,7 +2743,7 @@ mod tests {
                 .success()
         );
         let refused = super::read_limited(&fifo).unwrap_err();
-        assert_eq!(refused.kind(), std::io::ErrorKind::InvalidInput);
+        assert_eq!(refused.kind(), io::ErrorKind::InvalidInput);
         // Not through the image crate either, because a collection can name a pipe x.png.
         let fifo_png = fifo.with_extension("png");
         fs::rename(&fifo, &fifo_png).unwrap();
@@ -2768,10 +2764,7 @@ mod tests {
     fn survives_broken_jpegs() {
         let mut jpeg = Vec::new();
         image::RgbImage::new(16, 8)
-            .write_to(
-                &mut std::io::Cursor::new(&mut jpeg),
-                image::ImageFormat::Jpeg,
-            )
+            .write_to(&mut io::Cursor::new(&mut jpeg), image::ImageFormat::Jpeg)
             .unwrap();
         for bytes in broken(&jpeg) {
             let _ = super::scaled(&counted(bytes), [8, 8], true, None);
@@ -2782,14 +2775,11 @@ mod tests {
     #[test]
     fn survives_broken_tiffs_icos_and_bmps() {
         use super::DecodeFailure::OfTheFile;
-        use crate::support::format::ShownText;
+        use format::ShownText;
         let dir = temp_dir();
         let mut tiff = Vec::new();
         image::RgbImage::new(16, 8)
-            .write_to(
-                &mut std::io::Cursor::new(&mut tiff),
-                image::ImageFormat::Tiff,
-            )
+            .write_to(&mut io::Cursor::new(&mut tiff), image::ImageFormat::Tiff)
             .unwrap();
         let file = dir.join("a.tif");
         for bytes in broken(&tiff) {
@@ -2807,7 +2797,7 @@ mod tests {
         let file = dir.join("a.bmp");
         let mut bmp = Vec::new();
         image::RgbImage::new(16, 8)
-            .write_to(&mut std::io::Cursor::new(&mut bmp), image::ImageFormat::Bmp)
+            .write_to(&mut io::Cursor::new(&mut bmp), image::ImageFormat::Bmp)
             .unwrap();
         for bytes in broken(&bmp) {
             fs::write(&file, &bytes).unwrap();
@@ -2983,7 +2973,7 @@ mod tests {
     /// Risk: an iPhone's Display P3 photo is taken for sRGB.
     #[test]
     fn a_heif_photo_keeps_its_profile() {
-        use crate::images::colour::ADOBE_RGB;
+        use colour::ADOBE_RGB;
         let dir = temp_dir();
         let colr = |kind: &[u8], body: &[u8]| {
             let size = (12 + body.len()) as u32;
@@ -3027,7 +3017,7 @@ mod tests {
     /// When it is shown, copied and exported, as the first page does.
     #[test]
     fn a_later_page_keeps_its_profile() {
-        use crate::images::colour::ADOBE_RGB;
+        use colour::ADOBE_RGB;
         use image::ImageDecoder;
         use tiff::encoder::colortype::{Gray8, RGB8};
         let dir = temp_dir();
@@ -3068,7 +3058,7 @@ mod tests {
             strip: false,
         };
         let (png, _) = save::copy_bytes(&path, &how).unwrap();
-        let copy = image::ImageReader::new(std::io::Cursor::new(png.bytes)).with_guessed_format();
+        let copy = image::ImageReader::new(io::Cursor::new(png.bytes)).with_guessed_format();
         let mut copy = copy.unwrap().into_decoder().unwrap();
         assert!(copy.icc_profile().unwrap().is_some());
     }
@@ -3185,7 +3175,7 @@ mod tests {
             let (_, icc) = super::load_icc(&file, rotate).unwrap();
             assert!(icc.as_ref() == Some(&*super::ADOBE_RGB), "rotate {rotate}");
         }
-        let named = crate::images::colour::colour_source(&file);
+        let named = colour::colour_source(&file);
         assert!(named.contains("Adobe RGB"), "{named}");
     }
 
@@ -3273,10 +3263,7 @@ mod tests {
         for grey in [0, 255] {
             let mut jpeg = Vec::new();
             image::RgbImage::from_pixel(2048, 2048, image::Rgb([grey; 3]))
-                .write_to(
-                    &mut std::io::Cursor::new(&mut jpeg),
-                    image::ImageFormat::Jpeg,
-                )
+                .write_to(&mut io::Cursor::new(&mut jpeg), image::ImageFormat::Jpeg)
                 .unwrap();
             let bytes = jpeg.len() as u64;
             assert!(
@@ -3538,11 +3525,7 @@ mod tests {
         let dir = temp_dir();
         let mut jpeg = Vec::new();
         let img = image::RgbImage::from_fn(300, 200, |x, y| image::Rgb([x as u8, y as u8, 7]));
-        (img.write_to(
-            &mut std::io::Cursor::new(&mut jpeg),
-            image::ImageFormat::Jpeg,
-        ))
-        .unwrap();
+        (img.write_to(&mut io::Cursor::new(&mut jpeg), image::ImageFormat::Jpeg)).unwrap();
         fs::write(dir.join("whole.jpg"), &jpeg).unwrap();
         fs::write(dir.join("cut.jpg"), &jpeg[..jpeg.len() * 2 / 3]).unwrap();
         // A motion photo has a video after the JPEG's end, longer than 64 KB and without FF D9.
@@ -3564,22 +3547,19 @@ mod tests {
         use super::DecodeFailure::{NotOfTheFile, OfTheFile, TooLarge};
         use super::{DecodeError, told_by_program};
         use image::error::{DecodingError, ImageFormatHint, LimitError, LimitErrorKind};
-        let why = |e: std::io::Error| DecodeError::from(e).why;
-        assert_eq!(why(std::io::Error::from_raw_os_error(5)), NotOfTheFile);
+        let why = |e: io::Error| DecodeError::from(e).why;
+        assert_eq!(why(io::Error::from_raw_os_error(5)), NotOfTheFile);
         assert_eq!(why(super::file_too_large()), TooLarge);
-        assert_eq!(why(std::io::ErrorKind::UnexpectedEof.into()), OfTheFile);
+        assert_eq!(why(io::ErrorKind::UnexpectedEof.into()), OfTheFile);
         // A failed decode passed on inside an I/O error keeps its reason.
-        assert_eq!(
-            why(std::io::Error::other(super::not_counted())),
-            NotOfTheFile
-        );
+        assert_eq!(why(io::Error::other(super::not_counted())), NotOfTheFile);
         let image_why = |e: image::ImageError| DecodeError::from(e).why;
         let limit = LimitError::from_kind(LimitErrorKind::InsufficientMemory);
         assert_eq!(image_why(image::ImageError::Limits(limit)), TooLarge);
-        let away = std::io::Error::from_raw_os_error(5);
+        let away = io::Error::from_raw_os_error(5);
         assert_eq!(image_why(image::ImageError::IoError(away)), NotOfTheFile);
         // jxl-oxide hands on a failed read among the causes of a decoding error.
-        let away = std::io::Error::from_raw_os_error(5);
+        let away = io::Error::from_raw_os_error(5);
         let read_failed = DecodingError::new(ImageFormatHint::Unknown, away);
         assert_eq!(
             image_why(image::ImageError::Decoding(read_failed)),
@@ -3629,22 +3609,22 @@ mod tests {
         use std::io::{Read, Seek};
         /// A file whose reads past `cut` fail with EIO when `fails`, or end there when not.
         struct CutAt {
-            data: std::io::Cursor<Vec<u8>>,
+            data: io::Cursor<Vec<u8>>,
             cut: u64,
             fails: bool,
         }
         impl Read for CutAt {
-            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
                 let room = (self.cut.saturating_sub(self.data.position()) as usize).min(buf.len());
                 match (room, self.fails) {
-                    (0, true) => Err(std::io::Error::from_raw_os_error(libc::EIO)),
+                    (0, true) => Err(io::Error::from_raw_os_error(libc::EIO)),
                     (0, false) => Ok(0),
                     _ => self.data.read(&mut buf[..room]),
                 }
             }
         }
         impl Seek for CutAt {
-            fn seek(&mut self, to: std::io::SeekFrom) -> std::io::Result<u64> {
+            fn seek(&mut self, to: io::SeekFrom) -> io::Result<u64> {
                 self.data.seek(to)
             }
         }
@@ -3652,17 +3632,17 @@ mod tests {
         let picture = image::RgbImage::from_fn(64, 64, rgb);
         // Decodes the picture in `format` through an `ImageFile`, cut at half when `is_cut`.
         let decode = |format: image::ImageFormat, is_cut: bool, fails: bool| {
-            let mut bytes = std::io::Cursor::new(Vec::new());
+            let mut bytes = io::Cursor::new(Vec::new());
             picture.write_to(&mut bytes, format).unwrap();
             let data = bytes.into_inner();
             let length = data.len() as u64;
             let file = CutAt {
-                data: std::io::Cursor::new(data),
+                data: io::Cursor::new(data),
                 cut: if is_cut { length / 2 } else { length },
                 fails,
             };
             let _job = super::start_decode_job();
-            let reader = std::io::BufReader::new(super::ImageFile {
+            let reader = io::BufReader::new(super::ImageFile {
                 reader: file,
                 length,
             });
@@ -3709,7 +3689,7 @@ mod tests {
     #[test]
     fn a_fallback_whose_read_failed_says_nothing_about_the_file() {
         use super::{DecodeError, DecodeFailure};
-        use crate::support::format::ShownText;
+        use format::ShownText;
         let refused = || DecodeError::new(DecodeFailure::OfTheFile, ShownText::untranslated("a"));
         let not_read =
             || DecodeError::new(DecodeFailure::NotOfTheFile, ShownText::untranslated("b"));
@@ -3765,13 +3745,13 @@ mod tests {
         (TiffEncoder::new(file).unwrap())
             .write_image::<colortype::Gray32Float>(60, 30, &floats)
             .unwrap();
-        let types = crate::model::listing::Types {
+        let types = listing::Types {
             images: true,
             raw: false,
             videos: false,
             hidden: false,
         };
-        let (_, images) = crate::model::listing::list_folder(&dir, types).unwrap();
+        let (_, images) = listing::list_folder(&dir, types).unwrap();
         let images: Vec<_> = images.into_iter().map(|f| f.0).collect();
         assert_eq!(
             images,
@@ -3829,19 +3809,19 @@ mod tests {
         fs::create_dir_all(dir.join("sub")).unwrap();
         fs::create_dir_all(dir.join(".hidden")).unwrap();
         fs::write(dir.join(".b.png"), "").unwrap();
-        let mut all = crate::model::listing::Types {
+        let mut all = listing::Types {
             images: true,
             raw: true,
             videos: true,
             hidden: false,
         };
-        let (dirs, images) = crate::model::listing::list_folder(&dir, all).unwrap();
+        let (dirs, images) = listing::list_folder(&dir, all).unwrap();
         let images: Vec<_> = images.into_iter().map(|f| f.0).collect();
         assert_eq!(images, vec![OsString::from("a.png")]);
         assert_eq!(dirs, vec![dir.join("sub")]);
         // Hidden files and folders, when shown.
         all.hidden = true;
-        let (dirs, images) = crate::model::listing::list_folder(&dir, all).unwrap();
+        let (dirs, images) = listing::list_folder(&dir, all).unwrap();
         let images: Vec<_> = images.into_iter().map(|f| f.0).collect();
         assert_eq!(images, [".b.png", "a.png"].map(OsString::from));
         assert_eq!(dirs, vec![dir.join(".hidden"), dir.join("sub")]);
@@ -3875,13 +3855,13 @@ mod tests {
         // In the tree, a folder reached again through a link is read once.
         fs::copy(dir.join("a.png"), dir.join("sub/c.png")).unwrap();
         std::os::unix::fs::symlink(&dir, dir.join("sub/back")).unwrap();
-        let types = crate::model::listing::Types {
+        let types = listing::Types {
             images: true,
             raw: true,
             videos: true,
             hidden: false,
         };
-        let (own, files, _, _) = crate::model::listing::list_tree(
+        let (own, files, _, _) = listing::list_tree(
             &dir,
             types,
             &Default::default(),
@@ -3907,10 +3887,7 @@ mod tests {
     fn refuses_a_header_that_claims_too_much() {
         let mut jpeg = Vec::new();
         image::RgbImage::new(16, 16)
-            .write_to(
-                &mut std::io::Cursor::new(&mut jpeg),
-                image::ImageFormat::Jpeg,
-            )
+            .write_to(&mut io::Cursor::new(&mut jpeg), image::ImageFormat::Jpeg)
             .unwrap();
         // The baseline frame header holds the height and then the width, 40000 being 0x9C40.
         let sof = jpeg.windows(2).position(|w| w == [0xFF, 0xC0]).unwrap();
@@ -3994,7 +3971,7 @@ mod tests {
         // A JPEG named .png is told by its bytes, and refused as a JPEG.
         let png = file.with_extension("png");
         let mut g = fs::File::create(&png).unwrap();
-        std::io::Write::write_all(&mut g, &[0xFF, 0xD8, 0xFF, 0xE0]).unwrap();
+        io::Write::write_all(&mut g, &[0xFF, 0xD8, 0xFF, 0xE0]).unwrap();
         g.set_len(8 << 30).unwrap();
         assert!(super::image_reader(&png).is_err());
         fs::remove_file(&png).unwrap();
@@ -4019,7 +3996,7 @@ mod tests {
         let encoded = |w, h, format| {
             let mut bytes = Vec::new();
             (image::RgbImage::new(w, h))
-                .write_to(&mut std::io::Cursor::new(&mut bytes), format)
+                .write_to(&mut io::Cursor::new(&mut bytes), format)
                 .unwrap();
             bytes
         };

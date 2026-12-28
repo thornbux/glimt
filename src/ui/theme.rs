@@ -735,6 +735,7 @@ fn parse_accent(text: &str) -> Option<egui::Color32> {
 #[cfg(test)]
 mod tests {
     use crate::support::test_support::broken;
+    use eframe::egui;
     use std::fs;
     use std::thread;
     use std::time::{Duration, Instant};
@@ -774,7 +775,7 @@ mod tests {
     /// (#309).
     #[test]
     fn desktop_settings_tell_when_their_threads_answered() {
-        let ctx = eframe::egui::Context::default();
+        let ctx = egui::Context::default();
         let mut settings = super::DesktopSettings::new(&ctx, false);
         assert!(!settings.is_answered());
         let took = Instant::now();
@@ -794,7 +795,7 @@ mod tests {
         let name = format!("glimt-test-theme-{}", std::process::id());
         let file = dir.join(format!("{name}.theme"));
         fs::write(&file, "dark=false\nradius=3\n").unwrap();
-        let ctx = eframe::egui::Context::default();
+        let ctx = egui::Context::default();
         let mut settings = super::DesktopSettings::new(&ctx, false);
         let took = Instant::now();
         while !settings.theme_names(&ctx).contains(&name) && took.elapsed().as_secs() < 5 {
@@ -863,7 +864,7 @@ mod tests {
         assert_eq!(super::parse_scale("(<9.0>,)"), None);
         assert_eq!(super::parse_scale(""), None);
         let orange = super::parse_accent("(<(0.92941176891326904, 0.35686275362968445, 0.0)>,)\n");
-        assert_eq!(orange, Some(eframe::egui::Color32::from_rgb(237, 91, 0)));
+        assert_eq!(orange, Some(egui::Color32::from_rgb(237, 91, 0)));
         // KDE and GNOME without an accent give a colour out of range.
         assert_eq!(super::parse_accent("(<(-1.0, -1.0, -1.0)>,)"), None);
     }
@@ -874,10 +875,7 @@ mod tests {
             "# x\ndark = true\naccent=#88c0d0\nradius=99\ntext=#fff\nnew_key=1\n",
         );
         assert_eq!(t.dark, Some(true));
-        assert_eq!(
-            t.accent,
-            Some(eframe::egui::Color32::from_rgb(0x88, 0xc0, 0xd0))
-        );
+        assert_eq!(t.accent, Some(egui::Color32::from_rgb(0x88, 0xc0, 0xd0)));
         assert_eq!(t.radius, Some(20));
         assert_eq!(t.text, None);
         assert_eq!(super::Theme::parse("text_size=NaN").text_size, None);
@@ -889,23 +887,20 @@ mod tests {
         // A saved theme reads back as it was shown, also where the selection's fill is darker than
         // the accent (Dark), as Save as Theme writes the accent the look was made from.
         for name in ["Nord", "Dark"] {
-            let (shown, again) = (
-                eframe::egui::Context::default(),
-                eframe::egui::Context::default(),
-            );
+            let (shown, again) = (egui::Context::default(), egui::Context::default());
             let theme = super::built_in_theme(name);
             super::apply(&shown, &theme, None, None);
             let file = super::Theme::file_from(&shown, super::accent_of(&theme, None));
             let saved = super::Theme::parse(&file);
             super::apply(&again, &saved, None, None);
-            let look = |ctx: &eframe::egui::Context| {
+            let look = |ctx: &egui::Context| {
                 let v = ctx.global_style().visuals.clone();
                 (v.selection, v.hyperlink_color, v.panel_fill, v.text_color())
             };
             assert_eq!(look(&again), look(&shown), "{name}");
         }
         let nord = super::built_in_theme("Nord");
-        let ctx = eframe::egui::Context::default();
+        let ctx = egui::Context::default();
         super::apply(&ctx, &nord, None, None);
         let saved = super::Theme::parse(&super::Theme::file_from(
             &ctx,
@@ -924,13 +919,13 @@ mod tests {
     #[test]
     fn links_and_text_on_the_selection_are_readable_in_every_look() {
         use crate::ui::file_list::contrast;
-        use eframe::egui::Color32;
+        use egui::Color32;
         let orange = Color32::from_rgb(0xed, 0x5b, 0x00);
         let yellow = Color32::from_rgb(0xf6, 0xd3, 0x2d);
         for (name, _) in super::BUILT_IN {
             for desktop_dark in [true, false] {
                 for desktop_accent in [None, Some(orange), Some(yellow)] {
-                    let ctx = eframe::egui::Context::default();
+                    let ctx = egui::Context::default();
                     let theme = super::built_in_theme(name);
                     super::apply(&ctx, &theme, Some(desktop_dark), desktop_accent);
                     let visuals = ctx.global_style().visuals.clone();
@@ -973,7 +968,7 @@ mod tests {
         use crate::ui::file_list::contrast;
         for (name, _) in super::BUILT_IN {
             for desktop_dark in [true, false] {
-                let ctx = eframe::egui::Context::default();
+                let ctx = egui::Context::default();
                 super::apply(&ctx, &super::built_in_theme(name), Some(desktop_dark), None);
                 let visuals = ctx.global_style().visuals.clone();
                 let stripe = visuals.grid_stripe_fill();
@@ -1009,7 +1004,7 @@ mod tests {
             let theme = super::Theme::parse(&format!(
                 "dark={dark}\npanel={background}\nwindow={background}\ntext={text}\n"
             ));
-            let ctx = eframe::egui::Context::default();
+            let ctx = egui::Context::default();
             super::apply(&ctx, &theme, None, None);
             let visuals = ctx.global_style().visuals.clone();
             let (text, stripe) = (visuals.text_color(), visuals.grid_stripe_fill());
@@ -1030,7 +1025,7 @@ mod tests {
         use crate::ui::file_list::contrast;
         for (name, _) in super::BUILT_IN {
             for desktop_dark in [true, false] {
-                let ctx = eframe::egui::Context::default();
+                let ctx = egui::Context::default();
                 super::apply(&ctx, &super::built_in_theme(name), Some(desktop_dark), None);
                 let visuals = ctx.global_style().visuals.clone();
                 let (text, dim) = (visuals.text_color(), visuals.weak_text_color());

@@ -611,8 +611,10 @@ fn save_choice(text: String) {
 #[cfg(test)]
 mod tests {
     use crate::files::file_io;
+    use crate::metadata::xmp;
     use crate::support::test_support::{SimulatedShare, temp_dir};
     use std::fs;
+    use std::path::Path;
     use std::time::Duration;
 
     /// Risk: another photo took the name while the dialog and the chooser were open, and is copied
@@ -645,7 +647,7 @@ mod tests {
     /// XMP.
     #[test]
     fn the_image_is_looked_at_after_it_is_read() {
-        use crate::metadata::xmp::SIDECAR_READS;
+        use xmp::SIDECAR_READS;
         let dir = temp_dir();
         let out = dir.join("out");
         fs::create_dir_all(&out).unwrap();
@@ -653,7 +655,7 @@ mod tests {
         image::RgbImage::new(4, 4).save(&a).unwrap();
         SIDECAR_READS.set(0);
         let reads_before_the_look = std::cell::Cell::new(None);
-        let refuse = |_: &std::path::Path| {
+        let refuse = |_: &Path| {
             reads_before_the_look.set(Some(SIDECAR_READS.get()));
             Err(file_io::changed_meanwhile())
         };
@@ -679,7 +681,7 @@ mod tests {
         let a = dir.join("a.png");
         image::RgbImage::new(4, 4).save(&a).unwrap();
         let target = out.join("a.png");
-        let sidecar_lock = crate::metadata::xmp::lock_sidecar(&target);
+        let sidecar_lock = xmp::lock_sidecar(&target);
         let copying = crate::support::threads::spawn_in_a_test({
             let (a, out) = (a.clone(), out.clone());
             move || {
@@ -696,7 +698,7 @@ mod tests {
         });
         std::thread::sleep(Duration::from_millis(300));
         assert!(!target.exists(), "copied while the sidecar's lock was held");
-        fs::write(crate::metadata::xmp::sidecar(&target), "another photo's").unwrap();
+        fs::write(xmp::sidecar(&target), "another photo's").unwrap();
         drop(sidecar_lock);
         assert_eq!(copying.join().unwrap(), (0, 1));
         assert!(!target.exists());
@@ -712,7 +714,7 @@ mod tests {
             errors: Vec::new(),
             last_neutral_number: None,
         };
-        let text = outcome.text(std::path::Path::new("/out"), None);
+        let text = outcome.text(Path::new("/out"), None);
         assert!(text.starts_with("2 files copied to /out"), "{text}");
         assert!(text.contains("1 file not copied") && text.contains("3 files not copied"));
     }

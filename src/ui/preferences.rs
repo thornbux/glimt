@@ -1280,8 +1280,7 @@ fn remove_orphaned_thumbnails_told(awaited: &crate::model::listing::ImagesAwaite
 
 #[cfg(test)]
 mod tests {
-    use crate::support::test_support::app_on;
-    use crate::support::test_support::temp_dir;
+    use crate::support::test_support::{app_on, temp_dir};
 
     use super::*;
 

@@ -2221,13 +2221,15 @@ pub(crate) fn jpeg_holding(path: &Path, properties: &str) {
 
 #[cfg(test)]
 mod tests {
+    use crate::files::file_io;
     use crate::files::new_names;
     use crate::images::decode;
     use crate::images::save;
     use crate::model::listing;
-    use crate::support::test_support::{SimulatedShare, broken, temp_dir};
+    use crate::support::test_support::{SimulatedShare, broken, save_images, temp_dir};
     use crate::support::threads;
     use std::collections::HashSet;
+    use std::fs;
     use std::io;
     use std::path::PathBuf;
     use std::sync::atomic::Ordering;
@@ -2238,15 +2240,15 @@ mod tests {
     /// Once: sidecars are edited without the locks between windows.
     #[test]
     fn no_runtime_folder_is_told() {
-        let _ = crate::files::file_io::take_lock_warnings();
+        let _ = file_io::take_lock_warnings();
         let dir = PathBuf::from("/run/user/1000/glimt");
         assert_eq!(
             super::locks_in(Some(dir.clone())),
             Some(dir.join(super::LOCK_FOLDER))
         );
-        assert!(crate::files::file_io::take_lock_warnings().is_empty());
+        assert!(file_io::take_lock_warnings().is_empty());
         assert_eq!(super::locks_in(None), None);
-        let told = crate::files::file_io::take_lock_warnings();
+        let told = file_io::take_lock_warnings();
         let told: Vec<String> = told
             .iter()
             .map(crate::viewer::view::Failure::text)
@@ -2255,7 +2257,7 @@ mod tests {
         assert!(told.contains("$XDG_RUNTIME_DIR"), "{told}");
         assert!(told.contains(super::NO_RUNTIME_FOLDER), "{told}");
         super::locks_in(None);
-        assert!(crate::files::file_io::take_lock_warnings().is_empty());
+        assert!(file_io::take_lock_warnings().is_empty());
         let msgid = format!("msgid \"{}\"", super::NO_RUNTIME_FOLDER);
         for (code, _, _, po) in crate::support::lang::LANGUAGES {
             assert!(po.contains(&msgid), "{code}");
@@ -2451,21 +2453,18 @@ mod tests {
     #[test]
     fn a_write_that_waits_for_a_move_leaves_no_sidecar() {
         let dir = temp_dir();
-        std::fs::create_dir_all(dir.join("to")).unwrap();
+        fs::create_dir_all(dir.join("to")).unwrap();
         let (from, to) = (dir.join("IMG.jpg"), dir.join("to/IMG.jpg"));
-        std::fs::write(&from, b"photo").unwrap();
+        fs::write(&from, b"photo").unwrap();
         let move_lock = super::lock_sidecar(&from);
         let writer = {
             let from = from.clone();
             threads::spawn_in_a_test(move || super::add_keywords(&from, &["Oslo".to_owned()]))
         };
         thread::sleep(Duration::from_millis(50));
-        crate::files::file_io::move_never_over(
-            crate::files::file_io::Checked::in_a_test(&from),
-            &to,
-        )
-        .done_in_a_test()
-        .in_a_test();
+        file_io::move_never_over(file_io::Checked::in_a_test(&from), &to)
+            .done_in_a_test()
+            .in_a_test();
         super::follow(
             &from,
             &to,
@@ -2528,7 +2527,7 @@ mod tests {
     fn a_sidecar_is_locked_by_its_real_path_where_inodes_change() {
         let dir = temp_dir();
         let (card, link) = (dir.join("card"), dir.join("link"));
-        std::fs::create_dir_all(&card).unwrap();
+        fs::create_dir_all(&card).unwrap();
         std::os::unix::fs::symlink(&card, &link).unwrap();
         let card = listing::real_dir(&card);
         // A file system whose type could not be read is in `DiskFacts`' own test, as no test can
@@ -2561,7 +2560,7 @@ mod tests {
     fn one_folder_named_two_ways_has_one_sidecar_lock() {
         let dir = temp_dir();
         let (photos, link) = (dir.join("photos"), dir.join("link"));
-        std::fs::create_dir_all(&photos).unwrap();
+        fs::create_dir_all(&photos).unwrap();
         std::os::unix::fs::symlink(&photos, &link).unwrap();
         let (real, through_link) = (photos.join("a.jpg"), link.join("a.jpg"));
         assert_eq!(
@@ -2586,21 +2585,21 @@ mod tests {
     /// again. Risk: reading /proc/self/mountinfo for each of 500,000 files takes tens of seconds.
     #[test]
     fn sidecar_writes_of_one_folder_read_the_mount_table_once() {
-        use crate::files::file_io::MOUNT_TABLES_PARSED;
+        use file_io::MOUNT_TABLES_PARSED;
         let dir = temp_dir();
         let photos = dir.join("photos");
-        std::fs::create_dir_all(&photos).unwrap();
+        fs::create_dir_all(&photos).unwrap();
         // The job that `threads::told_work` runs each write in.
         let job = threads::OneJob::in_a_test();
         let _folders = super::FoldersOfOneJob::for_this_job(&job);
         MOUNT_TABLES_PARSED.set(0);
         for i in 0..20 {
             let file = photos.join(format!("{i}.jpg"));
-            std::fs::write(&file, "jpg").unwrap();
+            fs::write(&file, "jpg").unwrap();
             super::add_keywords(&file, &["Oslo".into()]).unwrap();
             super::tag_file(&file, "Places|Norway|Bergen", true).unwrap();
             super::write_changed(&file, None, Some("Trip".into())).unwrap();
-            super::update_sidecar(&file, crate::files::file_io::IfMissing::LeaveMissing, |x| {
+            super::update_sidecar(&file, file_io::IfMissing::LeaveMissing, |x| {
                 Some(x.to_owned())
             })
             .unwrap();
@@ -2611,8 +2610,8 @@ mod tests {
             MOUNT_TABLES_PARSED.get()
         );
         // One that a test takes for a FAT card is not taken for the folder that was there.
-        std::fs::rename(&photos, dir.join("old")).unwrap();
-        std::fs::create_dir_all(&photos).unwrap();
+        fs::rename(&photos, dir.join("old")).unwrap();
+        fs::create_dir_all(&photos).unwrap();
         let real = listing::real_dir(&photos);
         new_names::test_mount(&real, Some("vfat"));
         let side = super::sidecar(&photos.join("0.jpg"));
@@ -2631,7 +2630,7 @@ mod tests {
         let dir = temp_dir();
         let dir = listing::real_dir(&dir);
         let photo = dir.join("a.jpg");
-        std::fs::write(&photo, "jpg").unwrap();
+        fs::write(&photo, "jpg").unwrap();
         let side = super::sidecar(&photo);
         let (mut app, ctx) = app_on(&dir);
         // Each job sends the hash by which `lock_sidecar` would lock the photo's sidecar in it.
@@ -2747,11 +2746,11 @@ mod tests {
         let dir = temp_dir();
         let side = PathBuf::from("/photos/b.xmp");
         let target = dir.join("notes.txt");
-        std::fs::write(&target, "keep").unwrap();
+        fs::write(&target, "keep").unwrap();
         let lock = dir.join(super::sidecar_lock_number(&side).to_string());
         std::os::unix::fs::symlink(&target, lock).unwrap();
         assert!(super::lock_file(&dir, super::sidecar_lock_number(&side)).is_none());
-        assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep");
+        assert_eq!(fs::read_to_string(&target).unwrap(), "keep");
     }
 
     /// The keywords, their tree paths and the alt text: the sidecar's where it has them, and
@@ -2760,8 +2759,8 @@ mod tests {
     fn reads_all_as_one_by_one() {
         let dir = temp_dir();
         let img = dir.join("a.jpg");
-        std::fs::write(&img, b"not a jpeg").unwrap();
-        std::fs::write(
+        fs::write(&img, b"not a jpeg").unwrap();
+        fs::write(
             super::sidecar(&img),
             r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:lr="http://ns.adobe.com/lightroom/1.0/"><dc:subject><rdf:Bag><rdf:li>Oslo</rdf:li></rdf:Bag></dc:subject><lr:hierarchicalSubject><rdf:Bag><rdf:li>Places|Oslo</rdf:li></rdf:Bag></lr:hierarchicalSubject></rdf:Description></rdf:RDF></x:xmpmeta>"#,
         )
@@ -2898,7 +2897,7 @@ mod tests {
         bytes.extend(((app1.len() + 2) as u16).to_be_bytes());
         bytes.extend(app1);
         bytes.extend(&base[2..]);
-        std::fs::write(path, bytes).unwrap();
+        fs::write(path, bytes).unwrap();
     }
 
     /// The sidecar's when that has a rating, also 0, and else the image's, in every form tools
@@ -2921,9 +2920,9 @@ mod tests {
         };
         let stars = |inside: &str, side: Option<&str>| {
             jpeg_with_xmp(&photo, &packet(inside));
-            let _ = std::fs::remove_file(super::sidecar(&photo));
+            let _ = fs::remove_file(super::sidecar(&photo));
             if let Some(side) = side {
-                std::fs::write(super::sidecar(&photo), packet(side)).unwrap();
+                fs::write(super::sidecar(&photo), packet(side)).unwrap();
             }
             let stars = super::stars(&photo).unwrap();
             assert_eq!(
@@ -2937,7 +2936,7 @@ mod tests {
         jpeg_with_xmp(&photo, &packet(" xmp:Rating=\"5\">"));
         let mut side = packet(" xmp:Rating=\"1\"><xmp:Label>?</xmp:Label>").into_bytes();
         *side.iter_mut().rfind(|b| **b == b'?').unwrap() = 0xe9;
-        std::fs::write(super::sidecar(&photo), side).unwrap();
+        fs::write(super::sidecar(&photo), side).unwrap();
         let read = (super::stars(&photo), super::read_with_stars(&photo).1);
         assert_eq!(read, (Some(1), Some(1)));
         for (written, expected) in [
@@ -2954,8 +2953,8 @@ mod tests {
         assert_eq!(stars(" xmp:Rating=\"4\">", Some(" xmp:Rating=\"1\">")), 1);
         assert_eq!(stars(" xmp:Rating=\"4\">", Some(" xmp:Rating=\"0\">")), 0);
         assert_eq!(stars(" xmp:Rating=\"4\">", Some(">")), 4);
-        std::fs::remove_file(super::sidecar(&photo)).unwrap();
-        std::fs::create_dir(super::sidecar(&photo)).unwrap();
+        fs::remove_file(super::sidecar(&photo)).unwrap();
+        fs::create_dir(super::sidecar(&photo)).unwrap();
         jpeg_with_xmp(&photo, &packet(" xmp:Rating=\"4\">"));
         assert_eq!(super::stars(&photo), None);
         assert_eq!(super::read_with_stars(&photo).1, None, "not the image's");
@@ -3026,8 +3025,8 @@ mod tests {
     fn digikams_own_keyword_lists_follow_an_edit() {
         let dir = temp_dir();
         let file = dir.join("a.jpg");
-        std::fs::write(&file, b"").unwrap();
-        std::fs::write(
+        fs::write(&file, b"").unwrap();
+        fs::write(
             sidecar(&file),
             r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF><rdf:Description rdf:about=""
     xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:digiKam="http://www.digikam.org/ns/1.0/"
@@ -3041,7 +3040,7 @@ mod tests {
         assert_eq!(tree_paths(&file), ["Places|Oslo", "Private"]);
         let change = KeywordChange::between(&["Private".into()], &["Beach".into()]);
         write_changed(&file, Some(change), None).unwrap();
-        let written = std::fs::read_to_string(sidecar(&file)).unwrap();
+        let written = fs::read_to_string(sidecar(&file)).unwrap();
         for list in ["digiKam:TagsList", "MicrosoftPhoto:LastKeywordXMP"] {
             assert_eq!(
                 list_items(&written, list),
@@ -3083,10 +3082,10 @@ mod tests {
     fn a_hierarchy_that_only_one_list_holds_stays() {
         let dir = temp_dir();
         let file = dir.join("a.jpg");
-        std::fs::write(&file, b"").unwrap();
+        fs::write(&file, b"").unwrap();
         let categories = "<acdsee:categories>&lt;Categories&gt;People&lt;/Categories&gt;\
             </acdsee:categories>";
-        std::fs::write(
+        fs::write(
             sidecar(&file),
             format!(
                 r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF><rdf:Description rdf:about=""
@@ -3101,7 +3100,7 @@ mod tests {
         )
         .unwrap();
         write_changed(&file, None, Some("Trip".into())).unwrap();
-        let written = std::fs::read_to_string(sidecar(&file)).unwrap();
+        let written = fs::read_to_string(sidecar(&file)).unwrap();
         assert_eq!(
             list_items(&written, "digiKam:TagsList"),
             ["Places/Oslo", "People/Ann"]
@@ -3113,7 +3112,7 @@ mod tests {
         assert!(written.contains(categories));
         assert_eq!(read(&file).comment, "Trip");
         write_changed(&file, adding(&["Beach".into()]), None).unwrap();
-        let written = std::fs::read_to_string(sidecar(&file)).unwrap();
+        let written = fs::read_to_string(sidecar(&file)).unwrap();
         let paths = ["Places|Oslo", "People|Ann", "Beach"];
         assert_eq!(list_items(&written, "lr:hierarchicalSubject"), paths);
         assert_eq!(
@@ -3141,7 +3140,7 @@ mod tests {
         );
         let taken_out = KeywordChange::between(&["Private".into()], &[]);
         write_changed(&file, Some(taken_out), None).unwrap();
-        let written = std::fs::read_to_string(sidecar(&file)).unwrap();
+        let written = fs::read_to_string(sidecar(&file)).unwrap();
         assert!(written.contains("<digiKam:TagsList>"));
         assert!(list_items(&written, "digiKam:TagsList").is_empty());
         assert!(read(&file).keywords.is_empty());
@@ -3287,7 +3286,7 @@ mod tests {
     fn an_edit_keeps_keywords_written_after_the_panel_read() {
         let dir = temp_dir();
         let file = dir.join("a.jpg");
-        std::fs::write(&file, b"").unwrap();
+        fs::write(&file, b"").unwrap();
         write_changed(&file, adding(&["Smith, John".into(), "x".into()]), None).unwrap();
         // The panel shows what it read, and then another window adds Oslo.
         let shown = read(&file).keywords;
@@ -3305,7 +3304,7 @@ mod tests {
         let file = dir.join("file.jpg");
         let mut jpeg = vec![0xff, 0xd8, 0xff, 0xe1, 0, 2];
         jpeg.extend(b"http://ns.adobe.com/xap/1.0/\0");
-        std::fs::write(&file, jpeg).unwrap();
+        fs::write(&file, jpeg).unwrap();
         assert!(read(&file).keywords.is_empty());
     }
 
@@ -3314,17 +3313,14 @@ mod tests {
     fn keeps_a_sidecar_it_cannot_read() {
         let dir = temp_dir();
         let file = dir.join("a.jpg");
-        std::fs::write(&file, b"").unwrap();
-        std::fs::write(sidecar(&file), b"\xff\xfe not UTF-8").unwrap();
+        fs::write(&file, b"").unwrap();
+        fs::write(sidecar(&file), b"\xff\xfe not UTF-8").unwrap();
         let meta = KeywordsAndComment {
             keywords: vec!["x".into()],
             comment: String::new(),
         };
         assert!(write_changed(&file, adding(&meta.keywords), Some(meta.comment.clone())).is_err());
-        assert_eq!(
-            std::fs::read(sidecar(&file)).unwrap(),
-            b"\xff\xfe not UTF-8"
-        );
+        assert_eq!(fs::read(sidecar(&file)).unwrap(), b"\xff\xfe not UTF-8");
     }
 
     /// In the error, not the image, which is not read-only.
@@ -3333,11 +3329,11 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let dir = temp_dir();
         let file = dir.join("a.jpg");
-        std::fs::write(&file, b"").unwrap();
-        std::fs::write(sidecar(&file), "<x:xmpmeta/>").unwrap();
-        let ro = std::fs::Permissions::from_mode(0o444);
-        std::fs::set_permissions(sidecar(&file), ro).unwrap();
-        let refused = update_sidecar(&file, crate::files::file_io::IfMissing::LeaveMissing, |x| {
+        fs::write(&file, b"").unwrap();
+        fs::write(sidecar(&file), "<x:xmpmeta/>").unwrap();
+        let ro = fs::Permissions::from_mode(0o444);
+        fs::set_permissions(sidecar(&file), ro).unwrap();
+        let refused = update_sidecar(&file, file_io::IfMissing::LeaveMissing, |x| {
             Some(Packet::for_test(&format!("{} ", x.text_for_test())))
         })
         .unwrap_err();
@@ -3353,14 +3349,14 @@ mod tests {
     fn never_writes_through_a_linked_sidecar() {
         let dir = temp_dir();
         let (file, elsewhere) = (dir.join("a.jpg"), dir.join("other.xmp"));
-        std::fs::write(&file, b"").unwrap();
+        fs::write(&file, b"").unwrap();
         let theirs = "<x:xmpmeta><rdf:RDF><rdf:Description rdf:about=\"\"/></rdf:RDF></x:xmpmeta>";
-        std::fs::write(&elsewhere, theirs).unwrap();
+        fs::write(&elsewhere, theirs).unwrap();
         std::os::unix::fs::symlink(&elsewhere, sidecar(&file)).unwrap();
         let written = write_changed(&file, adding(&["x".into()]), None);
         assert!(written.is_err_and(|e| e.contains("a link")));
-        assert_eq!(std::fs::read_to_string(&elsewhere).unwrap(), theirs);
-        let link = std::fs::symlink_metadata(sidecar(&file)).unwrap();
+        assert_eq!(fs::read_to_string(&elsewhere).unwrap(), theirs);
+        let link = fs::symlink_metadata(sidecar(&file)).unwrap();
         assert!(link.file_type().is_symlink());
     }
 
@@ -3369,19 +3365,19 @@ mod tests {
     fn never_writes_over_a_sidecar_changed_after_its_read() {
         let dir = temp_dir();
         let file = dir.join("a.jpg");
-        std::fs::write(&file, b"").unwrap();
+        fs::write(&file, b"").unwrap();
         let theirs = "<x:xmpmeta><rdf:RDF><rdf:Description rdf:about=\"\"/></rdf:RDF></x:xmpmeta>";
         for was_there in [false, true] {
             if was_there {
-                std::fs::write(sidecar(&file), "<x:xmpmeta/>").unwrap();
+                fs::write(sidecar(&file), "<x:xmpmeta/>").unwrap();
             }
-            let written = update_sidecar(&file, crate::files::file_io::IfMissing::Create, |old| {
-                std::fs::write(sidecar(&file), theirs).unwrap();
+            let written = update_sidecar(&file, file_io::IfMissing::Create, |old| {
+                fs::write(sidecar(&file), theirs).unwrap();
                 Some(Packet::for_test(&format!("{} ", old.text_for_test())))
             });
             assert!(written.is_err(), "was there: {was_there}");
-            assert_eq!(std::fs::read_to_string(sidecar(&file)).unwrap(), theirs);
-            std::fs::remove_file(sidecar(&file)).unwrap();
+            assert_eq!(fs::read_to_string(sidecar(&file)).unwrap(), theirs);
+            fs::remove_file(sidecar(&file)).unwrap();
         }
     }
 
@@ -3421,10 +3417,10 @@ mod tests {
     fn tags_with_the_tree_path() {
         let dir = temp_dir();
         let file = dir.join("a.jpg");
-        std::fs::write(&file, b"").unwrap();
+        fs::write(&file, b"").unwrap();
         let paths = |file: &Path| {
             list_items(
-                &std::fs::read_to_string(sidecar(file)).unwrap(),
+                &fs::read_to_string(sidecar(file)).unwrap(),
                 "lr:hierarchicalSubject",
             )
         };
@@ -3433,7 +3429,7 @@ mod tests {
         assert_eq!(read(&file).keywords, ["Oslo", "Bergen"]);
         assert_eq!(paths(&file), ["Places|Norway|Oslo", "Places|Norway|Bergen"]);
         assert!(
-            std::fs::read_to_string(sidecar(&file))
+            fs::read_to_string(sidecar(&file))
                 .unwrap()
                 .contains("xmlns:lr=")
         );
@@ -3512,7 +3508,7 @@ mod tests {
         bytes.extend(((app1.len() + 2) as u16).to_be_bytes());
         bytes.extend(app1);
         bytes.extend(&base[2..]);
-        std::fs::write(&file, bytes).unwrap();
+        fs::write(&file, bytes).unwrap();
         assert_eq!(read(&file), own);
         write_changed(
             &file,
@@ -3615,7 +3611,7 @@ mod tests {
     fn keyword_writers_read_the_sidecar_once() {
         let dir = temp_dir();
         let file = dir.join("a.jpg");
-        std::fs::write(&file, b"").unwrap();
+        fs::write(&file, b"").unwrap();
         write_changed(&file, adding(&["x".into()]), None).unwrap();
         let reads = |write: &dyn Fn() -> Result<(), ShownText>| {
             SIDECAR_READS.set(0);
@@ -3636,7 +3632,7 @@ mod tests {
     fn an_alt_text_edit_keeps_the_other_field_written_meanwhile() {
         let dir = temp_dir();
         let file = dir.join("a.jpg");
-        std::fs::write(&file, b"").unwrap();
+        fs::write(&file, b"").unwrap();
         let only = |text: Option<&str>, extended: Option<&str>| AltTextChange {
             text: text.map(String::from),
             extended_description: extended.map(String::from),
@@ -3676,9 +3672,9 @@ mod tests {
         let read = read_all(&file).2;
         assert_eq!(read.text, "Brown dog");
         assert_eq!(read.extended_description, "A dog on a beach");
-        let side = std::fs::read_to_string(sidecar(&file)).unwrap();
+        let side = fs::read_to_string(sidecar(&file)).unwrap();
         assert_eq!(items_with_languages(&side, EXTENDED).len(), 2, "{side}");
-        std::fs::remove_file(sidecar(&file)).unwrap();
+        fs::remove_file(sidecar(&file)).unwrap();
         write_alt_text(&file, &only_text("")).unwrap();
         let read = read_all(&file).2;
         assert_eq!(read.text, "");
@@ -3764,7 +3760,7 @@ mod tests {
         for (name, edited, write) in writers {
             jpeg_with_xmp(&file, &packet);
             write(&file).unwrap();
-            let side = std::fs::read_to_string(sidecar(&file)).unwrap();
+            let side = fs::read_to_string(sidecar(&file)).unwrap();
             for tag in ["dc:description", ALT, EXTENDED] {
                 let read_from = match tag {
                     "dc:description" if has_keywords_or_comment(&side) => &side,
@@ -3779,7 +3775,7 @@ mod tests {
                     lost.push(format!("{name}: {tag} in\n{side}"));
                 }
             }
-            std::fs::remove_file(sidecar(&file)).unwrap();
+            fs::remove_file(sidecar(&file)).unwrap();
         }
         assert!(lost.is_empty(), "{}", lost.join("\n\n"));
     }
@@ -3791,7 +3787,7 @@ mod tests {
     fn a_property_written_twice_is_read_and_kept_whole() {
         let dir = temp_dir();
         let file = dir.join("a.jpg");
-        std::fs::write(&file, b"").unwrap();
+        fs::write(&file, b"").unwrap();
         let bag = |name: &str, item: &str| {
             format!("<{name}><rdf:Bag><rdf:li>{item}</rdf:li></rdf:Bag></{name}>")
         };
@@ -3819,7 +3815,7 @@ mod tests {
             alt("Iptc4xmpCore:AltTextAccessibility", "x-default", "Dog"),
             alt("ns3:AltTextAccessibility", "de", "Hund"),
         );
-        std::fs::write(sidecar(&file), &packet).unwrap();
+        fs::write(sidecar(&file), &packet).unwrap();
         assert_eq!(read(&file).keywords, ["Beach", "Oslo"]);
         add_keywords(&file, &["Sun".into()]).unwrap();
         let alt_text = AltTextChange {
@@ -3827,7 +3823,7 @@ mod tests {
             extended_description: None,
         };
         write_alt_text(&file, &alt_text).unwrap();
-        let written = std::fs::read_to_string(sidecar(&file)).unwrap();
+        let written = fs::read_to_string(sidecar(&file)).unwrap();
         assert_eq!(read(&file).keywords, ["Beach", "Oslo", "Sun"], "{written}");
         assert_eq!(read(&file).comment, "Pier");
         let languages = |tag| items_with_languages(&written, tag);
@@ -3853,16 +3849,16 @@ mod tests {
     fn properties_are_found_by_their_namespace() {
         let dir = temp_dir();
         let file = dir.join("a.jpg");
-        std::fs::write(&file, b"").unwrap();
+        fs::write(&file, b"").unwrap();
         let packet = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF><rdf:Description \
                       rdf:about=\"\" xmlns:ns1=\"http://purl.org/dc/elements/1.1/\"><ns1:subject>\
                       <rdf:Bag><rdf:li>Oslo</rdf:li></rdf:Bag></ns1:subject></rdf:Description>\
                       </rdf:RDF></x:xmpmeta>";
-        std::fs::write(sidecar(&file), packet).unwrap();
+        fs::write(sidecar(&file), packet).unwrap();
         assert_eq!(read(&file).keywords, ["Oslo"]);
         add_keywords(&file, &["Beach".into()]).unwrap();
         write_changed(&file, None, Some("Pier".into())).unwrap();
-        let written = std::fs::read_to_string(sidecar(&file)).unwrap();
+        let written = fs::read_to_string(sidecar(&file)).unwrap();
         assert_eq!(read(&file).keywords, ["Oslo", "Beach"]);
         assert_eq!(read(&file).comment, "Pier");
         assert_eq!(written.matches("subject>").count(), 2, "{written}");
@@ -3885,7 +3881,7 @@ mod tests {
     fn adds_tags_of_another_program() {
         let dir = temp_dir();
         let photo = dir.join("a.jpg");
-        std::fs::write(&photo, b"").unwrap();
+        fs::write(&photo, b"").unwrap();
         super::write_changed(&photo, adding(&["Mine".into()]), None).unwrap();
         let tags = ["Places|Norway|Oslo".to_owned(), "People|Ann".to_owned()];
         super::add_tags(&photo, &tags).unwrap();
@@ -3970,8 +3966,8 @@ mod tests {
         );
         let dir = temp_dir();
         let file = dir.join("a.jpg");
-        std::fs::write(&file, b"").unwrap();
-        std::fs::write(
+        fs::write(&file, b"").unwrap();
+        fs::write(
             sidecar(&file),
             r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF><rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/">
    <dc:subject><rdf:Bag><rdf:li>Rose</rdf:li><rdf:li>rose</rdf:li></rdf:Bag></dc:subject>
@@ -3983,7 +3979,7 @@ mod tests {
         assert_eq!(read(&file).keywords, ["Rose", "rose"]);
         tag_file(&file, "Places|Oslo", true).unwrap();
         add_keywords(&file, &k(&["ROSE"])).unwrap();
-        let x = std::fs::read_to_string(sidecar(&file)).unwrap();
+        let x = fs::read_to_string(sidecar(&file)).unwrap();
         assert_eq!(read(&file).keywords, ["Rose", "rose", "Oslo"]);
         assert!(x.contains(">Hello<") && x.contains(">Hallo<"), "{x}");
     }
@@ -3994,7 +3990,7 @@ mod tests {
     fn edits_keep_what_others_set() {
         let dir = temp_dir();
         let file = dir.join("a.jpg");
-        std::fs::write(&file, b"").unwrap();
+        fs::write(&file, b"").unwrap();
         write_changed(&file, adding(&["a".into()]), None).unwrap();
         tag_file(&file, "b", true).unwrap();
         let meta = write_changed(&file, None, Some("c".into())).unwrap();
@@ -4020,7 +4016,7 @@ mod tests {
         bytes.extend(((app1.len() + 2) as u16).to_be_bytes());
         bytes.extend(app1);
         bytes.extend(&base[2..]);
-        std::fs::write(&jpeg, bytes).unwrap();
+        fs::write(&jpeg, bytes).unwrap();
         assert_eq!(tree_paths(&jpeg), ["Places|Oslo"]);
         tag_file(&jpeg, "Events|Party", true).unwrap();
         assert_eq!(tree_paths(&jpeg), ["Places|Oslo", "Events|Party"]);
@@ -4038,7 +4034,7 @@ mod tests {
         };
         write_changed(&a, adding(&meta.keywords), Some(meta.comment.clone())).unwrap();
         assert_eq!(read(&a), meta);
-        std::fs::rename(&a, &b).unwrap();
+        fs::rename(&a, &b).unwrap();
         follow(
             &a,
             &b,
@@ -4048,7 +4044,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(read(&b), meta);
-        std::fs::copy(&b, &c).unwrap();
+        fs::copy(&b, &c).unwrap();
         follow(
             &b,
             &c,
@@ -4092,7 +4088,7 @@ mod tests {
         };
         let ours = HashSet::new();
         for name in ["IMG_1.CR2", "IMG_1.JPG", "IMG_1.xmp", "IMG_1.CR2.xmp"] {
-            std::fs::write(p(name), name).unwrap();
+            fs::write(p(name), name).unwrap();
         }
         assert_eq!(
             moving(sidecars_moving_with(
@@ -4107,12 +4103,12 @@ mod tests {
             ]
         );
         assert!(sidecars_of(&[p("IMG_1.JPG")]).is_empty());
-        std::fs::write(p("IMG_1.NEF"), "").unwrap();
+        fs::write(p("IMG_1.NEF"), "").unwrap();
         assert_eq!(sidecars_of(&[p("IMG_1.CR2")]), [p("IMG_1.CR2.xmp")]);
         for name in ["IMG_1.NEF", "IMG_1.CR2"] {
-            std::fs::remove_file(p(name)).unwrap();
+            fs::remove_file(p(name)).unwrap();
         }
-        std::fs::write(p("IMG_1.dng"), "").unwrap();
+        fs::write(p("IMG_1.dng"), "").unwrap();
         assert!(sidecars_of(&[p("IMG_1.dng")]).is_empty());
         // A file gone (a delete, a move) still takes it, as nothing else of its name is RAW.
         assert_eq!(
@@ -4128,7 +4124,7 @@ mod tests {
             "IMG_4.Nef",
             "IMG_4.xmp",
         ] {
-            std::fs::write(p(name), name).unwrap();
+            fs::write(p(name), name).unwrap();
         }
         assert_eq!(
             moving(sidecars_moving_with(
@@ -4172,10 +4168,10 @@ mod tests {
             dir.join("b.png"),
             dir.join("c.png"),
         );
-        std::fs::write(&secret, "PRIVATE KEY").unwrap();
+        fs::write(&secret, "PRIVATE KEY").unwrap();
         image::RgbaImage::new(2, 2).save(&a).unwrap();
         std::os::unix::fs::symlink(&secret, sidecar(&a)).unwrap();
-        std::fs::copy(&a, &b).unwrap();
+        fs::copy(&a, &b).unwrap();
         follow(
             &a,
             &b,
@@ -4185,17 +4181,17 @@ mod tests {
         )
         .unwrap();
         assert!(
-            std::fs::symlink_metadata(sidecar(&b)).is_err(),
+            fs::symlink_metadata(sidecar(&b)).is_err(),
             "copied through the link"
         );
         let read = super::own_sidecar(&a).unwrap();
         let copy = save::MadeCopy::in_a_test(b"x".to_vec(), read);
         save::save_copy_with_sidecar(&copy, &c, None).unwrap();
         assert!(
-            std::fs::symlink_metadata(sidecar(&c)).is_err(),
+            fs::symlink_metadata(sidecar(&c)).is_err(),
             "landed through the link"
         );
-        std::fs::rename(&a, b.with_file_name("d.png")).unwrap();
+        fs::rename(&a, b.with_file_name("d.png")).unwrap();
         follow(
             &a,
             &dir.join("d.png"),
@@ -4204,9 +4200,9 @@ mod tests {
             &mut Default::default(),
         )
         .unwrap();
-        let moved = crate::files::file_io::is_link(&sidecar(&dir.join("d.png")));
+        let moved = file_io::is_link(&sidecar(&dir.join("d.png")));
         assert!(moved.unwrap(), "moved as itself");
-        assert_eq!(std::fs::read_to_string(&secret).unwrap(), "PRIVATE KEY");
+        assert_eq!(fs::read_to_string(&secret).unwrap(), "PRIVATE KEY");
     }
 
     /// A share may link it at its new name and lose the answer of the unlink. Its caller settles
@@ -4214,10 +4210,10 @@ mod tests {
     #[test]
     fn a_linked_sidecar_whose_move_may_have_been_done_is_not_left_behind() {
         let dir = temp_dir();
-        std::fs::create_dir_all(dir.join("to")).unwrap();
+        fs::create_dir_all(dir.join("to")).unwrap();
         let (a, moved) = (dir.join("a.png"), dir.join("to/a.png"));
-        std::fs::write(dir.join("key"), "key").unwrap();
-        std::fs::write(&moved, "a").unwrap();
+        fs::write(dir.join("key"), "key").unwrap();
+        fs::write(&moved, "a").unwrap();
         std::os::unix::fs::symlink(dir.join("key"), sidecar(&a)).unwrap();
         let share = SimulatedShare::over(&dir);
         share.cannot_rename_in_one_step();
@@ -4245,14 +4241,14 @@ mod tests {
         let dir = temp_dir();
         let (secret, photo) = (dir.join("key"), dir.join("a.jpg"));
         let (file, link) = (dir.join("file"), dir.join("link"));
-        std::fs::write(&secret, "PRIVATE KEY").unwrap();
+        fs::write(&secret, "PRIVATE KEY").unwrap();
         let stop = std::sync::atomic::AtomicBool::new(false);
         let swap = || {
             while !stop.load(Ordering::Relaxed) {
-                std::fs::write(&file, "own").unwrap();
-                std::fs::rename(&file, sidecar(&photo)).unwrap();
+                fs::write(&file, "own").unwrap();
+                fs::rename(&file, sidecar(&photo)).unwrap();
                 std::os::unix::fs::symlink(&secret, &link).unwrap();
-                std::fs::rename(&link, sidecar(&photo)).unwrap();
+                fs::rename(&link, sidecar(&photo)).unwrap();
             }
             false
         };
@@ -4622,7 +4618,7 @@ mod tests {
     fn a_sidecar_that_cannot_be_looked_at_is_not_written() {
         let dir = temp_dir();
         let photo = dir.join("a.jpg");
-        std::fs::write(&photo, "a").unwrap();
+        fs::write(&photo, "a").unwrap();
         let side = super::sidecar(&photo);
         let share = SimulatedShare::over(&dir);
         share.fails(&side, libc::EIO);
@@ -4668,12 +4664,12 @@ mod tests {
         let mut shown = Vec::new();
         for name in ["a.tif", "a.dng"] {
             let path = dir.join(name);
-            std::fs::write(&path, &tiff).unwrap();
+            fs::write(&path, &tiff).unwrap();
             shown.push(
                 super::embedded(&path).is_some_and(|x| x.text_for_test().contains("KeptWord")),
             );
         }
-        std::fs::remove_dir_all(&dir).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
         assert_eq!(shown, [true, true]);
     }
 
@@ -4683,15 +4679,15 @@ mod tests {
     fn a_tiffs_xmp_is_counted_and_a_count_past_its_file_refused() {
         let dir = temp_dir();
         let (counted, lying) = (dir.join("counted.tif"), dir.join("lying.tif"));
-        std::fs::write(&counted, tiff_of_one_pixel(&[b' '; 1000], 1000)).unwrap();
-        std::fs::write(&lying, tiff_of_one_pixel(&[b' '; 1000], 511 << 20)).unwrap();
+        fs::write(&counted, tiff_of_one_pixel(&[b' '; 1000], 1000)).unwrap();
+        fs::write(&lying, tiff_of_one_pixel(&[b' '; 1000], 511 << 20)).unwrap();
         let job = decode::start_decode_job();
         let before = decode::free_in_this_threads_budget();
         let read = super::tiff_xmp(counted.as_path()).map(|x| x.map(|x| x.len()));
         let taken = before - decode::free_in_this_threads_budget();
         drop(job);
         let refused = super::tiff_xmp(lying.as_path());
-        std::fs::remove_dir_all(&dir).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
         assert_eq!(read.unwrap(), Some(1000));
         assert_eq!(taken, 1000);
         assert!(
@@ -4707,16 +4703,16 @@ mod tests {
     fn no_sidecar_is_started_when_the_images_xmp_cannot_be_read() {
         let dir = temp_dir();
         let path = dir.join("a.tif");
-        std::fs::write(&path, tiff_of_one_pixel(&[b' '; 1000], 511 << 20)).unwrap();
+        fs::write(&path, tiff_of_one_pixel(&[b' '; 1000], 511 << 20)).unwrap();
         let keyword = super::add_keywords(&path, &["Oslo".into()]);
         let alt_text = super::AltTextChange {
             text: Some("A bridge".into()),
             extended_description: None,
         };
         let alt_text = super::write_alt_text(&path, &alt_text);
-        let started = crate::files::file_io::is_surely_there(&super::sidecar(&path));
+        let started = file_io::is_surely_there(&super::sidecar(&path));
         let shown = super::read(&path);
-        std::fs::remove_dir_all(&dir).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
         assert!(
             keyword
                 .as_ref()
@@ -4734,15 +4730,15 @@ mod tests {
     fn a_sidecar_handed_back_unchanged_stays_byte_for_byte() {
         let dir = temp_dir();
         let file = dir.join("a.jpg");
-        std::fs::write(&file, b"").unwrap();
+        fs::write(&file, b"").unwrap();
         let text = "\u{feff}<x:xmpmeta xmlns:x='adobe:ns:meta/'>\r\n<rdf:RDF>\
             <rdf:Description rdf:about='' xmp:Rating='3'/></rdf:RDF></x:xmpmeta>\r\n";
         let latin1 = b"<x:xmpmeta><rdf:Description dc:title='\xc5lesund'/></x:xmpmeta>".to_vec();
         for (bytes, is_refused) in [(text.as_bytes().to_vec(), false), (latin1, true)] {
-            std::fs::write(sidecar(&file), &bytes).unwrap();
+            fs::write(sidecar(&file), &bytes).unwrap();
             let handed_back = update_sidecar(&file, IfMissing::LeaveMissing, |x| Some(x.clone()));
             assert_eq!(handed_back.is_err(), is_refused);
-            assert_eq!(std::fs::read(sidecar(&file)).unwrap(), bytes);
+            assert_eq!(fs::read(sidecar(&file)).unwrap(), bytes);
         }
     }
 
@@ -4841,8 +4837,8 @@ mod tests {
             });
             // Swapped before the read, the test passes without showing anything.
             thread::sleep(Duration::from_millis(100));
-            image::RgbImage::new(9, 9).save(dir.join("b.jpg")).unwrap();
-            std::fs::rename(dir.join("b.jpg"), &image).unwrap();
+            save_images(&dir, 9, &["b.jpg"]);
+            fs::rename(dir.join("b.jpg"), &image).unwrap();
             drop(lock);
             assert!(!write.join().unwrap(), "asked for: {asked_for}");
             assert!(!super::sidecar(&image).exists());

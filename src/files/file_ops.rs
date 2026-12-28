@@ -2701,21 +2701,26 @@ pub(crate) fn new_place(path: &Path, moved: &HashMap<&Path, &Path>) -> Option<Pa
 mod tests {
     use crate::files::config;
     use crate::files::delete_steps;
+    use crate::files::file_io;
     use crate::files::folder_ops;
     use crate::files::job_log;
     use crate::files::new_names;
+    use crate::files::trash;
     use crate::images::save;
+    use crate::metadata::xmp;
     use crate::model::collections;
     use crate::model::list;
     use crate::model::selection::Targets;
     use crate::support::format;
     use crate::support::test_support::{
-        SimulatedShare, TempDir, app_starting_on, open_now, temp_dir, test_config, unlisted,
-        unlisted_with,
+        SimulatedShare, TempDir, app_on, app_starting_on, contract_folder, open_now,
+        run_background_until, save_images, temp_dir, test_config, unlisted, unlisted_with,
+        wait_until, with_fingerprints,
     };
-    use crate::support::test_support::{app_on, contract_folder, run_background_until, wait_until};
+    use crate::support::threads;
     use crate::support::threads::{Told, lock_even_if_poisoned};
     use crate::ui::actions;
+    use eframe::egui;
     use std::collections::{BTreeSet, HashSet};
     use std::ffi::OsStr;
     use std::fs;
@@ -2796,7 +2801,7 @@ mod tests {
     /// Opens the collection "show.m3u" of `sub` and `a.png` in `dir`, and asks for a sidecar write
     /// of every entry while the list is not yet checked. The write leaves a file "<name>.edited"
     /// beside each file it writes.
-    fn edit_an_unchecked_collection(dir: &std::path::Path) -> (crate::App, eframe::egui::Context) {
+    fn edit_an_unchecked_collection(dir: &std::path::Path) -> (crate::App, egui::Context) {
         fs::write(dir.join("show.m3u"), "sub\na.png\n").unwrap();
         let (mut app, ctx) = app_on(dir);
         open_now(&mut app, &ctx, dir.join("show.m3u"));
@@ -2910,7 +2915,7 @@ mod tests {
     fn the_search_for_jobs_cut_short_keeps_the_busy_pointer() {
         use std::sync::atomic::Ordering;
         let busy = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let ctx = eframe::egui::Context::default();
+        let ctx = egui::Context::default();
         let mut operations = super::FileOperations::new(&ctx, &busy);
         while operations.cut_short_rx.is_some() {
             let counted = busy.load(Ordering::Acquire);
@@ -2956,10 +2961,7 @@ mod tests {
     }
 
     /// In the main list, with no file kept beside it.
-    fn picked_alone(
-        path: PathBuf,
-        fingerprint: crate::files::file_io::FileFingerprint,
-    ) -> super::PickedAs {
+    fn picked_alone(path: PathBuf, fingerprint: file_io::FileFingerprint) -> super::PickedAs {
         super::PickedAs {
             path,
             fingerprint,
@@ -2974,7 +2976,7 @@ mod tests {
         let dir = contract_folder();
         let (mut app, _ctx) = app_on(&dir);
         let a = dir.join("a.png");
-        let seen = crate::files::file_io::fingerprint(&a).unwrap();
+        let seen = file_io::fingerprint(&a).unwrap();
         let from_a_search = super::PickedAs {
             kept_beside: Some(Default::default()),
             ..picked_alone(a.clone(), seen)
@@ -2994,7 +2996,7 @@ mod tests {
         let (mut app, _ctx) = app_on(&dir);
         let hidden = dir.join("sub/x.png");
         fs::write(&hidden, b"refused").unwrap();
-        let seen = crate::files::file_io::fingerprint(&hidden).unwrap();
+        let seen = file_io::fingerprint(&hidden).unwrap();
         app.ask_delete_instead("cifs".into(), &[picked_alone(hidden, seen)]);
         let told = app.notice.text().unwrap_or_default().to_owned();
         assert!(
@@ -3010,8 +3012,7 @@ mod tests {
         to: Vec<PathBuf>,
         job: &super::Job,
     ) -> Result<(), crate::files::renames::RenameFailed> {
-        let picked = crate::files::file_io::PickedFiles::new(from.clone());
-        let (_, picked) = picked.wait_for_fingerprints();
+        let picked = with_fingerprints(from.clone());
         // The window removes the plan once it has followed the renames, or the marks put back.
         let plans = job_log::jobs_dir().map(|jobs| jobs.to_path_buf());
         let renamed = crate::files::rename_steps::rename_files_planned_in(
@@ -3037,10 +3038,7 @@ mod tests {
     fn rename_while_b_is_locked(
         dir: &std::path::Path,
         with_sidecar: bool,
-    ) -> (
-        crate::metadata::xmp::SidecarLock,
-        thread::JoinHandle<Result<(), String>>,
-    ) {
+    ) -> (xmp::SidecarLock, thread::JoinHandle<Result<(), String>>) {
         let _ = fs::remove_dir_all(dir);
         fs::create_dir_all(dir).unwrap();
         let p = |n: &str| dir.join(n);
@@ -3050,9 +3048,9 @@ mod tests {
         if with_sidecar {
             fs::write(p("a.jpg.xmp"), "a's").unwrap();
         }
-        let held = crate::metadata::xmp::lock_sidecar(&p("b.jpg"));
+        let held = xmp::lock_sidecar(&p("b.jpg"));
         let (from, to) = (vec![p("a.jpg"), p("b.jpg")], vec![p("c.jpg"), p("d.jpg")]);
-        let renaming = crate::support::threads::spawn_in_a_test(move || {
+        let renaming = threads::spawn_in_a_test(move || {
             let job = super::Job::new("Renaming", 2, super::JobWrites::TheFiles, Vec::new());
             rename_files(from, to, &job).map_err(|e| e.text.to_string())
         });
@@ -3078,8 +3076,8 @@ mod tests {
         let p = |n: &str| dir.join(n);
         assert_eq!(fs::read_to_string(p("c.jpg.xmp")).unwrap(), "a's");
         // The first photo's locks are free while the rename waits for the second's.
-        drop(crate::metadata::xmp::lock_sidecar(&p("a.jpg")));
-        drop(crate::metadata::xmp::lock_sidecar(&p("c.jpg")));
+        drop(xmp::lock_sidecar(&p("a.jpg")));
+        drop(xmp::lock_sidecar(&p("c.jpg")));
         drop(held);
         renaming.join().unwrap().unwrap();
         assert_eq!(fs::read_to_string(p("d.jpg")).unwrap(), "b.jpg");
@@ -3091,10 +3089,10 @@ mod tests {
     #[test]
     fn a_rename_takes_the_sidecar_being_made() {
         let dir = temp_dir();
-        crate::metadata::xmp::jpeg_holding(&dir.join("a.jpg"), "/>");
+        xmp::jpeg_holding(&dir.join("a.jpg"), "/>");
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
         crate::support::test_support::wait_until(&mut app, &ctx, |a| !a.working());
-        let lock = crate::metadata::xmp::lock_sidecar(&dir.join("a.jpg"));
+        let lock = xmp::lock_sidecar(&dir.join("a.jpg"));
         let picked = app.picked_targets(&[0], None);
         let file = app.listed_file(0);
         app.rename_in_background(&ctx, vec![file], vec![dir.join("b.jpg")], picked);
@@ -3154,23 +3152,22 @@ mod tests {
     /// held.
     #[test]
     fn the_undo_of_rename_many_lists_no_folder_for_each_photo() {
-        use crate::metadata::xmp::FOLDERS_LISTED;
+        use xmp::FOLDERS_LISTED;
         let dir = temp_dir();
         let p = |n: &str| dir.join(n);
         let (from, to) = (vec![p("a.cr2"), p("b.cr2")], vec![p("c.cr2"), p("d.cr2")]);
         for f in &from {
             fs::write(f, "raw").unwrap();
         }
-        let mut names = crate::metadata::xmp::AdobeNames::default();
+        let mut names = xmp::AdobeNames::default();
         let plan = crate::files::rename_steps::plan_the_renames(&from, &to, &mut names).unwrap();
         let marks = Default::default();
         let mut journal =
             super::journal::start_journal_with_marks(&p("plans"), &plan, &marks).unwrap();
         for (k, f) in from.iter().enumerate() {
-            let proof =
-                super::journal::StepProof::Photo(crate::files::file_io::Checked::in_a_test(f));
+            let proof = super::journal::StepProof::Photo(file_io::Checked::in_a_test(f));
             journal.rename_step(k, proof).done_in_a_test().in_a_test();
-            fs::write(crate::metadata::xmp::sidecar(&to[k]), "another window's").unwrap();
+            fs::write(xmp::sidecar(&to[k]), "another window's").unwrap();
         }
         FOLDERS_LISTED.with(|listed| listed.set(0));
         let (_, left) = crate::files::rename_steps::undo_photo_by_photo(
@@ -3196,7 +3193,7 @@ mod tests {
         std::os::unix::fs::symlink(dir.join("sub"), dir.join("link")).unwrap();
         let (mut app, ctx) = app_on(&dir);
         app.transfer(
-            crate::files::file_io::PickedFiles::new(vec![dir.join("a.png")]),
+            file_io::PickedFiles::new(vec![dir.join("a.png")]),
             dir.join("link"),
             super::Transfer::Copy,
         );
@@ -3214,7 +3211,7 @@ mod tests {
     fn nothing_is_deleted_while_a_list_is_read() {
         let d = temp_dir();
         fs::create_dir_all(d.join("sub")).unwrap();
-        image::RgbImage::new(2, 2).save(d.join("a.png")).unwrap();
+        save_images(&d, 2, &["a.png"]);
         fs::write(d.join("show.m3u"), "sub\na.png\n").unwrap();
         let (mut app, ctx) = app_on(&d);
         open_now(&mut app, &ctx, d.join("show.m3u"));
@@ -3237,7 +3234,7 @@ mod tests {
     fn only_a_whole_listing_checks_a_list() {
         let d = temp_dir();
         fs::create_dir_all(d.join("sub")).unwrap();
-        image::RgbImage::new(2, 2).save(d.join("a.png")).unwrap();
+        save_images(&d, 2, &["a.png"]);
         fs::write(d.join("show.m3u"), "sub\na.png\n").unwrap();
         let (mut app, ctx) = app_on(&d);
         open_now(&mut app, &ctx, d.join("show.m3u"));
@@ -3267,9 +3264,7 @@ mod tests {
         let d = temp_dir();
         fs::create_dir_all(d.join("media/CARD")).unwrap();
         std::os::unix::fs::symlink(d.join("media/CARD"), d.join("link")).unwrap();
-        for f in ["a.png", "12:30.png"] {
-            image::RgbImage::new(2, 2).save(d.join(f)).unwrap();
-        }
+        save_images(&d, 2, &["a.png", "12:30.png"]);
         let (mut app, ctx) = app_on(&d);
         let listed = |a: &crate::App| a.list.files().len() == 2;
         wait_until(&mut app, &ctx, listed);
@@ -3285,7 +3280,7 @@ mod tests {
         ] {
             app.notice.clear();
             app.transfer(
-                crate::files::file_io::PickedFiles::new(files.clone()),
+                file_io::PickedFiles::new(files.clone()),
                 d.join(to),
                 transfer,
             );
@@ -3308,11 +3303,7 @@ mod tests {
             ("media/CARD", "ext4", "media/CARD/12:30.png"),
         ] {
             new_names::test_mount(&card, Some(file_system));
-            app.transfer(
-                crate::files::file_io::PickedFiles::new(files.clone()),
-                d.join(to),
-                Copy,
-            );
+            app.transfer(file_io::PickedFiles::new(files.clone()), d.join(to), Copy);
             wait_until(&mut app, &ctx, |a| !a.working());
             assert!(d.join(copy).exists(), "{to}: {:?}", app.notice.text());
         }
@@ -3346,7 +3337,7 @@ mod tests {
         };
         wait_until(&mut app, &ctx, |a| names(a) == ["a.png", "b.png"]);
         app.transfer(
-            crate::files::file_io::PickedFiles::new(vec![tree.join("a.png")]),
+            file_io::PickedFiles::new(vec![tree.join("a.png")]),
             tree.join("in"),
             super::Transfer::Move,
         );
@@ -3354,7 +3345,7 @@ mod tests {
             !a.working() && names(a) == ["b.png", "inner/a.png"]
         });
         app.transfer(
-            crate::files::file_io::PickedFiles::new(vec![tree.join("b.png")]),
+            file_io::PickedFiles::new(vec![tree.join("b.png")]),
             tree.join("out"),
             super::Transfer::Move,
         );
@@ -3393,11 +3384,11 @@ mod tests {
     #[test]
     fn a_rename_on_fat_with_a_refused_name_is_told_first() {
         let d = temp_dir();
-        image::RgbImage::new(2, 2).save(d.join("a.png")).unwrap();
+        save_images(&d, 2, &["a.png"]);
         let (mut app, ctx) = app_on(&d);
         wait_until(&mut app, &ctx, |a| a.list.files().len() == 1);
         let rename = |app: &mut crate::App| {
-            let picked = crate::files::file_io::PickedFiles::new(vec![d.join("a.png")]);
+            let picked = file_io::PickedFiles::new(vec![d.join("a.png")]);
             let listed = vec![app.listed_file(0)];
             app.rename_in_background(&ctx, listed, vec![d.join("12:30.png")], picked);
             wait_until(app, &ctx, |a| !a.working());
@@ -3426,7 +3417,7 @@ mod tests {
         image::RgbImage::new(2, 2).save(&old).unwrap();
         let (mut app, ctx) = app_on(&d);
         wait_until(&mut app, &ctx, |a| a.list.files().len() == 1);
-        let picked = crate::files::file_io::PickedFiles::new(vec![old.clone()]);
+        let picked = file_io::PickedFiles::new(vec![old.clone()]);
         let listed = vec![app.listed_file(0)];
         app.rename_in_background(&ctx, listed, vec![new.clone()], picked);
         let kept = |a: &crate::App| !a.working() && a.file_operations.undo.is_some();
@@ -3453,9 +3444,7 @@ mod tests {
     #[test]
     fn rename_acts_only_on_the_file_it_names() {
         let d = temp_dir();
-        for name in ["a.png", "b.png"] {
-            image::RgbImage::new(2, 2).save(d.join(name)).unwrap();
-        }
+        save_images(&d, 2, &["a.png", "b.png"]);
         let (mut app, ctx) = app_on(&d);
         wait_until(&mut app, &ctx, |a| a.list.files().len() == 2);
         app.run(&ctx, actions::Action::SelectAll);
@@ -3477,9 +3466,7 @@ mod tests {
     fn a_rename_to_another_normalization_of_a_name_beside_it_keeps_both_rows() {
         let d = temp_dir();
         let (nfd, nfc) = ("Cafe\u{301}.png", "Caf\u{e9}.png");
-        for name in [nfd, "b.png"] {
-            image::RgbImage::new(2, 2).save(d.join(name)).unwrap();
-        }
+        save_images(&d, 2, &[nfd, "b.png"]);
         let (mut app, ctx) = app_on(&d);
         wait_until(&mut app, &ctx, |a| a.list.files().len() == 2);
         let b = (app.list.files().iter())
@@ -3546,7 +3533,7 @@ mod tests {
         let ((mut keyword, keyword_ctx), (mut rename, rename_ctx)) = (stale(), stale());
         let (mut delete, delete_ctx) = stale();
         let from = vec![first.listed_file(0), first.listed_file(1)];
-        let picked = crate::files::file_io::PickedFiles::listed(from.clone());
+        let picked = file_io::PickedFiles::listed(from.clone());
         first.rename_in_background(&first_ctx, from, vec![b.clone(), a.clone()], picked);
         wait_until(&mut first, &first_ctx, |app| {
             app.file_operations.renaming.is_none()
@@ -3565,12 +3552,9 @@ mod tests {
         wait_until(&mut keyword, &keyword_ctx, |app| {
             !app.file_operations.is_writing_sidecars()
         });
-        assert!(
-            crate::metadata::xmp::read(&a).keywords.is_empty(),
-            "a keyword landed"
-        );
+        assert!(xmp::read(&a).keywords.is_empty(), "a keyword landed");
         let from = vec![rename.listed_file(0)];
-        let picked = crate::files::file_io::PickedFiles::listed(from.clone());
+        let picked = file_io::PickedFiles::listed(from.clone());
         rename.rename_in_background(&rename_ctx, from, vec![c.clone()], picked);
         wait_until(&mut rename, &rename_ctx, |app| {
             app.file_operations.renaming.is_none()
@@ -3603,7 +3587,7 @@ mod tests {
             &job,
         );
         drop(share);
-        crate::files::file_io::take_saves_failed();
+        file_io::take_saves_failed();
         assert!(swapped.is_err());
         let read = |n: &str| fs::read_to_string(p(n)).unwrap();
         assert_eq!((read("a.jpg"), read("b.jpg")), ("a".into(), "b".into()));
@@ -3686,8 +3670,7 @@ mod tests {
         let p = |n: &str| dir.join(n);
         fs::write(p("a.jpg"), "a").unwrap();
         let job = super::Job::new("Renaming", 1, super::JobWrites::TheFiles, Vec::new());
-        let picked = crate::files::file_io::PickedFiles::new(vec![p("a.jpg")]);
-        let (_, picked) = picked.wait_for_fingerprints();
+        let picked = with_fingerprints(vec![p("a.jpg")]);
         // Stopped before its step, it puts every old name back.
         job.stop_before_it_starts();
         let failed = crate::files::rename_steps::rename_files_planned_in(
@@ -3706,7 +3689,7 @@ mod tests {
         // Risk: a second Rename Many of the photo while the window follows the plan put back leaves
         // two plans of it.
         let busy = Arc::default();
-        let held = put_back.hold_names(crate::support::threads::Working::new(&busy));
+        let held = put_back.hold_names(threads::Working::new(&busy));
         held.with_names(|_, names| assert!(names.contains(&p("a.jpg")), "{names:?}"));
         // Killed before the window followed the marks put back: the plan stays.
         drop(put_back);
@@ -3714,7 +3697,7 @@ mod tests {
         let mut found = super::journal::renames_done_in(&p("plans"));
         assert_eq!(found.len(), 1);
         assert!(found[0].pairs().is_empty());
-        let held = found[0].hold_names(crate::support::threads::Working::new(&busy));
+        let held = found[0].hold_names(threads::Working::new(&busy));
         held.with_names(|_, names| assert!(names.contains(&p("c.jpg")), "{names:?}"));
         found
             .into_iter()
@@ -3731,18 +3714,15 @@ mod tests {
         let (photo, side) = (dir.join("a.jpg"), dir.join("a.jpg.xmp"));
         fs::write(&photo, "photo").unwrap();
         fs::write(&side, "own").unwrap();
-        let picked = crate::files::file_io::PickedFiles::new(vec![photo.clone()]);
-        let (_, picked) = picked.wait_for_fingerprints();
+        let picked = with_fingerprints(vec![photo.clone()]);
         // The sidecar's old name cannot be unlinked, so it cannot be moved into the trash.
         let share = SimulatedShare::over(&dir);
         share.cannot_rename_in_one_step();
         share.unlink_fails(&side, libc::EPERM);
-        let mut errors = Vec::new();
-        let (went, _, _) = delete_steps::delete_chunk_alone(
+        let (went, errors) = delete_steps::delete_chunk_alone(
             slice::from_ref(&photo),
             &picked,
             (super::Removal::Trash, None),
-            &mut errors,
         );
         drop(share);
         assert!(went.is_empty(), "{errors:?}");
@@ -3760,18 +3740,11 @@ mod tests {
         let (photo, side) = (dir.join("a.jpg"), dir.join("a.jpg.xmp"));
         fs::write(&photo, "photo").unwrap();
         fs::write(&side, "own").unwrap();
-        let picked = crate::files::file_io::PickedFiles::new(vec![photo.clone()]);
-        let (_, picked) = picked.wait_for_fingerprints();
+        let picked = with_fingerprints(vec![photo.clone()]);
         lock_even_if_poisoned(&BREAKING_FILES).push(side.clone());
-        let mut errors = Vec::new();
         let photos = slice::from_ref(&photo);
         let cut = catch_panic(|| {
-            delete_steps::delete_chunk_alone(
-                photos,
-                &picked,
-                (super::Removal::Trash, None),
-                &mut errors,
-            )
+            delete_steps::delete_chunk_alone(photos, &picked, (super::Removal::Trash, None))
         });
         lock_even_if_poisoned(&BREAKING_FILES).retain(|p| *p != side);
         assert!(cut.is_none(), "the kill came");
@@ -3785,29 +3758,23 @@ mod tests {
     /// (#308).
     #[test]
     fn a_failed_gio_leaves_the_files_that_went_to_undo() {
-        use crate::files::trash::GIO_REFUSES_IN_A_TEST;
+        use trash::GIO_REFUSES_IN_A_TEST;
         let pid = process::id();
         let dir = temp_dir();
         let names = ["a", "stuck-b", "c"].map(|n| format!("{n}-{pid}.jpg"));
         let photos = names.clone().map(|n| dir.join(n));
         for p in &photos {
             fs::write(p, "photo").unwrap();
-            fs::write(crate::metadata::xmp::sidecar(p), "keywords").unwrap();
+            fs::write(xmp::sidecar(p), "keywords").unwrap();
         }
-        let picked = crate::files::file_io::PickedFiles::new(photos.to_vec());
-        let (_, picked) = picked.wait_for_fingerprints();
+        let picked = with_fingerprints(photos.to_vec());
         GIO_REFUSES_IN_A_TEST.set(Some(vec![photos[1].clone()]));
-        let mut errors = Vec::new();
-        let (went, _, _) = delete_steps::delete_chunk_alone(
-            &photos,
-            &picked,
-            (super::Removal::Trash, None),
-            &mut errors,
-        );
+        let (went, errors) =
+            delete_steps::delete_chunk_alone(&photos, &picked, (super::Removal::Trash, None));
         assert_eq!(went, [photos[0].clone(), photos[2].clone()], "{errors:?}");
         assert!(photos[1].exists());
         assert_eq!(
-            fs::read_to_string(crate::metadata::xmp::sidecar(&photos[1])).unwrap(),
+            fs::read_to_string(xmp::sidecar(&photos[1])).unwrap(),
             "keywords"
         );
         assert!(errors[0].contains(&names[1]), "{errors:?}");
@@ -3828,10 +3795,7 @@ mod tests {
     #[test]
     fn a_sidecar_left_by_the_trash_is_counted_by_its_answer_not_a_look() {
         let dir = contract_folder();
-        let (photo, side) = (
-            dir.join("a.png"),
-            crate::metadata::xmp::sidecar(&dir.join("a.png")),
-        );
+        let (photo, side) = (dir.join("a.png"), xmp::sidecar(&dir.join("a.png")));
         let (mut app, ctx) = app_on(&dir);
         let share = SimulatedShare::over(&dir);
         share.cannot_rename_in_one_step();
@@ -3932,22 +3896,19 @@ mod tests {
         for photo_is_refused in [false, true] {
             let dir = contract_folder();
             let a = dir.join("a.png");
-            let side = crate::metadata::xmp::sidecar(&a);
-            let picked = crate::files::file_io::PickedFiles::new(vec![a.clone()]);
-            let (_, picked) = picked.wait_for_fingerprints();
+            let side = xmp::sidecar(&a);
+            let picked = with_fingerprints(vec![a.clone()]);
             let refused = photo_is_refused.then(|| vec![a.clone()]);
-            crate::files::trash::GIO_REFUSES_IN_A_TEST.set(refused);
+            trash::GIO_REFUSES_IN_A_TEST.set(refused);
             let share = SimulatedShare::over(&dir);
             if !photo_is_refused {
                 share.loses_answers_from(&side, libc::EIO);
             }
             share.fails_after_step(&side, &[&side], libc::EIO);
-            let mut errors = Vec::new();
-            let (gone, _, _) = delete_steps::delete_chunk_alone(
+            let (gone, errors) = delete_steps::delete_chunk_alone(
                 slice::from_ref(&a),
                 &picked,
                 (super::Removal::Trash, None),
-                &mut errors,
             );
             drop(share);
             assert!(gone.is_empty() && a.exists(), "{errors:?}");
@@ -3963,18 +3924,15 @@ mod tests {
         let (photo, side) = (dir.join("a.jpg"), dir.join("a.jpg.xmp"));
         fs::write(&photo, "photo").unwrap();
         fs::write(&side, "own").unwrap();
-        let picked = crate::files::file_io::PickedFiles::new(vec![photo.clone()]);
-        let (_, picked) = picked.wait_for_fingerprints();
+        let picked = with_fingerprints(vec![photo.clone()]);
         // The photo's name cannot be unlinked, so the photo cannot be moved into the trash.
         let share = SimulatedShare::over(&dir);
         share.cannot_rename_in_one_step();
         share.unlink_fails(&photo, libc::EPERM);
-        let mut errors = Vec::new();
-        let (went, _, _) = delete_steps::delete_chunk_alone(
+        let (went, errors) = delete_steps::delete_chunk_alone(
             slice::from_ref(&photo),
             &picked,
             (super::Removal::Trash, None),
-            &mut errors,
         );
         drop(share);
         assert!(went.is_empty(), "{errors:?}");
@@ -3998,18 +3956,12 @@ mod tests {
             fs::write(&cr2, "cr2").unwrap();
             fs::write(&nef, "nef").unwrap();
             fs::write(&side, "adobe").unwrap();
-            let picked = crate::files::file_io::PickedFiles::new(both.to_vec());
-            let (_, picked) = picked.wait_for_fingerprints();
+            let picked = with_fingerprints(both.to_vec());
             let share = SimulatedShare::over(&dir);
             share.cannot_rename_in_one_step();
             share.unlink_fails(stays, libc::EPERM);
-            let mut errors = Vec::new();
-            let (went, _, _) = delete_steps::delete_chunk_alone(
-                &both,
-                &picked,
-                (super::Removal::Trash, None),
-                &mut errors,
-            );
+            let (went, errors) =
+                delete_steps::delete_chunk_alone(&both, &picked, (super::Removal::Trash, None));
             drop(share);
             assert_eq!(went, slice::from_ref(goes), "{errors:?}");
             assert!(stays.exists() && !goes.exists());
@@ -4025,8 +3977,8 @@ mod tests {
                 marks: Default::default(),
                 collection: None,
             };
-            let crate::files::trash::Restored { back, error, .. } =
-                crate::files::trash::restore(&trash_move, super::trash_dirs);
+            let trash::Restored { back, error, .. } =
+                trash::restore(&trash_move, super::trash_dirs);
             assert_eq!(back, slice::from_ref(goes), "{error:?}");
         }
     }
@@ -4043,8 +3995,7 @@ mod tests {
         // A file where the plans' folder should be, so that no plan can be made in it.
         fs::write(p("plans"), "").unwrap();
         let job = super::Job::new("Renaming", 2, super::JobWrites::TheFiles, Vec::new());
-        let picked = crate::files::file_io::PickedFiles::new(vec![p("a.jpg"), p("b.jpg")]);
-        let (_, picked) = picked.wait_for_fingerprints();
+        let picked = with_fingerprints(vec![p("a.jpg"), p("b.jpg")]);
         let refused = crate::files::rename_steps::rename_files_planned_in(
             Some(p("plans")),
             (vec![p("a.jpg"), p("b.jpg")], vec![p("b.jpg"), p("a.jpg")]),
@@ -4162,11 +4113,11 @@ mod tests {
         assert!(rename_files(vec![p("d.jpg")], vec![p("c.jpg")], &job).is_err());
         // A sidecar that is a link pointing nowhere goes with its file too, not left behind for the
         // next file of the old name.
-        crate::files::file_io::create_file(&p("f.jpg"), "f").unwrap();
+        file_io::create_file(&p("f.jpg"), "f").unwrap();
         std::os::unix::fs::symlink(p("nowhere"), p("f.jpg.xmp")).unwrap();
         rename_files(vec![p("f.jpg")], vec![p("g.jpg")], &job).unwrap();
         assert!(fs::symlink_metadata(p("f.jpg.xmp")).is_err());
-        assert!(crate::files::file_io::is_link(&p("g.jpg.xmp")).unwrap());
+        assert!(file_io::is_link(&p("g.jpg.xmp")).unwrap());
         // On a disk that keeps case, the folder lists both a hard link G.JPG and g.jpg, so G.JPG is
         // a name of its own: the rename is refused, and both names stay.
         fs::hard_link(p("g.jpg"), p("G.JPG")).unwrap();
@@ -4240,7 +4191,7 @@ mod tests {
 
     /// "" when `path` has none.
     fn side(path: &std::path::Path) -> String {
-        fs::read_to_string(crate::metadata::xmp::sidecar(path)).unwrap_or_default()
+        fs::read_to_string(xmp::sidecar(path)).unwrap_or_default()
     }
 
     /// Also work started outside a job (Undo, Save As, Crop). Risk: Undo runs in the middle of a
@@ -4248,9 +4199,7 @@ mod tests {
     #[test]
     fn work_on_a_file_holds_others_back() {
         let dir = temp_dir();
-        for name in ["a.png", "b.png"] {
-            image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
-        }
+        save_images(&dir, 4, &["a.png", "b.png"]);
         let a = dir.join("a.png");
         let (mut app, ctx) = app_on(&dir);
         // Work that touches none of the user's files is never held back, also while a keywords job
@@ -4332,7 +4281,7 @@ mod tests {
     }
 
     /// Run on a.png (and b.png) of `contract_folder`.
-    type Op = fn(&mut crate::App, &eframe::egui::Context, &std::path::Path);
+    type Op = fn(&mut crate::App, &egui::Context, &std::path::Path);
     /// What must hold after an operation of the contract.
     type Check = fn(&crate::App, &std::path::Path) -> bool;
 
@@ -4345,7 +4294,7 @@ mod tests {
                 "move",
                 |app, _, d| {
                     app.transfer(
-                        crate::files::file_io::PickedFiles::new(vec![d.join("a.png")]),
+                        file_io::PickedFiles::new(vec![d.join("a.png")]),
                         d.join("sub"),
                         super::Transfer::Move,
                     )
@@ -4355,7 +4304,7 @@ mod tests {
                     to.exists()
                         && !d.join("a.png").exists()
                         && side(&to) == "a"
-                        && !crate::metadata::xmp::sidecar(&d.join("a.png")).exists()
+                        && !xmp::sidecar(&d.join("a.png")).exists()
                         && (!cfg!(feature = "marks")
                             || (stars(app, &to) == 3 && stars(app, &d.join("a.png")) == 0))
                 },
@@ -4364,7 +4313,7 @@ mod tests {
                 "copy",
                 |app, _, d| {
                     app.transfer(
-                        crate::files::file_io::PickedFiles::new(vec![d.join("a.png")]),
+                        file_io::PickedFiles::new(vec![d.join("a.png")]),
                         d.join("sub"),
                         super::Transfer::Copy,
                     )
@@ -4384,7 +4333,7 @@ mod tests {
             (
                 "copy for sharing",
                 |app, _, d| {
-                    let paths = crate::files::file_io::PickedFiles::new(vec![d.join("a.png")]);
+                    let paths = file_io::PickedFiles::new(vec![d.join("a.png")]);
                     app.copy_for_sharing(
                         paths,
                         d.join("sub"),
@@ -4398,7 +4347,7 @@ mod tests {
                         && image::image_dimensions(&to).ok() == Some((8, 8))
                         && a.exists()
                         && side(&a) == "a"
-                        && !crate::metadata::xmp::sidecar(&to).exists()
+                        && !xmp::sidecar(&to).exists()
                         && (!cfg!(feature = "marks")
                             || (stars(app, &to) == 0 && stars(app, &a) == 3))
                 },
@@ -4410,7 +4359,7 @@ mod tests {
                         ctx,
                         unlisted(vec![d.join("a.png")]),
                         vec![d.join("c.png")],
-                        crate::files::file_io::PickedFiles::new(vec![d.join("a.png")]),
+                        file_io::PickedFiles::new(vec![d.join("a.png")]),
                     )
                 },
                 |app, d| {
@@ -4428,12 +4377,7 @@ mod tests {
                     app.list.select([0, 1].into_iter().collect());
                     let picked = vec![d.join("a.png"), d.join("b.png")];
                     let targets = app.targets().unwrap();
-                    app.rename_many(
-                        ctx,
-                        "x#",
-                        targets,
-                        crate::files::file_io::PickedFiles::new(picked),
-                    );
+                    app.rename_many(ctx, "x#", targets, file_io::PickedFiles::new(picked));
                 },
                 |app, d| {
                     side(&d.join("x1.png")) == "a"
@@ -4451,7 +4395,7 @@ mod tests {
                 },
                 |app, d| {
                     !d.join("a.png").exists()
-                        && !crate::metadata::xmp::sidecar(&d.join("a.png")).exists()
+                        && !xmp::sidecar(&d.join("a.png")).exists()
                         && (!cfg!(feature = "marks") || stars(app, &d.join("a.png")) == 0)
                 },
             ),
@@ -4459,9 +4403,9 @@ mod tests {
                 "save as over b",
                 |app, ctx, d| {
                     let how = app.shown_copy();
-                    let a = crate::files::file_io::PickedFiles::new(vec![d.join("a.png")]);
+                    let a = file_io::PickedFiles::new(vec![d.join("a.png")]);
                     let b = d.join("b.png");
-                    let at_pick = crate::files::file_io::fingerprint(&b);
+                    let at_pick = file_io::fingerprint(&b);
                     app.save_as_to(ctx, a, how, (b, at_pick));
                 },
                 |app, d| {
@@ -4479,11 +4423,11 @@ mod tests {
                         ..app.shown_copy()
                     };
                     let b = d.join("b.png");
-                    let at_pick = crate::files::file_io::fingerprint(&b);
+                    let at_pick = file_io::fingerprint(&b);
                     app.export_frames(ctx, d.join("g.gif"), Some(0), (b, at_pick), how)
                 },
                 |app, d| {
-                    !crate::metadata::xmp::sidecar(&d.join("b.png")).exists()
+                    !xmp::sidecar(&d.join("b.png")).exists()
                         && (!cfg!(feature = "marks") || stars(app, &d.join("b.png")) == 0)
                 },
             ),
@@ -4491,7 +4435,7 @@ mod tests {
                 "undo a move",
                 |app, ctx, d| {
                     app.transfer(
-                        crate::files::file_io::PickedFiles::new(vec![d.join("a.png")]),
+                        file_io::PickedFiles::new(vec![d.join("a.png")]),
                         d.join("sub"),
                         super::Transfer::Move,
                     );
@@ -4516,7 +4460,7 @@ mod tests {
                         ctx,
                         unlisted(vec![d.join("a.png")]),
                         vec![d.join("c.png")],
-                        crate::files::file_io::PickedFiles::new(vec![d.join("a.png")]),
+                        file_io::PickedFiles::new(vec![d.join("a.png")]),
                     );
                     // An operation held back says so, and there is nothing to wait for. The plan
                     // holds the files until it goes, which the busy pointer shows.
@@ -4541,12 +4485,12 @@ mod tests {
                 |app, ctx, d| {
                     // The fixture's sidecar only says whose it is. It is not XMP that Glimt could
                     // write over.
-                    let _ = fs::remove_file(crate::metadata::xmp::sidecar(&d.join("a.png")));
+                    let _ = fs::remove_file(xmp::sidecar(&d.join("a.png")));
                     app.write_sidecars(
                         ctx,
                         "Saving keywords",
                         unlisted_with(vec![(d.join("a.png"), ())]),
-                        |p, _| crate::metadata::xmp::add_tags(p, &["Tag".into()]),
+                        |p, _| xmp::add_tags(p, &["Tag".into()]),
                         |_, _| None,
                     );
                 },
@@ -4559,7 +4503,7 @@ mod tests {
                 },
                 |app, d| {
                     !d.join("a.png").exists()
-                        && !crate::metadata::xmp::sidecar(&d.join("a.png")).exists()
+                        && !xmp::sidecar(&d.join("a.png")).exists()
                         && matches!(app.file_operations.undo, Some(super::Undo::Trash(_)))
                         && (!cfg!(feature = "marks") || stars(app, &d.join("a.png")) == 0)
                 },
@@ -4732,7 +4676,7 @@ mod tests {
     /// next `r.cr2` of that folder.
     #[test]
     fn adobe_sidecars_follow_their_raw_file() {
-        use eframe::egui::Context;
+        use egui::Context;
         use std::path::Path;
         type RawOp = fn(&mut crate::App, &Context, &Path, &str);
         // Each operation on one file, and the name the file has after it, without its extension
@@ -4748,7 +4692,7 @@ mod tests {
                 "copy",
                 |app, _, d, f| {
                     app.transfer(
-                        crate::files::file_io::PickedFiles::new(vec![d.join(f)]),
+                        file_io::PickedFiles::new(vec![d.join(f)]),
                         d.join("sub"),
                         super::Transfer::Copy,
                     )
@@ -4765,7 +4709,7 @@ mod tests {
                 |app, ctx, d, f| {
                     let at = (app.list.files().iter()).position(|n| *n == *f);
                     app.list.select(at.into_iter().collect());
-                    let picked = crate::files::file_io::PickedFiles::new(vec![d.join(f)]);
+                    let picked = file_io::PickedFiles::new(vec![d.join(f)]);
                     let targets = app.targets().unwrap();
                     app.rename_many(ctx, "x#", targets, picked);
                 },
@@ -4808,7 +4752,7 @@ mod tests {
         ];
         fn move_to_sub(app: &mut crate::App, _: &Context, d: &Path, f: &str) {
             app.transfer(
-                crate::files::file_io::PickedFiles::new(vec![d.join(f)]),
+                file_io::PickedFiles::new(vec![d.join(f)]),
                 d.join("sub"),
                 super::Transfer::Move,
             );
@@ -4819,7 +4763,7 @@ mod tests {
                 ctx,
                 unlisted(vec![d.join(f)]),
                 vec![to],
-                crate::files::file_io::PickedFiles::new(vec![d.join(f)]),
+                file_io::PickedFiles::new(vec![d.join(f)]),
             );
         }
         fn delete(app: &mut crate::App, ctx: &Context, f: &str, removal: super::Removal) {
@@ -4887,7 +4831,7 @@ mod tests {
     /// along in either order, and no error is told.
     #[test]
     fn adobe_sidecars_of_one_stem_never_block_a_rename_or_undo() {
-        use eframe::egui::Context;
+        use egui::Context;
         use std::path::Path;
         // Its name, the files in the folder, what is done, and the names in the folder and in its
         // sub after it.
@@ -4905,7 +4849,7 @@ mod tests {
                 |app, _, d| {
                     let paths = ["a.cr2", "r.cr2", "r.nef"].map(|f| d.join(f)).to_vec();
                     app.transfer(
-                        crate::files::file_io::PickedFiles::new(paths),
+                        file_io::PickedFiles::new(paths),
                         d.join("sub"),
                         super::Transfer::Move,
                     )
@@ -4918,10 +4862,7 @@ mod tests {
                 &["r.cr2", "r.nef", "r.xmp"],
                 |app, _, d| {
                     app.transfer(
-                        crate::files::file_io::PickedFiles::new(vec![
-                            d.join("r.nef"),
-                            d.join("r.cr2"),
-                        ]),
+                        file_io::PickedFiles::new(vec![d.join("r.nef"), d.join("r.cr2")]),
                         d.join("sub"),
                         super::Transfer::Move,
                     )
@@ -4937,7 +4878,7 @@ mod tests {
                         ctx,
                         unlisted(vec![d.join("r.cr2")]),
                         vec![d.join("r.CR2")],
-                        crate::files::file_io::PickedFiles::new(vec![d.join("r.cr2")]),
+                        file_io::PickedFiles::new(vec![d.join("r.cr2")]),
                     )
                 },
                 &["r.CR2", "r.xmp"],
@@ -4948,7 +4889,7 @@ mod tests {
                 &["r.cr2", "r.XMP"],
                 |app, _, d| {
                     app.transfer(
-                        crate::files::file_io::PickedFiles::new(vec![d.join("r.cr2")]),
+                        file_io::PickedFiles::new(vec![d.join("r.cr2")]),
                         d.join("sub"),
                         super::Transfer::Move,
                     )
@@ -4961,7 +4902,7 @@ mod tests {
                 &["r.cr2", "r.nef", "r.xmp"],
                 |app, _, d| {
                     app.transfer(
-                        crate::files::file_io::PickedFiles::new(vec![d.join("r.cr2")]),
+                        file_io::PickedFiles::new(vec![d.join("r.cr2")]),
                         d.join("sub"),
                         super::Transfer::Move,
                     )
@@ -4974,7 +4915,7 @@ mod tests {
                 &["r.CR2", "r.Nef", "r.xmp"],
                 |app, _, d| {
                     app.transfer(
-                        crate::files::file_io::PickedFiles::new(vec![d.join("r.CR2")]),
+                        file_io::PickedFiles::new(vec![d.join("r.CR2")]),
                         d.join("sub"),
                         super::Transfer::Move,
                     )
@@ -4987,7 +4928,7 @@ mod tests {
                 &["r.cr2", "r.nef", "r.xmp"],
                 |app, ctx, d| {
                     app.transfer(
-                        crate::files::file_io::PickedFiles::new(vec![d.join("r.cr2")]),
+                        file_io::PickedFiles::new(vec![d.join("r.cr2")]),
                         d.join("sub"),
                         super::Transfer::Move,
                     );
@@ -5004,7 +4945,7 @@ mod tests {
                         ctx,
                         unlisted(vec![d.join("r.cr2")]),
                         vec![d.join("s.cr2")],
-                        crate::files::file_io::PickedFiles::new(vec![d.join("r.cr2")]),
+                        file_io::PickedFiles::new(vec![d.join("r.cr2")]),
                     );
                     undo(app, ctx);
                 },
@@ -5021,7 +4962,7 @@ mod tests {
                         ctx,
                         unlisted(from.to_vec()),
                         to.to_vec(),
-                        crate::files::file_io::PickedFiles::new(from.to_vec().to_vec()),
+                        file_io::PickedFiles::new(from.to_vec().to_vec()),
                     );
                     undo(app, ctx);
                 },
@@ -5114,7 +5055,7 @@ mod tests {
         for order in [["r.nef", "r.cr2"], ["r.cr2", "r.nef"]] {
             let paths = order.map(|f| d.join(f)).to_vec();
             app.transfer(
-                crate::files::file_io::PickedFiles::new(paths),
+                file_io::PickedFiles::new(paths),
                 d.join("sub"),
                 super::Transfer::Move,
             );
@@ -5140,7 +5081,7 @@ mod tests {
             }
             let (mut app, ctx) = app_on(&d);
             app.transfer(
-                crate::files::file_io::PickedFiles::new(order.map(|f| d.join(f)).to_vec()),
+                file_io::PickedFiles::new(order.map(|f| d.join(f)).to_vec()),
                 d.join("sub"),
                 super::Transfer::Move,
             );
@@ -5167,7 +5108,7 @@ mod tests {
         let fillers: Vec<PathBuf> = (0..12).map(|i| d.join(format!("f{i}.jpg"))).collect();
         // A stem whose two RAW files fall in different chunks of the sidecar locks.
         let chunk_of = |all: &[PathBuf], p: &PathBuf| {
-            let chunks = crate::metadata::xmp::chunks_by_sidecar_lock(all, 100);
+            let chunks = xmp::chunks_by_sidecar_lock(all, 100);
             chunks.iter().position(|c| c.contains(p))
         };
         let (cr2, nef, side, all) = (0..200)
@@ -5188,8 +5129,7 @@ mod tests {
                     fs::write(f, "photo").unwrap();
                 }
                 fs::write(&side, "adobe").unwrap();
-                let picked = crate::files::file_io::PickedFiles::new(all.clone());
-                let (_, picked) = picked.wait_for_fingerprints();
+                let picked = with_fingerprints(all.clone());
                 // Changed after the pick, it is left alone.
                 if let Some(stays) = stays {
                     fs::write(stays, "changed since").unwrap();
@@ -5197,7 +5137,7 @@ mod tests {
                 let job =
                     super::Job::new("Deleting", all.len(), super::JobWrites::TheFiles, vec![]);
                 let mut errors = Vec::new();
-                crate::metadata::xmp::FOLDERS_LISTED.with(|listed| listed.set(0));
+                xmp::FOLDERS_LISTED.with(|listed| listed.set(0));
                 let deleted = delete_steps::delete_in_chunks(
                     &all,
                     &picked,
@@ -5208,7 +5148,7 @@ mod tests {
                 let (gone, sides) = (deleted.gone, deleted.sides);
                 let case = format!("{removal:?} {stays:?} {errors:?}");
                 // The folder is read once for the whole job, not once for each chunk.
-                let listed = crate::metadata::xmp::FOLDERS_LISTED.with(|listed| listed.get());
+                let listed = xmp::FOLDERS_LISTED.with(|listed| listed.get());
                 assert_eq!(listed, 1, "{case}");
                 assert_eq!(
                     gone.len(),
@@ -5294,9 +5234,9 @@ mod tests {
                 let picked: Vec<PathBuf> = files.iter().map(|f| f.path.clone()).collect();
                 files.push(sidecar(photos.join("p0.jpg.xmp"), &picked[0]));
                 files.push(file(refused.clone(), CaseFileIs::Photo, (20, 5)));
-                files.push(sidecar(crate::metadata::xmp::sidecar(&refused), &refused));
+                files.push(sidecar(xmp::sidecar(&refused), &refused));
                 let picked = [picked, vec![refused]].concat();
-                assert!(crate::metadata::xmp::chunks_by_sidecar_lock(&picked, 100).len() >= 2);
+                assert!(xmp::chunks_by_sidecar_lock(&picked, 100).len() >= 2);
                 (files, picked)
             }
             _ => (
@@ -5367,7 +5307,7 @@ mod tests {
     fn delete_job(case: &crate::support::test_support::Case) {
         let refused = sidecars_the_trash_refuses(case);
         if !refused.is_empty() {
-            crate::files::trash::GIO_REFUSES_IN_A_TEST.set(Some(refused));
+            trash::GIO_REFUSES_IN_A_TEST.set(Some(refused));
         }
         let _shares = lost_answer_out_of_the_trash(case);
         let removal = match case.job {
@@ -5378,8 +5318,7 @@ mod tests {
             .then(|| super::journal::delete_log_in(&case.logs()));
         let writes = super::JobWrites::TheFiles;
         let job = super::Job::new("Deleting", case.picked.len(), writes, Vec::new());
-        let picked = crate::files::file_io::PickedFiles::new(case.picked.clone());
-        let (_, picked) = picked.wait_for_fingerprints();
+        let picked = with_fingerprints(case.picked.clone());
         let (how, mut errors) = ((removal, log.as_mut()), Vec::new());
         let _deleted = delete_steps::delete_in_chunks(
             &case.picked,
@@ -5389,7 +5328,7 @@ mod tests {
             &mut errors,
         );
         // A delete for good calls no trash, which leaves the refusal to the thread's next test.
-        crate::files::trash::GIO_REFUSES_IN_A_TEST.set(None);
+        trash::GIO_REFUSES_IN_A_TEST.set(None);
     }
 
     /// What the next start does with the logs that `case` left. No marks are forgotten
@@ -5456,7 +5395,7 @@ mod tests {
         let _shares = lost_answer_out_of_the_trash(case);
         // The case put them in the trash just before, and no older file of their names is there.
         let since = SystemTime::now() - Duration::from_secs(60);
-        let trash_move = crate::files::trash::TrashMove {
+        let trash_move = trash::TrashMove {
             out_without_answer: Default::default(),
             files: case.picked.clone(),
             sidecars,
@@ -5465,7 +5404,7 @@ mod tests {
             marks: Default::default(),
             collection: None,
         };
-        let _ = crate::files::trash::restore(&trash_move, crate::files::trash::trash_dirs);
+        let _ = trash::restore(&trash_move, trash::trash_dirs);
     }
 
     /// What the next start does after a job that keeps no log: it finds none.
@@ -5513,32 +5452,29 @@ mod tests {
         let dir = contract_folder();
         let logs = dir.join("logs");
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
-        let sides = [&a, &b].map(|p| crate::metadata::xmp::sidecar(p));
+        let sides = [&a, &b].map(|p| xmp::sidecar(p));
         let both = [a.clone(), b.clone()];
-        let picked = crate::files::file_io::PickedFiles::new(both.to_vec());
-        let (_, picked) = picked.wait_for_fingerprints();
+        let picked = with_fingerprints(both.to_vec());
         let mut log = super::journal::delete_log_in(&logs);
         lock_even_if_poisoned(&BREAKING_FILES).extend(sides.clone());
-        let mut errors = Vec::new();
         for p in &both {
             let photo = slice::from_ref(p);
             let how = (super::Removal::ForGood, Some(&mut log));
-            let cut =
-                catch_panic(|| delete_steps::delete_chunk_alone(photo, &picked, how, &mut errors));
+            let cut = catch_panic(|| delete_steps::delete_chunk_alone(photo, &picked, how));
             assert!(cut.is_none(), "the kill came");
         }
         lock_even_if_poisoned(&BREAKING_FILES).retain(|p| !sides.contains(p));
         fs::remove_file(&b).unwrap();
         assert!(!sides[0].exists() && !sides[1].exists(), "not put aside");
         drop(log);
-        let _ = crate::files::file_io::take_saves_failed();
+        let _ = file_io::take_saves_failed();
         assert_eq!(logs_in(&logs), 1);
         let held = super::journal::start_on(&logs);
         assert!(held.is_empty(), "a name is held: {held:?}");
         assert_eq!(fs::read_to_string(&sides[0]).unwrap(), "a");
         assert_eq!(fs::read_to_string(&sides[1]).unwrap(), "b");
         assert!(hidden_names_in(&dir).is_empty(), "a sidecar stayed hidden");
-        assert!(crate::files::file_io::take_saves_failed().is_empty());
+        assert!(file_io::take_saves_failed().is_empty());
         assert_eq!(logs_in(&logs), 0, "the log is left");
     }
 
@@ -5551,18 +5487,15 @@ mod tests {
         let dir = contract_folder();
         let logs = dir.join("logs");
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
-        let sides = [&a, &b].map(|p| crate::metadata::xmp::sidecar(p));
+        let sides = [&a, &b].map(|p| xmp::sidecar(p));
         let both = [a.clone(), b.clone()];
-        let picked = crate::files::file_io::PickedFiles::new(both.to_vec());
-        let (_, picked) = picked.wait_for_fingerprints();
+        let picked = with_fingerprints(both.to_vec());
         let mut log = super::journal::delete_log_in(&logs);
         lock_even_if_poisoned(&BREAKING_FILES).extend(sides.clone());
-        let mut errors = Vec::new();
         for p in &both {
             let how = (super::Removal::ForGood, Some(&mut log));
             let photo = slice::from_ref(p);
-            let cut =
-                catch_panic(|| delete_steps::delete_chunk_alone(photo, &picked, how, &mut errors));
+            let cut = catch_panic(|| delete_steps::delete_chunk_alone(photo, &picked, how));
             assert!(cut.is_none(), "the kill came");
         }
         lock_even_if_poisoned(&BREAKING_FILES).retain(|p| !sides.contains(p));
@@ -5604,16 +5537,16 @@ mod tests {
     fn a_delete_for_good_whose_sidecar_removal_lost_its_answer_is_done() {
         let dir = contract_folder();
         let a = dir.join("a.png");
-        let side = crate::metadata::xmp::sidecar(&a);
-        let picked = crate::files::file_io::PickedFiles::new(vec![a.clone()]);
-        let (_, picked) = picked.wait_for_fingerprints();
+        let side = xmp::sidecar(&a);
+        let picked = with_fingerprints(vec![a.clone()]);
         let share = SimulatedShare::over(&dir);
         share.loses_answers_from(&side, libc::EIO);
         share.loses_answers_from_hidden_names_in(&dir, libc::EIO);
-        let mut errors = Vec::new();
-        let how = (super::Removal::ForGood, None);
-        let (gone, _, _) =
-            delete_steps::delete_chunk_alone(slice::from_ref(&a), &picked, how, &mut errors);
+        let (gone, errors) = delete_steps::delete_chunk_alone(
+            slice::from_ref(&a),
+            &picked,
+            (super::Removal::ForGood, None),
+        );
         drop(share);
         assert_eq!(gone, slice::from_ref(&a));
         assert!(errors.is_empty(), "{errors:?}");
@@ -5629,15 +5562,15 @@ mod tests {
         let dir = contract_folder();
         let logs = dir.join("logs");
         let a = dir.join("a.png");
-        let picked = crate::files::file_io::PickedFiles::new(vec![a.clone()]);
-        let (_, picked) = picked.wait_for_fingerprints();
+        let picked = with_fingerprints(vec![a.clone()]);
         let mut log = super::journal::delete_log_in(&logs);
         let share = SimulatedShare::over(&dir);
         share.loses_answers_from(&a, libc::EIO);
-        let mut errors = Vec::new();
-        let how = (super::Removal::ForGood, Some(&mut log));
-        let (gone, _, _) =
-            delete_steps::delete_chunk_alone(slice::from_ref(&a), &picked, how, &mut errors);
+        let (gone, errors) = delete_steps::delete_chunk_alone(
+            slice::from_ref(&a),
+            &picked,
+            (super::Removal::ForGood, Some(&mut log)),
+        );
         drop(share);
         assert_eq!(gone, slice::from_ref(&a));
         let hidden = hidden_names_in(&dir);
@@ -5646,7 +5579,7 @@ mod tests {
         assert!(told.contains(&hidden[0].display().to_string()), "{told}");
         // A kill before the job's end: the start keeps the sidecar and tells it.
         drop(log);
-        let _ = crate::files::file_io::take_saves_failed();
+        let _ = file_io::take_saves_failed();
         assert_eq!(logs_in(&logs), 1);
         super::journal::start_on(&logs);
         assert_eq!(
@@ -5654,7 +5587,7 @@ mod tests {
             hidden,
             "the start deleted the sidecar"
         );
-        let told = crate::files::file_io::take_saves_failed().join("\n");
+        let told = file_io::take_saves_failed().join("\n");
         assert!(told.contains(&hidden[0].display().to_string()), "{told}");
     }
 
@@ -5666,17 +5599,17 @@ mod tests {
         let dir = contract_folder();
         let logs = dir.join("logs");
         let a = dir.join("a.png");
-        let side = crate::metadata::xmp::sidecar(&a);
-        let picked = crate::files::file_io::PickedFiles::new(vec![a.clone()]);
-        let (_, picked) = picked.wait_for_fingerprints();
+        let side = xmp::sidecar(&a);
+        let picked = with_fingerprints(vec![a.clone()]);
         let mut log = super::journal::delete_log_in(&logs);
         let share = SimulatedShare::over(&dir);
         share.loses_answers_from(&side, libc::EIO);
         share.fails_after_step(&side, &[&side], libc::EIO);
-        let mut errors = Vec::new();
-        let how = (super::Removal::ForGood, Some(&mut log));
-        let (gone, _, _) =
-            delete_steps::delete_chunk_alone(slice::from_ref(&a), &picked, how, &mut errors);
+        let (gone, errors) = delete_steps::delete_chunk_alone(
+            slice::from_ref(&a),
+            &picked,
+            (super::Removal::ForGood, Some(&mut log)),
+        );
         drop(share);
         assert!(gone.is_empty() && a.exists(), "{errors:?}");
         let hidden = hidden_names_in(&dir);
@@ -5700,19 +5633,19 @@ mod tests {
         // Outside the share, whose folder syncs fail, as the log is made during the job.
         let logs = dir.with_extension("logs");
         let a = dir.join("a.png");
-        let side = crate::metadata::xmp::sidecar(&a);
-        let picked = crate::files::file_io::PickedFiles::new(vec![a.clone()]);
-        let (_, picked) = picked.wait_for_fingerprints();
+        let side = xmp::sidecar(&a);
+        let picked = with_fingerprints(vec![a.clone()]);
         let mut log = super::journal::delete_log_in(&logs);
         let share = SimulatedShare::over(&dir);
         share.sync_fails(&dir, libc::EIO);
         share.cannot_rename_in_one_step();
         share.cannot_link();
         share.fails_after_step(&side, &[&side], libc::EIO);
-        let mut errors = Vec::new();
-        let how = (super::Removal::ForGood, Some(&mut log));
-        let (gone, _, _) =
-            delete_steps::delete_chunk_alone(slice::from_ref(&a), &picked, how, &mut errors);
+        let (gone, errors) = delete_steps::delete_chunk_alone(
+            slice::from_ref(&a),
+            &picked,
+            (super::Removal::ForGood, Some(&mut log)),
+        );
         drop(share);
         assert!(gone.is_empty() && a.exists(), "{errors:?}");
         let hidden = hidden_names_in(&dir);
@@ -5735,24 +5668,24 @@ mod tests {
         let dir = contract_folder();
         let logs = dir.join("logs");
         let a = dir.join("a.png");
-        let side = crate::metadata::xmp::sidecar(&a);
-        let picked = crate::files::file_io::PickedFiles::new(vec![a.clone()]);
-        let (_, picked) = picked.wait_for_fingerprints();
+        let side = xmp::sidecar(&a);
+        let picked = with_fingerprints(vec![a.clone()]);
         let mut log = super::journal::delete_log_in(&logs);
         // The rename back looks at the sidecar's name first, and that look fails.
         let share = SimulatedShare::over(&dir);
         share.cannot_rename_in_one_step();
         share.cannot_link();
         share.fails_after_step(&a, &[&a, &side], libc::EIO);
-        let mut errors = Vec::new();
-        let how = (super::Removal::ForGood, Some(&mut log));
-        let (gone, _, _) =
-            delete_steps::delete_chunk_alone(slice::from_ref(&a), &picked, how, &mut errors);
+        let (gone, errors) = delete_steps::delete_chunk_alone(
+            slice::from_ref(&a),
+            &picked,
+            (super::Removal::ForGood, Some(&mut log)),
+        );
         drop(share);
         assert!(gone.is_empty() && !a.exists(), "{errors:?}");
         assert_eq!(hidden_names_in(&dir).len(), 1);
         log.remove_unless_kept();
-        let _ = crate::files::file_io::take_saves_failed();
+        let _ = file_io::take_saves_failed();
         assert_eq!(logs_in(&logs), 1, "the log of the hidden sidecar went");
         super::journal::start_on(&logs);
         assert!(
@@ -5760,7 +5693,7 @@ mod tests {
             "the sidecar stayed hidden"
         );
         assert_eq!(fs::read_to_string(&side).unwrap(), "a");
-        let told = crate::files::file_io::take_saves_failed();
+        let told = file_io::take_saves_failed();
         assert!(told.is_empty(), "{told:?}");
         assert_eq!(logs_in(&logs), 0);
     }
@@ -5771,21 +5704,21 @@ mod tests {
         let dir = contract_folder();
         let logs = dir.join("logs");
         let a = dir.join("a.png");
-        let side = crate::metadata::xmp::sidecar(&a);
-        let picked = crate::files::file_io::PickedFiles::new(vec![a.clone()]);
-        let (_, picked) = picked.wait_for_fingerprints();
+        let side = xmp::sidecar(&a);
+        let picked = with_fingerprints(vec![a.clone()]);
         let mut log = super::journal::delete_log_in(&logs);
         let share = SimulatedShare::over(&dir);
         share.fails_after_step(&a, &[&a], libc::EIO);
-        let mut errors = Vec::new();
-        let how = (super::Removal::ForGood, Some(&mut log));
-        let (gone, _, _) =
-            delete_steps::delete_chunk_alone(slice::from_ref(&a), &picked, how, &mut errors);
+        let (gone, errors) = delete_steps::delete_chunk_alone(
+            slice::from_ref(&a),
+            &picked,
+            (super::Removal::ForGood, Some(&mut log)),
+        );
         drop(share);
         assert!(gone.is_empty() && !a.exists(), "{errors:?}");
         assert_eq!(fs::read_to_string(&side).unwrap(), "a");
         log.remove_unless_kept();
-        let _ = crate::files::file_io::take_saves_failed();
+        let _ = file_io::take_saves_failed();
         assert_eq!(
             logs_in(&logs),
             1,
@@ -5798,19 +5731,19 @@ mod tests {
     /// names it.
     #[test]
     fn a_delete_for_good_syncs_the_sidecar_it_gives_back() {
-        use crate::files::file_io::FOLDERS_SYNCED;
+        use file_io::FOLDERS_SYNCED;
         let dir = contract_folder();
         let a = dir.join("a.png");
-        let side = crate::metadata::xmp::sidecar(&a);
-        let picked = crate::files::file_io::PickedFiles::new(vec![a.clone()]);
-        let (_, picked) = picked.wait_for_fingerprints();
+        let side = xmp::sidecar(&a);
+        let picked = with_fingerprints(vec![a.clone()]);
         let share = SimulatedShare::over(&dir);
         share.fails_after_step(&a, &[&a], libc::EIO);
         FOLDERS_SYNCED.take();
-        let mut errors = Vec::new();
-        let how = (super::Removal::ForGood, None);
-        let (gone, _, _) =
-            delete_steps::delete_chunk_alone(slice::from_ref(&a), &picked, how, &mut errors);
+        let (gone, errors) = delete_steps::delete_chunk_alone(
+            slice::from_ref(&a),
+            &picked,
+            (super::Removal::ForGood, None),
+        );
         drop(share);
         let synced = FOLDERS_SYNCED.take();
         assert!(gone.is_empty(), "{errors:?}");
@@ -5829,20 +5762,21 @@ mod tests {
     #[test]
     fn a_delete_for_good_syncs_its_log_for_each_sidecar_put_aside() {
         use super::journal::LOG_FILES_SYNCED;
-        use crate::files::file_io::FOLDERS_SYNCED;
+        use file_io::FOLDERS_SYNCED;
         let dir = contract_folder();
         let logs = dir.join("logs");
         let (a, b, c) = (dir.join("a.png"), dir.join("b.png"), dir.join("c.png"));
         fs::write(&c, b"c").unwrap();
         let all = [a, b, c];
-        let picked = crate::files::file_io::PickedFiles::new(all.to_vec());
-        let (_, picked) = picked.wait_for_fingerprints();
+        let picked = with_fingerprints(all.to_vec());
         let mut log = super::journal::delete_log_in(&logs);
         FOLDERS_SYNCED.take();
         LOG_FILES_SYNCED.take();
-        let mut errors = Vec::new();
-        let how = (super::Removal::ForGood, Some(&mut log));
-        let (gone, _, _) = delete_steps::delete_chunk_alone(&all, &picked, how, &mut errors);
+        let (gone, errors) = delete_steps::delete_chunk_alone(
+            &all,
+            &picked,
+            (super::Removal::ForGood, Some(&mut log)),
+        );
         assert_eq!(gone, all, "{errors:?}");
         let log_path = (fs::read_dir(&logs).unwrap().flatten())
             .map(|e| e.path())
@@ -5865,22 +5799,20 @@ mod tests {
     #[test]
     fn a_delete_for_good_has_its_note_of_a_sidecar_on_disk_before_it_puts_it_aside() {
         use super::journal::{LOG_FILES_SYNCED, SYNCED_AT_PUT_ASIDE};
-        use crate::files::file_io::FOLDERS_SYNCED;
         use crate::support::threads::{BREAKING_FILES, catch_panic};
+        use file_io::FOLDERS_SYNCED;
         let dir = contract_folder();
         let logs = dir.join("logs");
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
-        fs::remove_file(crate::metadata::xmp::sidecar(&b)).unwrap();
-        let side = crate::metadata::xmp::sidecar(&a);
+        fs::remove_file(xmp::sidecar(&b)).unwrap();
+        let side = xmp::sidecar(&a);
         let both = [a.clone(), b.clone()];
-        let picked = crate::files::file_io::PickedFiles::new(both.to_vec());
-        let (_, picked) = picked.wait_for_fingerprints();
+        let picked = with_fingerprints(both.to_vec());
         let mut log = super::journal::delete_log_in(&logs);
-        let mut errors = Vec::new();
         LOG_FILES_SYNCED.take();
         let how = (super::Removal::ForGood, Some(&mut log));
-        let went = delete_steps::delete_chunk_alone(slice::from_ref(&b), &picked, how, &mut errors);
-        assert_eq!(went.0, slice::from_ref(&b), "{errors:?}");
+        let (went, errors) = delete_steps::delete_chunk_alone(slice::from_ref(&b), &picked, how);
+        assert_eq!(went, slice::from_ref(&b), "{errors:?}");
         assert!(
             LOG_FILES_SYNCED.take().is_empty(),
             "synced without a sidecar"
@@ -5889,9 +5821,8 @@ mod tests {
         FOLDERS_SYNCED.take();
         lock_even_if_poisoned(&BREAKING_FILES).push(side.clone());
         let how = (super::Removal::ForGood, Some(&mut log));
-        let cut = catch_panic(|| {
-            delete_steps::delete_chunk_alone(slice::from_ref(&a), &picked, how, &mut errors)
-        });
+        let cut =
+            catch_panic(|| delete_steps::delete_chunk_alone(slice::from_ref(&a), &picked, how));
         lock_even_if_poisoned(&BREAKING_FILES).retain(|p| *p != side);
         assert!(cut.is_none(), "the kill came");
         assert!(!side.exists(), "not put aside");
@@ -5919,13 +5850,12 @@ mod tests {
         let (old, new) = (photos.join("old"), photos.join("Old"));
         fs::create_dir_all(&old).unwrap();
         super::keep_job_logs_in_a_test(&dir);
-        let tag = crate::files::file_io::instance_tag();
+        let tag = file_io::instance_tag();
         let hidden = photos.join(format!("{}{tag}-folder", super::journal::HIDDEN_NAME));
         let share = SimulatedShare::over(&photos);
         share.loses_answers_from(&old, libc::EIO);
         share.fails(&hidden, libc::EIO);
-        let picked = crate::files::file_io::PickedFiles::new(vec![old.clone()]);
-        let (_, picked) = picked.wait_for_fingerprints();
+        let picked = with_fingerprints(vec![old.clone()]);
         let ended = folder_ops::rename_folder_logged(&old, &new, &picked);
         drop(share);
         assert!(matches!(
@@ -5936,7 +5866,7 @@ mod tests {
         assert_eq!(fs::read_dir(&jobs).unwrap().count(), 1, "the log went");
         super::journal::start_on(&jobs);
         assert_eq!(fs::read_dir(&jobs).unwrap().count(), 0, "the log stayed");
-        assert!(new.is_dir() && crate::files::file_io::is_surely_gone(&hidden));
+        assert!(new.is_dir() && file_io::is_surely_gone(&hidden));
     }
 
     /// To another case of its name. The failure is told, the folder has its new name, and the next
@@ -5951,8 +5881,7 @@ mod tests {
         super::keep_job_logs_in_a_test(&dir);
         let share = SimulatedShare::over(&photos);
         share.sync_fails(&photos, libc::EIO);
-        let picked = crate::files::file_io::PickedFiles::new(vec![old.clone()]);
-        let (_, picked) = picked.wait_for_fingerprints();
+        let picked = with_fingerprints(vec![old.clone()]);
         let ended = folder_ops::rename_folder_logged(&old, &new, &picked);
         drop(share);
         assert!(matches!(
@@ -5974,7 +5903,7 @@ mod tests {
         fs::write(d.join("jobs"), b"").unwrap();
         super::keep_job_logs_in_a_test(&d);
         // A photo without a sidecar needs no log, so nothing fails.
-        fs::remove_file(crate::metadata::xmp::sidecar(&d.join("a.png"))).unwrap();
+        fs::remove_file(xmp::sidecar(&d.join("a.png"))).unwrap();
         let (mut app, ctx) = app_on(&d);
         app.delete_targets(&ctx, super::Removal::ForGood, Targets::at(vec![0]), None);
         let gone = |app: &crate::App| !app.working() && !d.join("a.png").exists();
@@ -5996,7 +5925,7 @@ mod tests {
         fs::write(d.join("a.png"), b"").unwrap();
         let (mut app, ctx) = app_on(&d);
         app.transfer(
-            crate::files::file_io::PickedFiles::new(vec![d.join("a.png")]),
+            file_io::PickedFiles::new(vec![d.join("a.png")]),
             d.join("sub"),
             super::Transfer::Move,
         );
@@ -6104,7 +6033,7 @@ mod tests {
         image::RgbImage::new(5, 3).save(&b).unwrap();
         let (mut app, ctx) = app_on(&d);
         let how = save::CopyAs {
-            read: crate::files::file_io::fingerprint(&a),
+            read: file_io::fingerprint(&a),
             ..app.shown_copy()
         };
         // Another program swaps the two right after the look. The share fails the test when the
@@ -6143,7 +6072,7 @@ mod tests {
             read: None,
             ..app.shown_copy()
         };
-        let at_pick = crate::files::file_io::fingerprint(&gif);
+        let at_pick = file_io::fingerprint(&gif);
         let share = SimulatedShare::over(&d);
         share.fails_the_look_of_same_file(&gif, libc::EIO);
         app.export_frames(&ctx, gif.clone(), Some(0), (gif.clone(), at_pick), how);
@@ -6197,19 +6126,13 @@ mod tests {
             fs::write(p(n), n).unwrap();
         }
         let paths = [p("a.png"), p("b.png"), p("c.cr2"), p("c.nef")];
-        let picked = crate::files::file_io::PickedFiles::new(paths.to_vec());
-        let (_, picked) = picked.wait_for_fingerprints();
-        let mut errors = Vec::new();
+        let picked = with_fingerprints(paths.to_vec());
         // c.nef's sidecar cannot be renamed: its old name cannot be unlinked.
         let share = SimulatedShare::over(&dir);
         share.cannot_rename_in_one_step();
         share.unlink_fails(&p("c.nef.xmp"), libc::EPERM);
-        let (went, _, _) = delete_steps::delete_chunk_alone(
-            &paths,
-            &picked,
-            (super::Removal::ForGood, None),
-            &mut errors,
-        );
+        let (went, errors) =
+            delete_steps::delete_chunk_alone(&paths, &picked, (super::Removal::ForGood, None));
         drop(share);
         assert_eq!(went, [p("a.png"), p("b.png"), p("c.cr2")], "{errors:?}");
         assert_eq!(errors.len(), 2, "{errors:?}");
@@ -6236,8 +6159,7 @@ mod tests {
         fs::write(from.join("a.jpg"), "a").unwrap();
         fs::write(from.join("a.jpg.xmp"), "own").unwrap();
         let paths = [from.join("a.jpg")];
-        let picked = crate::files::file_io::PickedFiles::new(paths.to_vec());
-        let (_, picked) = picked.wait_for_fingerprints();
+        let picked = with_fingerprints(paths.to_vec());
         let job = super::Job::new("Moving", 1, super::JobWrites::TheFiles, Vec::new());
         let share = SimulatedShare::over(&dir);
         share.loses_answers_from(&from.join("a.jpg"), libc::EIO);
@@ -6252,7 +6174,7 @@ mod tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(fs::read_to_string(to.join("a.jpg.xmp")).unwrap(), "own");
         // The Undo of the Move.
-        let now = crate::files::file_io::fingerprint(&to.join("a.jpg")).unwrap();
+        let now = file_io::fingerprint(&to.join("a.jpg")).unwrap();
         let share = SimulatedShare::over(&dir);
         share.loses_answers_from(&to.join("a.jpg"), libc::EIO);
         let (back, left, errors) =
@@ -6264,17 +6186,11 @@ mod tests {
         );
         assert_eq!(fs::read_to_string(from.join("a.jpg.xmp")).unwrap(), "own");
         // A Delete for good.
-        let picked = crate::files::file_io::PickedFiles::new(paths.to_vec());
-        let (_, picked) = picked.wait_for_fingerprints();
-        let mut errors = Vec::new();
+        let picked = with_fingerprints(paths.to_vec());
         let share = SimulatedShare::over(&dir);
         share.loses_answers_from(&from.join("a.jpg"), libc::EIO);
-        let (went, _, _) = delete_steps::delete_chunk_alone(
-            &paths,
-            &picked,
-            (super::Removal::ForGood, None),
-            &mut errors,
-        );
+        let (went, errors) =
+            delete_steps::delete_chunk_alone(&paths, &picked, (super::Removal::ForGood, None));
         drop(share);
         assert_eq!(went, paths, "{errors:?}");
         assert_eq!(errors.len(), 1, "{errors:?}");
@@ -6306,7 +6222,7 @@ mod tests {
         // Rename Many, stopped before its first step, puts every name back.
         let a = app.list.files().iter().position(|f| f == "a.png").unwrap();
         let listed = app.listed_file(a);
-        let picked = crate::files::file_io::PickedFiles::listed(vec![listed.clone()]);
+        let picked = file_io::PickedFiles::listed(vec![listed.clone()]);
         app.rename_in_background(&ctx, vec![listed], vec![d.join("c.png")], picked);
         app.file_operations.stop_jobs();
         wait_until(&mut app, &ctx, |app| !app.working());
@@ -6364,8 +6280,7 @@ mod tests {
     fn each_job_says_when_no_stop_reaches_it() {
         let d = contract_folder();
         let a = d.join("a.png");
-        let picked = crate::files::file_io::PickedFiles::new(vec![a.clone()]);
-        let (_, picked) = picked.wait_for_fingerprints();
+        let picked = with_fingerprints(vec![a.clone()]);
         let new = |writes| super::Job::new("Working", 1, writes, Vec::new());
         let job = new(super::JobWrites::Copies);
         let into = (&picked, d.join("sub"));
@@ -6589,7 +6504,7 @@ mod tests {
         let dir = temp_dir();
         let empty = dir.join("empty");
         fs::create_dir_all(&empty).unwrap();
-        image::RgbImage::new(2, 2).save(dir.join("a.png")).unwrap();
+        save_images(&dir, 2, &["a.png"]);
         let (mut app, ctx) = app_on(&dir);
         let fingerprint = super::fingerprint(&dir.join("a.png")).unwrap();
         app.file_operations.undo = Some(super::Undo::Rename(vec![(
@@ -6680,7 +6595,7 @@ mod tests {
         let dir = contract_folder();
         let (gqv, a, renamed) = (dir.join("col.gqv"), dir.join("a.png"), dir.join("c.png"));
         let (file, from, to) = (gqv.clone(), a.clone(), renamed.clone());
-        crate::files::file_io::write_later_in_user_folders(move || {
+        file_io::write_later_in_user_folders(move || {
             thread::sleep(Duration::from_millis(200));
             let rename = |all: &mut Vec<std::path::PathBuf>| {
                 (all.iter_mut().filter(|p| **p == from)).for_each(|p| *p = to.clone())
@@ -6798,7 +6713,7 @@ mod tests {
             let now = match kind {
                 "move" => {
                     app.transfer(
-                        crate::files::file_io::PickedFiles::new(vec![a.clone()]),
+                        file_io::PickedFiles::new(vec![a.clone()]),
                         dir.join("sub"),
                         super::Transfer::Move,
                     );
@@ -6809,7 +6724,7 @@ mod tests {
                         &ctx,
                         unlisted(vec![a.clone()]),
                         vec![dir.join("b.png")],
-                        crate::files::file_io::PickedFiles::new(vec![a.clone()]),
+                        file_io::PickedFiles::new(vec![a.clone()]),
                     );
                     dir.join("b.png")
                 }
@@ -6879,7 +6794,7 @@ mod tests {
             image::RgbImage::new(2, 2).save(&c).unwrap();
             let (mut app, ctx) = app_on(&dir);
             app.transfer(
-                crate::files::file_io::PickedFiles::new(vec![c.clone()]),
+                file_io::PickedFiles::new(vec![c.clone()]),
                 sub.clone(),
                 super::Transfer::Move,
             );
@@ -6887,13 +6802,13 @@ mod tests {
                 !app.working() && app.file_operations.undo.is_some()
             });
             // The job waits for a.png's sidecar lock, so it is still running at the Ctrl+Z.
-            let lock = crate::metadata::xmp::lock_sidecar(&a);
+            let lock = xmp::lock_sidecar(&a);
             if is_rename {
                 app.rename_in_background(
                     &ctx,
                     unlisted(vec![a.clone()]),
                     vec![b.clone()],
-                    crate::files::file_io::PickedFiles::new(vec![a.clone()]),
+                    file_io::PickedFiles::new(vec![a.clone()]),
                 );
             } else {
                 app.delete_targets(&ctx, super::Removal::Trash, Targets::at(vec![0]), None);
@@ -6931,7 +6846,7 @@ mod tests {
             &ctx,
             unlisted(vec![a.clone()]),
             vec![b.clone()],
-            crate::files::file_io::PickedFiles::new(vec![a.clone()]),
+            file_io::PickedFiles::new(vec![a.clone()]),
         );
         wait_until(&mut app, &ctx, |app| {
             app.file_operations.undo.is_some() && !app.working()
@@ -6956,13 +6871,11 @@ mod tests {
     fn undo_of_a_move_leaves_a_file_put_in_its_place() {
         let dir = temp_dir();
         fs::create_dir_all(dir.join("sub")).unwrap();
-        for n in ["a.png", "b.png"] {
-            image::RgbImage::new(2, 2).save(dir.join(n)).unwrap();
-        }
+        save_images(&dir, 2, &["a.png", "b.png"]);
         let (mut app, ctx) = app_on(&dir);
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
         app.transfer(
-            crate::files::file_io::PickedFiles::new(vec![a.clone(), b.clone()]),
+            file_io::PickedFiles::new(vec![a.clone(), b.clone()]),
             dir.join("sub"),
             super::Transfer::Move,
         );
@@ -6979,7 +6892,7 @@ mod tests {
         assert_eq!(fs::read(&moved).unwrap(), b"another");
         // A file Glimt itself wrote anew there (a turn saved) is still the one to move back.
         app.transfer(
-            crate::files::file_io::PickedFiles::new(vec![b.clone()]),
+            file_io::PickedFiles::new(vec![b.clone()]),
             dir.join("sub"),
             super::Transfer::Move,
         );
@@ -7004,8 +6917,8 @@ mod tests {
         let (mut app, ctx) = app_on(&dir);
         for transfer in [super::Transfer::Copy, super::Transfer::Move] {
             // Before the names swap, as while the chooser is open.
-            let picked = (a.clone(), crate::files::file_io::fingerprint(&a).unwrap());
-            let at_pick = crate::files::file_io::PickedFiles::recorded(vec![picked]);
+            let picked = (a.clone(), file_io::fingerprint(&a).unwrap());
+            let at_pick = file_io::PickedFiles::recorded(vec![picked]);
             fs::rename(&a, dir.join("t")).unwrap();
             fs::rename(&b, &a).unwrap();
             fs::rename(dir.join("t"), &b).unwrap();
@@ -7020,7 +6933,7 @@ mod tests {
             assert!(a.exists() && b.exists());
         }
         // A file that is still the one picked goes.
-        let at_pick = crate::files::file_io::PickedFiles::new(vec![a.clone()]);
+        let at_pick = file_io::PickedFiles::new(vec![a.clone()]);
         app.transfer(at_pick, dir.join("sub"), super::Transfer::Move);
         wait_until(&mut app, &ctx, |app| !a.exists() && !app.working());
         assert!(dir.join("sub/a.png").exists());
@@ -7032,13 +6945,11 @@ mod tests {
     fn undo_of_a_move_keeps_the_files_that_did_not_go_back() {
         let dir = temp_dir();
         fs::create_dir_all(dir.join("sub")).unwrap();
-        for n in ["a.png", "b.png"] {
-            image::RgbImage::new(2, 2).save(dir.join(n)).unwrap();
-        }
+        save_images(&dir, 2, &["a.png", "b.png"]);
         let (mut app, ctx) = app_on(&dir);
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
         app.transfer(
-            crate::files::file_io::PickedFiles::new(vec![a.clone(), b.clone()]),
+            file_io::PickedFiles::new(vec![a.clone(), b.clone()]),
             dir.join("sub"),
             super::Transfer::Move,
         );
@@ -7065,11 +6976,11 @@ mod tests {
         let (a, moved) = (dir.join("a.png"), dir.join("sub/a.png"));
         fs::write(&moved, "x").unwrap();
         let pair = super::with_fingerprint(&(a.clone(), moved)).unwrap();
-        crate::files::file_io::FOLDERS_SYNCED.take();
+        file_io::FOLDERS_SYNCED.take();
         let (back, left, errors) = super::move_back(vec![pair]);
         assert_eq!((back.len(), left.len(), errors.len()), (1, 0, 0));
         assert!(a.exists());
-        assert!(crate::files::file_io::FOLDERS_SYNCED.take().contains(&dir));
+        assert!(file_io::FOLDERS_SYNCED.take().contains(&dir));
     }
 
     /// FAT and exFAT give a file another inode once the kernel let go of it.
@@ -7081,7 +6992,7 @@ mod tests {
         image::RgbImage::new(2, 2).save(&a).unwrap();
         let (mut app, ctx) = app_on(&dir);
         app.transfer(
-            crate::files::file_io::PickedFiles::new(vec![a.clone()]),
+            file_io::PickedFiles::new(vec![a.clone()]),
             dir.join("sub"),
             super::Transfer::Move,
         );
@@ -7145,7 +7056,7 @@ mod tests {
         image::RgbImage::new(2, 2).save(&a).unwrap();
         let (mut app, ctx) = app_on(&dir.join("real"));
         app.transfer(
-            crate::files::file_io::PickedFiles::new(vec![a.clone()]),
+            file_io::PickedFiles::new(vec![a.clone()]),
             dir.join("real/sub"),
             super::Transfer::Move,
         );
@@ -7170,7 +7081,7 @@ mod tests {
         image::RgbImage::new(2, 2).save(&a).unwrap();
         let (mut app, ctx) = app_on(&dir);
         app.transfer(
-            crate::files::file_io::PickedFiles::new(vec![a.clone()]),
+            file_io::PickedFiles::new(vec![a.clone()]),
             dir.join("sub"),
             super::Transfer::Move,
         );
@@ -7179,9 +7090,7 @@ mod tests {
         });
         // Save As writes another image beside sub/a.png and renames it over, then tells so.
         let moved = dir.join("sub/a.png");
-        image::RgbImage::new(3, 3)
-            .save(dir.join("sub/new.png"))
-            .unwrap();
+        save_images(&dir, 3, &["sub/new.png"]);
         fs::rename(dir.join("sub/new.png"), &moved).unwrap();
         let over = super::OperationReport {
             overwritten: vec![moved.clone()],
@@ -7202,8 +7111,8 @@ mod tests {
     #[test]
     fn asks_about_what_the_trash_refused_in_a_folder_that_keeps_changing() {
         let dir = temp_dir();
-        image::RgbImage::new(2, 2).save(dir.join("a.png")).unwrap();
-        let picked_as = crate::files::file_io::fingerprint(&dir.join("a.png")).unwrap();
+        save_images(&dir, 2, &["a.png"]);
+        let picked_as = file_io::fingerprint(&dir.join("a.png")).unwrap();
         let (mut app, ctx) = app_on(&dir);
         app.file_operations.deleting.insert("a.png".into());
         app.remove_indices(&ctx, &[0]);
@@ -7250,7 +7159,7 @@ mod tests {
         let is_still = |a: &crate::App| !a.folder.is_listing() && !a.folder.wants_relist();
         wait_until(&mut app, &ctx, is_still);
         let a = app.folder.dir().join("s1/a.png");
-        let picked_as = crate::files::file_io::fingerprint(&a).unwrap();
+        let picked_as = file_io::fingerprint(&a).unwrap();
         app.file_operations.deleting.insert("s1/a.png".into());
         app.remove_indices(&ctx, &[0]);
         let s2 = app.folder.dir().join("s2");
@@ -7275,7 +7184,7 @@ mod tests {
     #[test]
     fn an_operation_in_a_tree_reads_only_its_folders_again() {
         use super::{OperationReport, Transfer};
-        use crate::files::file_io::PickedFiles;
+        use file_io::PickedFiles;
         let dir = temp_dir();
         for name in ["s1/a.png", "s2/b.png", "s3/c.png"] {
             fs::create_dir_all(dir.join(name).parent().unwrap()).unwrap();
@@ -7434,9 +7343,7 @@ mod tests {
         let job = app.start_job_of("Deleting", 1, JobWrites::TheFiles, vec![a.clone()]);
         app.file_operations.deleting.insert("s1/a.png".into());
         app.remove_indices(&ctx, &[0]);
-        image::RgbImage::new(2, 2)
-            .save(dir.join("s2/c.png"))
-            .unwrap();
+        save_images(&dir, 2, &["s2/c.png"]);
         assert!(!reads(&mut app));
         assert_eq!(app.list.files(), ["s2/b.png"]);
         app.run(&ctx, actions::Action::Refresh);
@@ -7537,9 +7444,7 @@ mod tests {
     #[test]
     fn a_file_not_seen_gone_comes_back_into_the_list() {
         let dir = temp_dir();
-        for name in ["a.png", "b.png"] {
-            image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
-        }
+        save_images(&dir, 2, &["a.png", "b.png"]);
         let (mut app, ctx) = app_on(&dir);
         wait_until(&mut app, &ctx, |app| !app.folder.is_listing());
         let b = dir.join("b.png");
@@ -7571,7 +7476,7 @@ mod tests {
         use crate::files::delete_plan::NotDeleted::{
             self, LeftAlone, MayBeThere, NothingAtItsName, StillThere,
         };
-        use crate::support::threads::BREAKING_FILES;
+        use threads::BREAKING_FILES;
         let dir = temp_dir();
         let pid = process::id();
         let photo = |n: &str| dir.join(format!("{n}-{pid}.jpg"));
@@ -7581,8 +7486,7 @@ mod tests {
                        expected: &[(&str, NotDeleted)]| {
             let photos: Vec<PathBuf> = names.iter().map(|n| photo(n)).collect();
             photos.iter().for_each(|p| fs::write(p, "photo").unwrap());
-            let picked = crate::files::file_io::PickedFiles::new(photos.clone());
-            let (_, picked) = picked.wait_for_fingerprints();
+            let picked = with_fingerprints(photos.clone());
             let writes = super::JobWrites::TheFiles;
             let job = super::Job::new("Deleting", photos.len(), writes, Vec::new());
             after_the_pick(&job);
@@ -7594,7 +7498,7 @@ mod tests {
                 (&job, job.offer_stop()),
                 &mut errors,
             );
-            crate::files::trash::GIO_REFUSES_IN_A_TEST.set(None);
+            trash::GIO_REFUSES_IN_A_TEST.set(None);
             let mut told = deleted.not_deleted.clone();
             told.sort_by(|a, b| a.0.cmp(&b.0));
             let mut expected: Vec<_> = expected.iter().map(|(n, how)| (photo(n), *how)).collect();
@@ -7628,7 +7532,7 @@ mod tests {
         }
         // gio takes "goes" and refuses "refused", on this disk and on a share.
         let refuse = |_: &super::Job| {
-            crate::files::trash::GIO_REFUSES_IN_A_TEST.set(Some(vec![photo("refused")]));
+            trash::GIO_REFUSES_IN_A_TEST.set(Some(vec![photo("refused")]));
         };
         deleted(
             trash,
@@ -7670,8 +7574,8 @@ mod tests {
     fn asks_to_delete_for_good_what_the_trash_refused_on_a_network_mount() {
         use std::path::PathBuf;
         let dir = temp_dir();
-        image::RgbImage::new(2, 2).save(dir.join("a.png")).unwrap();
-        let picked_as = crate::files::file_io::fingerprint(&dir.join("a.png")).unwrap();
+        save_images(&dir, 2, &["a.png"]);
+        let picked_as = file_io::fingerprint(&dir.join("a.png")).unwrap();
         let (mut app, ctx) = app_on(&dir);
         let refused = |files: Vec<PathBuf>| super::OperationReport {
             untrashable: Some((
@@ -7737,7 +7641,7 @@ mod tests {
         let a = dir.join("a.png");
         image::RgbImage::new(2, 2).save(&a).unwrap();
         let (mut app, ctx) = app_on(&dir);
-        app.file_operations.undo = Some(super::Undo::Trash(crate::files::trash::TrashMove {
+        app.file_operations.undo = Some(super::Undo::Trash(trash::TrashMove {
             out_without_answer: Default::default(),
             files: vec![a.clone()],
             sidecars: Vec::new(),
@@ -7763,11 +7667,11 @@ mod tests {
     #[test]
     fn a_refused_undo_from_the_trash_keeps_its_marks() {
         let dir = temp_dir();
-        image::RgbImage::new(2, 2).save(dir.join("a.png")).unwrap();
+        save_images(&dir, 2, &["a.png"]);
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
         let (mut app, ctx) = app_on(&dir);
         let gqv = dir.join("c.gqv");
-        app.file_operations.undo = Some(super::Undo::Trash(crate::files::trash::TrashMove {
+        app.file_operations.undo = Some(super::Undo::Trash(trash::TrashMove {
             out_without_answer: Default::default(),
             files: vec![a.clone(), b.clone()],
             sidecars: Vec::new(),
@@ -7808,8 +7712,8 @@ mod tests {
         let marked = if cfg!(feature = "marks") { 3 } else { 0 };
         let logs = || fs::read_dir(&jobs).map_or(0, |names| names.count());
         let writes_done = || {
-            crate::files::file_io::wait_for_queued_writes();
-            crate::files::file_io::wait_for_queued_writes();
+            file_io::wait_for_queued_writes();
+            file_io::wait_for_queued_writes();
         };
         let over = |app: &crate::App| {
             !app.working()
@@ -7840,7 +7744,7 @@ mod tests {
         writes_done();
         assert_eq!(logs(), 0, "the Undo kept a log");
         assert_eq!(stars(&app, &a), marked);
-        let side = crate::metadata::xmp::sidecar(&a);
+        let side = xmp::sidecar(&a);
         assert_eq!(fs::read_to_string(side).unwrap(), "a");
         // Rename Folder, with a marked file inside.
         app.dialogs.act_on_folder(d.join("sub"));
@@ -7862,10 +7766,8 @@ mod tests {
         fs::write(&collection, "#GQview collection\n").unwrap();
         let (mut app, ctx) = app_on(&dir);
         let since = SystemTime::now() - Duration::from_secs(1);
-        assert!(
-            crate::files::trash::trash(&[crate::files::file_io::Checked::in_a_test(&a)]).is_empty()
-        );
-        app.file_operations.undo = Some(super::Undo::Trash(crate::files::trash::TrashMove {
+        assert!(trash::trash(&[file_io::Checked::in_a_test(&a)]).is_empty());
+        app.file_operations.undo = Some(super::Undo::Trash(trash::TrashMove {
             out_without_answer: Default::default(),
             files: vec![a.clone()],
             sidecars: Vec::new(),
@@ -7876,7 +7778,7 @@ mod tests {
         }));
         // The writer is held, as by another window's lock, until `release` is dropped.
         let (release, held) = mpsc::channel::<()>();
-        crate::files::file_io::write_later(move || {
+        file_io::write_later(move || {
             let _ = held.recv();
         });
         app.undo(&ctx);
@@ -7897,8 +7799,8 @@ mod tests {
         drop(release);
         // Once the files come back no Stop reaches the Undo (#427), which waits here for the
         // collection's lock with its photo back.
-        let lock = crate::files::file_io::lock_beside(&collection).unwrap();
-        let lock = crate::files::file_io::open_and_lock(&lock).unwrap();
+        let lock = file_io::lock_beside(&collection).unwrap();
+        let lock = file_io::open_and_lock(&lock).unwrap();
         app.undo(&ctx);
         wait_until(&mut app, &ctx, |_| a.exists());
         let undo = &app.file_operations.jobs()[0];
@@ -7917,14 +7819,14 @@ mod tests {
         let (a, b) = (d.join("a.png"), d.join("b.png"));
         // The fixture's sidecars only say whose they are, which is not XMP to write into.
         for p in [&a, &b] {
-            fs::remove_file(crate::metadata::xmp::sidecar(p)).unwrap();
+            fs::remove_file(xmp::sidecar(p)).unwrap();
         }
         let (mut app, ctx) = app_on(&d);
         app.rename_in_background(
             &ctx,
             unlisted(vec![a.clone(), b.clone()]),
             vec![b.clone(), a.clone()],
-            crate::files::file_io::PickedFiles::new(vec![a.clone(), b.clone()]),
+            file_io::PickedFiles::new(vec![a.clone(), b.clone()]),
         );
         assert!(app.file_operations.renaming.is_some());
         let (go, released) = mpsc::channel::<()>();
@@ -7945,7 +7847,7 @@ mod tests {
             &ctx,
             "Keywords",
             unlisted_with(keywords),
-            |p, tag| crate::metadata::xmp::add_tags(p, slice::from_ref(tag)),
+            |p, tag| xmp::add_tags(p, slice::from_ref(tag)),
             |_, _| None,
         );
         wait_until(&mut app, &ctx, |app| app.file_operations.renaming.is_none());
@@ -7955,7 +7857,7 @@ mod tests {
         });
         let red = |p: &std::path::Path| image::open(p).unwrap().to_rgb8().get_pixel(0, 0)[0] == 255;
         assert!(red(&b), "the names were not swapped");
-        let keywords = |p: &std::path::Path| crate::metadata::xmp::read(p).keywords;
+        let keywords = |p: &std::path::Path| xmp::read(p).keywords;
         assert_eq!(
             [keywords(&b), keywords(&a)],
             [["Oslo"], ["Bergen"]],
@@ -7969,8 +7871,8 @@ mod tests {
     fn swap_in_another_window(a: &std::path::Path, b: &std::path::Path) -> thread::JoinHandle<()> {
         let (a, b) = (a.to_path_buf(), b.to_path_buf());
         let (held, locks_held) = mpsc::channel();
-        let other = crate::support::threads::spawn_in_a_test(move || {
-            let locks = crate::metadata::xmp::lock_sidecars(&[a.clone(), b.clone()]);
+        let other = threads::spawn_in_a_test(move || {
+            let locks = xmp::lock_sidecars(&[a.clone(), b.clone()]);
             held.send(()).unwrap();
             // Long enough for a check made before the lock to be made before the swap.
             thread::sleep(Duration::from_millis(300));
@@ -7993,8 +7895,8 @@ mod tests {
         image::RgbImage::new(2, 2).save(&a).unwrap();
         image::RgbImage::new(3, 3).save(&b).unwrap();
         let (mut app, ctx) = app_on(&dir);
-        let identity = crate::files::file_io::identity_of(&a);
-        let listed = crate::files::file_io::ListedFile::new(
+        let identity = file_io::identity_of(&a);
+        let listed = file_io::ListedFile::new(
             list::ListedIdentity::in_a_test(a.clone(), identity),
             &Default::default(),
         );
@@ -8003,14 +7905,14 @@ mod tests {
             &ctx,
             "Keywords",
             vec![(listed, ())],
-            |p, _| crate::metadata::xmp::add_tags(p, &["Oslo".into()]),
+            |p, _| xmp::add_tags(p, &["Oslo".into()]),
             |_, _| None,
         );
         other.join().unwrap();
         wait_until(&mut app, &ctx, |app| {
             !app.file_operations.is_writing_sidecars()
         });
-        let keywords = |p: &std::path::Path| crate::metadata::xmp::read(p).keywords;
+        let keywords = |p: &std::path::Path| xmp::read(p).keywords;
         assert!(keywords(&a).is_empty(), "the keyword is on the other photo");
         assert!(keywords(&b).is_empty());
     }
@@ -8024,9 +7926,9 @@ mod tests {
         image::RgbImage::new(2, 2).save(&a).unwrap();
         image::RgbImage::new(3, 3).save(&b).unwrap();
         let (mut app, ctx) = app_on(&dir);
-        let picked = crate::files::file_io::PickedFiles::new(vec![a.clone()]);
-        let identity = crate::files::file_io::identity_of(&a);
-        let listed = crate::files::file_io::ListedFile::new(
+        let picked = file_io::PickedFiles::new(vec![a.clone()]);
+        let identity = file_io::identity_of(&a);
+        let listed = file_io::ListedFile::new(
             list::ListedIdentity::in_a_test(a.clone(), identity),
             &Default::default(),
         );
@@ -8203,7 +8105,7 @@ mod tests {
     #[cfg(feature = "marks")]
     #[test]
     fn a_swap_followed_again_after_a_kill_keeps_its_marks_and_entries() {
-        use crate::files::file_io::write_later_in_user_folders;
+        use file_io::write_later_in_user_folders;
         let dir = contract_folder();
         let (a, b, plans) = (dir.join("a.png"), dir.join("b.png"), dir.join("plans"));
         let (mut app, ctx) = app_on(&dir);
@@ -8216,7 +8118,7 @@ mod tests {
         fs::create_dir_all(&collections).unwrap();
         let saved = collections.join(format!("swap-followed-again-{}.gqv", process::id()));
         let only_a = |all: &mut Vec<PathBuf>| *all = vec![a.clone()];
-        let missing = crate::files::file_io::IfMissing::Create;
+        let missing = file_io::IfMissing::Create;
         collections::edit(&saved, missing, only_a).unwrap();
         let (from, to) = (vec![a.clone(), b.clone()], vec![b.clone(), a.clone()]);
         let marks = super::journal::MarksWhenBegun {
@@ -8224,8 +8126,7 @@ mod tests {
             at_new_names: app.marks_at_new_names(&from, &to),
         };
         let job = super::Job::new("Renaming", 2, super::JobWrites::TheFiles, Vec::new());
-        let picked = crate::files::file_io::PickedFiles::new(from.clone());
-        let (_, picked) = picked.wait_for_fingerprints();
+        let picked = with_fingerprints(from.clone());
         let names = (from.clone(), to.clone());
         let plan = crate::files::rename_steps::rename_files_planned_in(
             Some(plans.clone()),
@@ -8312,7 +8213,7 @@ mod tests {
         fs::create_dir_all(&collections).unwrap();
         let saved = collections.join(format!("swap-note-refused-{}.gqv", process::id()));
         let only_a = |all: &mut Vec<PathBuf>| *all = vec![a.clone()];
-        let missing = crate::files::file_io::IfMissing::Create;
+        let missing = file_io::IfMissing::Create;
         collections::edit(&saved, missing, only_a).unwrap();
         let (from, to) = (vec![a.clone(), b.clone()], vec![b.clone(), a.clone()]);
         let marks = super::journal::MarksWhenBegun {
@@ -8320,8 +8221,7 @@ mod tests {
             at_new_names: app.marks_at_new_names(&from, &to),
         };
         let job = super::Job::new("Renaming", 2, super::JobWrites::TheFiles, Vec::new());
-        let picked = crate::files::file_io::PickedFiles::new(from.clone());
-        let (_, picked) = picked.wait_for_fingerprints();
+        let picked = with_fingerprints(from.clone());
         let names = (from.clone(), to.clone());
         let plan = crate::files::rename_steps::rename_files_planned_in(
             Some(plans.clone()),
@@ -8402,7 +8302,7 @@ mod tests {
     fn a_sidecar_write_is_dropped_when_a_failed_rename_leaves_names_unknown() {
         let d = contract_folder();
         let a = d.join("a.png");
-        fs::remove_file(crate::metadata::xmp::sidecar(&a)).unwrap();
+        fs::remove_file(xmp::sidecar(&a)).unwrap();
         let (mut app, ctx) = app_on(&d);
         let job = super::RenameJob {
             folder: d.clone(),
@@ -8413,7 +8313,7 @@ mod tests {
             marks_at_new_names: Default::default(),
         };
         app.file_operations.renaming = Some(job);
-        let oslo = |p: &std::path::Path| crate::metadata::xmp::add_tags(p, &["Oslo".into()]);
+        let oslo = |p: &std::path::Path| xmp::add_tags(p, &["Oslo".into()]);
         let asked = vec![(a.clone(), ())];
         app.write_sidecars(
             &ctx,
@@ -8437,7 +8337,7 @@ mod tests {
         wait_until(&mut app, &ctx, |app| {
             !app.file_operations.is_writing_sidecars() && !app.working()
         });
-        assert!(crate::metadata::xmp::read(&a).keywords.is_empty());
+        assert!(xmp::read(&a).keywords.is_empty());
         let notice = app.notice.text().unwrap_or_default();
         assert!(
             notice.contains("put back") && notice.contains("not saved"),
@@ -8452,7 +8352,7 @@ mod tests {
         let d = contract_folder();
         let a = d.join("a.png");
         // The fixture's sidecar only says whose it is, which is not XMP to write into.
-        fs::remove_file(crate::metadata::xmp::sidecar(&a)).unwrap();
+        fs::remove_file(xmp::sidecar(&a)).unwrap();
         let (mut app, ctx) = app_on(&d);
         let (go, released) = mpsc::channel::<()>();
         let long = vec![(d.join("sub"), ()), (d.join("b.png"), ())];
@@ -8463,7 +8363,7 @@ mod tests {
             move |_, _| released.recv().map_or(Ok(()), |()| Err(Default::default())),
             |_, _| None,
         );
-        let oslo = |p: &std::path::Path| crate::metadata::xmp::add_tags(p, &["Oslo".into()]);
+        let oslo = |p: &std::path::Path| xmp::add_tags(p, &["Oslo".into()]);
         app.write_sidecars(
             &ctx,
             "Keywords",
@@ -8476,7 +8376,7 @@ mod tests {
         wait_until(&mut app, &ctx, |app| {
             !app.file_operations.is_writing_sidecars()
         });
-        assert_eq!(crate::metadata::xmp::read(&a).keywords, ["Oslo"]);
+        assert_eq!(xmp::read(&a).keywords, ["Oslo"]);
     }
 
     /// A move, a rename and a delete wait for the write that holds the sidecar's lock. Risk: they
@@ -8489,7 +8389,7 @@ mod tests {
             |app: &crate::App| (app.file_operations.jobs.iter()).all(|j| Arc::strong_count(j) == 1);
         let waits =
             |app: &mut crate::App, file: &std::path::Path, start: &dyn Fn(&mut crate::App)| {
-                let lock = crate::metadata::xmp::lock_sidecar(file);
+                let lock = xmp::lock_sidecar(file);
                 start(app);
                 thread::sleep(Duration::from_millis(300));
                 assert!(file.exists(), "{} gone while held", file.display());
@@ -8499,7 +8399,7 @@ mod tests {
         let (a, b) = (d.join("a.png"), d.join("b.png"));
         waits(&mut app, &a, &|app| {
             app.transfer(
-                crate::files::file_io::PickedFiles::new(vec![a.clone()]),
+                file_io::PickedFiles::new(vec![a.clone()]),
                 d.join("sub"),
                 super::Transfer::Move,
             )
@@ -8511,7 +8411,7 @@ mod tests {
                 &ctx,
                 unlisted(vec![b.clone()]),
                 vec![c.clone()],
-                crate::files::file_io::PickedFiles::new(vec![b.clone()]),
+                file_io::PickedFiles::new(vec![b.clone()]),
             )
         });
         assert!(c.exists() && d.join("c.png.xmp").exists());
@@ -8530,22 +8430,20 @@ mod tests {
         // holds up only its own chunk, and those before it go meanwhile. Here they are deleted for
         // good. A chunk takes only a few of the sidecar locks, so a chunk that waits holds up few
         // sidecar writes elsewhere.
-        let lock_number = |p: &PathBuf| {
-            crate::metadata::xmp::sidecar_lock_number(&crate::metadata::xmp::sidecar(p))
-        };
+        let lock_number = |p: &PathBuf| xmp::sidecar_lock_number(&xmp::sidecar(p));
         let names: Vec<String> = (0..400).map(|k| format!("d{k:03}.png")).collect();
         for n in &names {
             fs::write(d.join(n), "").unwrap();
         }
         let paths: Vec<PathBuf> = names.iter().map(|n| d.join(n)).collect();
-        let chunks = crate::metadata::xmp::chunks_by_sidecar_lock(&paths, 100);
+        let chunks = xmp::chunks_by_sidecar_lock(&paths, 100);
         let held_up = chunks.last().unwrap().clone();
         let y = held_up[0].clone();
         let locks: HashSet<u64> = held_up.iter().map(lock_number).collect();
         assert!(locks.len() <= 4, "{} locks held by one chunk", locks.len());
         let x = paths.iter().find(|p| !held_up.contains(p)).unwrap().clone();
         for p in [&x, &y] {
-            fs::write(crate::metadata::xmp::sidecar(p), "keywords").unwrap();
+            fs::write(xmp::sidecar(p), "keywords").unwrap();
         }
         app.start_listing(&ctx);
         wait_until(&mut app, &ctx, |app| !app.folder.is_listing());
@@ -8554,7 +8452,7 @@ mod tests {
             .map(|(k, _)| k)
             .collect();
         assert_eq!(all.len(), 400);
-        let lock = crate::metadata::xmp::lock_sidecar(&y);
+        let lock = xmp::lock_sidecar(&y);
         app.delete_targets(&ctx, super::Removal::ForGood, Targets::at(all), None);
         let others_gone = |_: &crate::App| paths.iter().all(|p| held_up.contains(p) || !p.exists());
         assert!(
@@ -8562,15 +8460,12 @@ mod tests {
             "the chunks before wait for the one held up"
         );
         assert!(held_up.iter().all(|p| p.exists()));
-        assert!(crate::metadata::xmp::sidecar(&y).exists());
+        assert!(xmp::sidecar(&y).exists());
         drop(lock);
         wait_until(&mut app, &ctx, |app| {
             idle(app) && paths.iter().all(|p| !p.exists())
         });
-        assert!(
-            !crate::metadata::xmp::sidecar(&x).exists()
-                && !crate::metadata::xmp::sidecar(&y).exists()
-        );
+        assert!(!xmp::sidecar(&x).exists() && !xmp::sidecar(&y).exists());
     }
 
     /// Also when the list keeps its order, because forget_names dropped its decoded copy.
@@ -8628,7 +8523,7 @@ mod tests {
         let a = dir.join("a.png");
         image::RgbImage::new(4, 4).save(&a).unwrap();
         // A folder by the sidecar's name cannot be removed as a file.
-        fs::create_dir(crate::metadata::xmp::sidecar(&a)).unwrap();
+        fs::create_dir(xmp::sidecar(&a)).unwrap();
         let (mut app, ctx) = app_on(&dir);
         wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         app.notice.clear();
@@ -8644,7 +8539,7 @@ mod tests {
         let dir = temp_dir();
         let a = dir.join("a.png");
         image::RgbImage::new(4, 4).save(&a).unwrap();
-        let side = crate::metadata::xmp::sidecar(&a);
+        let side = xmp::sidecar(&a);
         std::os::unix::fs::symlink(dir.join("nowhere"), &side).unwrap();
         let (mut app, ctx) = app_on(&dir);
         app.delete_targets(&ctx, super::Removal::ForGood, Targets::at(vec![0]), None);
@@ -8688,7 +8583,7 @@ mod tests {
         let dir = temp_dir();
         let a = dir.join("a.png");
         image::RgbImage::new(4, 4).save(&a).unwrap();
-        let side = crate::metadata::xmp::sidecar(&a);
+        let side = xmp::sidecar(&a);
         fs::write(&side, "a's").unwrap();
         let (mut app, ctx) = app_on(&dir);
         wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
@@ -8727,7 +8622,7 @@ mod tests {
             &ctx,
             unlisted(vec![b.clone()]),
             vec![c],
-            crate::files::file_io::PickedFiles::new(vec![b]),
+            file_io::PickedFiles::new(vec![b]),
         );
         app.notice.clear();
         app.save_orientation(&ctx);
@@ -8767,9 +8662,7 @@ mod tests {
     #[test]
     fn what_follows_a_file_comes_along() {
         let dir = temp_dir();
-        for name in ["a.png", "b.png"] {
-            image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
-        }
+        save_images(&dir, 4, &["a.png", "b.png"]);
         let (mut app, ctx) = app_on(&dir);
         // Keywords written while the first index is still being read are read again after it.
         app.write_sidecars(
@@ -8852,13 +8745,13 @@ mod tests {
             &ctx,
             unlisted(vec![d.join("a.png")]),
             vec![d.join("c.png")],
-            crate::files::file_io::PickedFiles::new(vec![d.join("a.png")]),
+            file_io::PickedFiles::new(vec![d.join("a.png")]),
         );
         wait_until(&mut app, &ctx, |app| {
             idle(app) && entries(&gqv).contains("c.png") && !entries(&gqv).contains("a.png")
         });
         app.transfer(
-            crate::files::file_io::PickedFiles::new(vec![d.join("c.png")]),
+            file_io::PickedFiles::new(vec![d.join("c.png")]),
             d.join("sub"),
             super::Transfer::Move,
         );
@@ -8898,7 +8791,7 @@ mod tests {
         };
         fs::copy(d.join("col.gqv"), &saved).unwrap();
         let (a, b) = (d.join("a.png"), d.join("b.png"));
-        let sidecar_of_a = || fs::read_to_string(crate::metadata::xmp::sidecar(&a));
+        let sidecar_of_a = || fs::read_to_string(xmp::sidecar(&a));
         for opened in [d.clone(), saved.clone()] {
             let (mut app, ctx) = app_on(&opened);
             let before = sidecar_of_a().unwrap();
@@ -8910,12 +8803,12 @@ mod tests {
                 &ctx,
                 unlisted(vec![a.clone(), b.clone()]),
                 vec![b.clone(), a.clone()],
-                crate::files::file_io::PickedFiles::new(vec![a.clone(), b.clone()]),
+                file_io::PickedFiles::new(vec![a.clone(), b.clone()]),
             );
             wait_until(&mut app, &ctx, |app| {
                 idle(app) && sidecar_of_a().is_ok_and(|s| s != before)
             });
-            crate::files::file_io::flush();
+            file_io::flush();
             let swapped = match before.as_str() {
                 "a" => ["b.png", "a.png"],
                 _ => ["a.png", "b.png"],
@@ -8954,17 +8847,12 @@ mod tests {
         app.list.select([0, 1].into_iter().collect());
         let picked = vec![d.join("a.png"), d.join("b.png")];
         let targets = app.targets().unwrap();
-        app.rename_many(
-            &ctx,
-            "x#",
-            targets,
-            crate::files::file_io::PickedFiles::new(picked),
-        );
+        app.rename_many(&ctx, "x#", targets, file_io::PickedFiles::new(picked));
         wait_until(&mut app, &ctx, |app| has(app, &["x1.png", "x2.png"]));
         app.undo(&ctx);
         wait_until(&mut app, &ctx, |app| has(app, &["a.png", "b.png"]));
         app.transfer(
-            crate::files::file_io::PickedFiles::new(vec![d.join("a.png")]),
+            file_io::PickedFiles::new(vec![d.join("a.png")]),
             d.join("sub"),
             super::Transfer::Move,
         );
@@ -8989,7 +8877,7 @@ mod tests {
         // A folder moved to the trash takes the entries of its files along, and its Undo puts them
         // back in their places.
         app.transfer(
-            crate::files::file_io::PickedFiles::new(vec![d.join("a.png")]),
+            file_io::PickedFiles::new(vec![d.join("a.png")]),
             d.join("sub"),
             super::Transfer::Move,
         );
@@ -9038,7 +8926,7 @@ mod tests {
         let paths = app.file_operations.held_at_start.looked_at.clone();
         let looked_at = super::HeldBackFiles { paths };
         looked_at.hold_only(&[PathBuf::from("/mnt/share/a.png"), photo.clone()]);
-        let picked = crate::files::file_io::PickedFiles::new(vec![photo.clone()]);
+        let picked = file_io::PickedFiles::new(vec![photo.clone()]);
         let listed = vec![app.listed_file(0)];
         app.rename_in_background(&ctx, listed, vec![renamed.clone()], picked);
         wait_until(&mut app, &ctx, |a| !a.working());
@@ -9106,7 +8994,7 @@ mod tests {
             ..Default::default()
         });
         app.receive_operation_report(&ctx);
-        let picked = crate::files::file_io::PickedFiles::new(vec![photo.clone()]);
+        let picked = file_io::PickedFiles::new(vec![photo.clone()]);
         app.transfer(picked, d.join("sub"), super::Transfer::Copy);
         wait_until(&mut app, &ctx, |a| !a.working());
         assert!(!old_name.exists(), "copied to a held name");
@@ -9176,10 +9064,10 @@ mod tests {
         wait_until(&mut app, &ctx, |app| {
             app.list.files().len() == 2 && !app.working()
         });
-        lock_even_if_poisoned(&crate::support::threads::BREAKING_FILES).push(a.clone());
+        lock_even_if_poisoned(&threads::BREAKING_FILES).push(a.clone());
         let read_before = app.folder.last_listed();
         let listed = app.listed_file(0);
-        let picked = crate::files::file_io::PickedFiles::listed(vec![listed.clone()]);
+        let picked = file_io::PickedFiles::listed(vec![listed.clone()]);
         app.rename_in_background(&ctx, vec![listed], vec![dir.join("r.png")], picked);
         wait_until(&mut app, &ctx, |app| {
             app.file_operations.renaming.is_none() && !app.working()
@@ -9193,7 +9081,7 @@ mod tests {
             app.folder.last_listed() > read_before,
             "the folder was not read again"
         );
-        lock_even_if_poisoned(&crate::support::threads::BREAKING_FILES).retain(|p| *p != a);
+        lock_even_if_poisoned(&threads::BREAKING_FILES).retain(|p| *p != a);
     }
 
     /// As a failed write, with the report, so the list and the marks follow what was done.
@@ -9201,7 +9089,7 @@ mod tests {
     fn a_file_that_breaks_a_delete_is_told_and_reported() {
         let dir = folder_with(&["a.png", "b.png"]);
         let a = dir.join("a.png");
-        lock_even_if_poisoned(&crate::support::threads::BREAKING_FILES).push(a.clone());
+        lock_even_if_poisoned(&threads::BREAKING_FILES).push(a.clone());
         let (mut app, ctx) = app_on(&dir);
         app.delete_targets(&ctx, super::Removal::ForGood, Targets::at(vec![0, 1]), None);
         assert!(matches!(told_to(&app), Some(Told::FailedWrite(_))));
@@ -9209,7 +9097,7 @@ mod tests {
             app.file_operations.deleting.is_empty()
         });
         assert!(a.exists());
-        lock_even_if_poisoned(&crate::support::threads::BREAKING_FILES).retain(|p| *p != a);
+        lock_even_if_poisoned(&threads::BREAKING_FILES).retain(|p| *p != a);
     }
 
     /// The files after it are moved, and the report leaves the Undo of those moved. Risk: the files
@@ -9218,19 +9106,19 @@ mod tests {
     fn a_file_that_breaks_a_move_costs_only_that_file() {
         let dir = folder_with(&["a.png", "b.png"]);
         let (a, b, sub) = (dir.join("a.png"), dir.join("b.png"), dir.join("sub"));
-        lock_even_if_poisoned(&crate::support::threads::BREAKING_FILES).push(a.clone());
+        lock_even_if_poisoned(&threads::BREAKING_FILES).push(a.clone());
         let (mut app, ctx) = app_on(&dir);
         let paths = vec![a.clone(), b.clone()];
         app.transfer_into_real_folder(
             &ctx,
-            crate::files::file_io::PickedFiles::new(paths),
+            file_io::PickedFiles::new(paths),
             (sub.clone(), None),
             super::Transfer::Move,
         );
         assert!(matches!(told_to(&app), Some(Told::FailedWrite(_))));
         assert!(a.exists() && sub.join("b.png").exists() && !b.exists());
         wait_until(&mut app, &ctx, |app| app.file_operations.undo.is_some());
-        lock_even_if_poisoned(&crate::support::threads::BREAKING_FILES).retain(|p| *p != a);
+        lock_even_if_poisoned(&threads::BREAKING_FILES).retain(|p| *p != a);
     }
 
     /// It counts as one that failed, and the files after it are still written.
@@ -9305,30 +9193,30 @@ mod tests {
     fn a_rename_many_that_breaks_is_told_as_a_failed_write() {
         let dir = folder_with(&["a.png"]);
         let a = dir.join("a.png");
-        lock_even_if_poisoned(&crate::support::threads::BREAKING_FILES).push(a.clone());
+        lock_even_if_poisoned(&threads::BREAKING_FILES).push(a.clone());
         let (mut app, ctx) = app_on(&dir);
         app.rename_in_background(
             &ctx,
             unlisted([&a]),
             vec![dir.join("c.png")],
-            crate::files::file_io::PickedFiles::new(vec![a.clone()]),
+            file_io::PickedFiles::new(vec![a.clone()]),
         );
         assert!(matches!(told_to(&app), Some(Told::FailedWrite(_))));
         wait_until(&mut app, &ctx, |app| app.file_operations.renaming.is_none());
         assert!(a.exists());
-        lock_even_if_poisoned(&crate::support::threads::BREAKING_FILES).retain(|p| *p != a);
+        lock_even_if_poisoned(&threads::BREAKING_FILES).retain(|p| *p != a);
     }
 
     /// `a.png` and a larger `b.png` in a new folder, and the files picked, `a.png` with the
     /// fingerprint it had before the two names were swapped, as another window or program may while
     /// a question about `a.png` is open.
-    fn picked_then_swapped() -> (TempDir, crate::files::file_io::PickedFiles) {
+    fn picked_then_swapped() -> (TempDir, file_io::PickedFiles) {
         let dir = temp_dir();
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
         image::RgbImage::new(2, 2).save(&a).unwrap();
         image::RgbImage::new(3, 3).save(&b).unwrap();
-        let picked = (a.clone(), crate::files::file_io::fingerprint(&a).unwrap());
-        let picked = crate::files::file_io::PickedFiles::recorded(vec![picked]);
+        let picked = (a.clone(), file_io::fingerprint(&a).unwrap());
+        let picked = file_io::PickedFiles::recorded(vec![picked]);
         fs::rename(&a, dir.join("t")).unwrap();
         fs::rename(&b, &a).unwrap();
         fs::rename(dir.join("t"), &b).unwrap();
@@ -9475,8 +9363,7 @@ mod tests {
             panic!("no new names in {case:?}");
         };
         let job = super::Job::new("Renaming", to.len(), super::JobWrites::TheFiles, Vec::new());
-        let picked = crate::files::file_io::PickedFiles::new(case.picked.clone());
-        let (_, picked) = picked.wait_for_fingerprints();
+        let picked = with_fingerprints(case.picked.clone());
         // As the window writes them in the plan (`start_renaming`).
         let at_old_names = (case.files.iter())
             .filter(|file| case.picked.contains(&file.path))
@@ -9700,11 +9587,9 @@ mod tests {
         };
         let mut back = renamed.clone();
         for file in &mut back.files {
-            let own = |photos: &[PathBuf]| crate::metadata::xmp::sidecar(&photos[0]) == file.path;
+            let own = |photos: &[PathBuf]| xmp::sidecar(&photos[0]) == file.path;
             file.path = match &file.is {
-                CaseFileIs::Sidecar(photos) if own(photos) => {
-                    crate::metadata::xmp::sidecar(&new_name(&photos[0]))
-                }
+                CaseFileIs::Sidecar(photos) if own(photos) => xmp::sidecar(&new_name(&photos[0])),
                 // Adobe's sidecar takes the name stem of its RAW file.
                 CaseFileIs::Sidecar(photos) => new_name(&photos[0]).with_extension("XMP"),
                 _ => new_name(&file.path),
@@ -9728,9 +9613,9 @@ mod tests {
         };
         let job = super::Job::new("Renaming", to.len(), super::JobWrites::TheFiles, Vec::new());
         let recorded = (case.picked.iter())
-            .map(|p| (p.clone(), crate::files::file_io::fingerprint(p).unwrap()))
+            .map(|p| (p.clone(), file_io::fingerprint(p).unwrap()))
             .collect();
-        let picked = crate::files::file_io::PickedFiles::recorded(recorded);
+        let picked = file_io::PickedFiles::recorded(recorded);
         let (_, picked) = picked.wait_for_fingerprints();
         use crate::files::file_io::{ListedFile, Unlisted};
         let listed = (case.picked.iter())
@@ -9845,8 +9730,7 @@ mod tests {
         super::keep_job_logs_in_a_test(&case.dir);
         new_names::test_mount(&case.dir, Some(kind));
         let folder = case.picked[0].parent().unwrap().to_path_buf();
-        let picked = crate::files::file_io::PickedFiles::new(vec![folder.clone()]);
-        let (_, picked) = picked.wait_for_fingerprints();
+        let picked = with_fingerprints(vec![folder.clone()]);
         // The log of a job that ended stays, as no window in this process follows it.
         match &case.to {
             CaseTo::Names(to) => drop(folder_ops::rename_folder_logged(&folder, &to[0], &picked)),
@@ -9950,13 +9834,12 @@ mod tests {
         let (sub, new) = (dir.join("sub"), dir.join("Sub"));
         fs::create_dir_all(&sub).unwrap();
         fs::write(sub.join("a.jpg"), "a").unwrap();
-        let tag = crate::files::file_io::instance_tag();
+        let tag = file_io::instance_tag();
         let hidden = dir.join(format!("{}{tag}-folder", super::journal::HIDDEN_NAME));
         let share = SimulatedShare::over(&dir);
         share.folds_case();
         share.loses_answers_from(&hidden, libc::EPERM);
-        let picked = crate::files::file_io::PickedFiles::new(vec![sub.clone()]);
-        let (_, picked) = picked.wait_for_fingerprints();
+        let picked = with_fingerprints(vec![sub.clone()]);
         let ended = folder_ops::rename_folder_logged(&sub, &new, &picked);
         drop(share);
         assert!(matches!(
@@ -9979,8 +9862,7 @@ mod tests {
         fs::create_dir_all(&sub).unwrap();
         fs::create_dir_all(&other).unwrap();
         fs::write(sub.join("a.jpg"), "a").unwrap();
-        let picked = crate::files::file_io::PickedFiles::new(vec![sub.clone()]);
-        let (_, picked) = picked.wait_for_fingerprints();
+        let picked = with_fingerprints(vec![sub.clone()]);
         let ended = folder_ops::rename_folder_logged(&sub, &other, &picked);
         assert!(matches!(
             ended,

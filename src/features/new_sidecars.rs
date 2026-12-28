@@ -238,7 +238,7 @@ fn images_for_new_sidecars(
 #[cfg(test)]
 mod tests {
     use crate::metadata::xmp;
-    use crate::support::test_support::{app_on, temp_dir, wait_until};
+    use crate::support::test_support::{app_on, save_images, temp_dir, wait_until};
     use std::fs;
 
     /// Not for an image that has a sidecar, one in a subfolder or one that holds nothing. A refresh
@@ -251,7 +251,7 @@ mod tests {
         for name in ["a.jpg", "b.jpg", "sub/c.jpg"] {
             xmp::jpeg_holding(&dir.join(name), keywords);
         }
-        image::RgbImage::new(4, 4).save(dir.join("d.jpg")).unwrap();
+        save_images(&dir, 4, &["d.jpg"]);
         fs::write(dir.join("b.jpg.xmp"), "another program's").unwrap();
         let before = fs::read(dir.join("a.jpg")).unwrap();
         let (mut app, ctx) = app_on(&dir);

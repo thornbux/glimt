@@ -418,12 +418,7 @@ mod tests {
 
     /// Without hidden files.
     fn images() -> Types {
-        Types {
-            images: true,
-            raw: false,
-            videos: false,
-            hidden: false,
-        }
+        Types::IMAGES
     }
 
     fn tree_key(order: (Sort, bool, bool)) -> ListKey {

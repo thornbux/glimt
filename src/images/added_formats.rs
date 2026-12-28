@@ -253,14 +253,14 @@ pub fn for_path(path: &Path) -> Option<&'static AddedFormat> {
 
 #[cfg(test)]
 mod tests {
+    use crate::images::decode;
     use crate::support::test_support::{broken, temp_dir};
     use crate::support::threads;
     use std::ffi::OsString;
     use std::fs;
     use std::path::Path;
     use std::thread;
-    use std::time::Duration;
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
 
     /// One that takes too long is stopped, also when it ignores TERM, and a file without %f or
     /// extensions is left out.
@@ -288,13 +288,13 @@ mod tests {
                 && !nifti.handles_name(".nii")
                 && !nifti.handles_name("a.niigz")
         );
-        let job = crate::images::decode::start_decode_job();
+        let job = decode::start_decode_job();
         let img = cat.decode(&file).unwrap();
         assert_eq!((img.width(), img.height()), (6, 3));
         // What it wrote was taken from the decodes' budget, as that stays in memory beside the
         // pixels, and no more than that.
         let written = fs::metadata(&file).unwrap().len();
-        let held = crate::images::decode::held_by_this_job().unwrap();
+        let held = decode::held_by_this_job().unwrap();
         assert!(held >= written + 6 * 3 * 3 && held < 1 << 20, "{held}");
         drop(job);
         // Nothing written: an error that names the format.
@@ -311,7 +311,7 @@ mod tests {
             error.cause,
             format!("Slow: {}", crate::files::external::TIMED_OUT)
         );
-        assert_eq!(error.why, crate::images::decode::DecodeFailure::TimedOut);
+        assert_eq!(error.why, decode::DecodeFailure::TimedOut);
         assert!(start.elapsed() < Duration::from_secs(5));
         // One that ignores TERM: killed a second later.
         let stubborn = "Name=Stubborn\nExtensions=xyz\nExec=sh -c \"trap '' TERM; sleep 30\" %f";
@@ -351,7 +351,7 @@ mod tests {
             "Full ran out of memory under its limit of 1500 MB (Preferences → Memory and CPU): \
              x: Cannot allocate memory"
         );
-        assert_eq!(error.why, crate::images::decode::DecodeFailure::TooLarge);
+        assert_eq!(error.why, decode::DecodeFailure::TooLarge);
         // A %f inside a quoted word, a shell script here, stays as it is. Risk: a downloaded
         // x$(cmd).xyz runs cmd.
         let quoted = "Name=Quoted\nExtensions=xyz\nExec=sh -c \": %f; exit 1\" %f";
@@ -379,16 +379,14 @@ mod tests {
             .unwrap();
         let slow = "Name=Slow\nExtensions=xyz\nExec=sh -c \"sleep 2; cat \\\"$0\\\"\" %f";
         let slow = super::parse(slow, &dir).unwrap();
-        let share_budget = crate::images::decode::share_this_threads_budget();
+        let share_budget = decode::share_this_threads_budget();
         let thumbnail = threads::spawn_in_a_test(move || {
             share_budget();
             slow.decode(&file).map(|img| img.width())
         });
         thread::sleep(Duration::from_millis(300));
         let start = Instant::now();
-        let whole =
-            crate::images::decode::reserve_from_budget(crate::images::decode::DECODE_BUDGET)
-                .unwrap();
+        let whole = decode::reserve_from_budget(decode::DECODE_BUDGET).unwrap();
         let waited = start.elapsed();
         drop(whole);
         assert_eq!(thumbnail.join().unwrap(), Ok(6));
@@ -405,15 +403,15 @@ mod tests {
         let writes = "Name=Writes\nExtensions=xyz\n\
                       Exec=sh -c \"head -c 3000000 /dev/zero; sleep 2\" %f";
         let writes = super::parse(writes, &dir).unwrap();
-        let share_budget = crate::images::decode::share_this_threads_budget();
+        let share_budget = decode::share_this_threads_budget();
         let decode = threads::spawn_in_a_test(move || {
             share_budget();
             writes.decode(&file).is_err()
         });
         thread::sleep(Duration::from_secs(1));
-        let free = crate::images::decode::free_in_this_threads_budget();
+        let free = decode::free_in_this_threads_budget();
         assert!(decode.join().unwrap());
-        let total = crate::images::decode::DECODE_BUDGET;
+        let total = decode::DECODE_BUDGET;
         assert!(free <= total - 3_000_000, "{} bytes counted", total - free);
     }
 
@@ -421,7 +419,7 @@ mod tests {
     /// cause told to the user. Risk: Check Images lists every file of the format as broken.
     #[test]
     fn a_missing_program_or_module_is_not_the_files_fault() {
-        use crate::images::decode::DecodeFailure::{NotOfTheFile, OfTheFile};
+        use decode::DecodeFailure::{NotOfTheFile, OfTheFile};
         let dir = temp_dir();
         let file = dir.join("a.xyz");
         fs::write(&file, b"not read").unwrap();

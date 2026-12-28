@@ -1129,6 +1129,7 @@ fn host_data_dirs(home: &str) -> [String; 2] {
 mod tests {
     use crate::support::test_support::{broken, temp_dir};
     use std::fs;
+    use std::process;
     use std::thread;
     use std::time::{Duration, Instant};
 
@@ -1154,7 +1155,7 @@ mod tests {
     /// program, by its own path.
     #[test]
     fn host_programs_need_the_permission_in_a_flatpak() {
-        let args = |c: &std::process::Command| {
+        let args = |c: &process::Command| {
             let mut all = vec![c.get_program().to_string_lossy().into_owned()];
             all.extend(c.get_args().map(|a| a.to_string_lossy().into_owned()));
             all
@@ -1197,7 +1198,7 @@ mod tests {
     #[test]
     fn the_watchdog_ends_a_program_in_time() {
         use std::os::unix::process::CommandExt;
-        let mut child = std::process::Command::new("sleep")
+        let mut child = process::Command::new("sleep")
             .arg("30")
             .process_group(0)
             .spawn()
@@ -1207,7 +1208,7 @@ mod tests {
         assert!(!child.wait().unwrap().success());
         assert!(watchdog.gave_up() && start.elapsed() < Duration::from_secs(5));
         // One that ends in time is left alone, and the watchdog says so.
-        let mut quick = std::process::Command::new("true")
+        let mut quick = process::Command::new("true")
             .process_group(0)
             .spawn()
             .unwrap();
@@ -1220,7 +1221,7 @@ mod tests {
     #[test]
     fn the_watchdog_waits_while_fed() {
         use std::os::unix::process::CommandExt;
-        let mut child = std::process::Command::new("sleep")
+        let mut child = process::Command::new("sleep")
             .arg("30")
             .process_group(0)
             .spawn()

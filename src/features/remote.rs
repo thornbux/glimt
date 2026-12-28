@@ -2411,13 +2411,15 @@ mod tests {
     use crate::files::file_io;
     use crate::model::list;
     use crate::support::format;
-    use crate::support::test_support::app_on;
     use crate::support::test_support::{
-        CANON_EXIF, broken, png_with_raw_profile, run_background_until, temp_dir,
+        CANON_EXIF, app_on, broken, png_with_raw_profile, run_background_until, save_images,
+        temp_dir,
     };
     use crate::support::threads;
     use eframe::egui;
     use std::ffi::OsStr;
+    use std::fs;
+    use std::io;
     use std::path::Path;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::thread;
@@ -2622,7 +2624,7 @@ mod tests {
         super::link_socket(&a, &b).unwrap();
         assert!(std::os::unix::net::UnixStream::connect(&b).is_ok());
         let taken = super::link_socket(&a, &b).unwrap_err();
-        assert_eq!(taken.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(taken.kind(), io::ErrorKind::AlreadyExists);
         drop(std::os::unix::net::UnixListener::bind(&c).unwrap());
         // A process another test starts holds a copy of the closed socket until it runs its
         // program, so it can answer a moment longer, as in `claims_only_a_left_socket`.
@@ -2694,15 +2696,13 @@ mod tests {
         };
         let limit = Duration::from_millis(300);
         assert!(!super::connected_in_time(late, limit));
-        let failed = |kind| Err(std::io::Error::from(kind));
+        let failed = |kind| Err(io::Error::from(kind));
         assert!(!super::is_answered(failed(
-            std::io::ErrorKind::ConnectionRefused
+            io::ErrorKind::ConnectionRefused
         )));
-        assert!(!super::is_answered(failed(std::io::ErrorKind::NotFound)));
-        assert!(super::is_answered(failed(
-            std::io::ErrorKind::PermissionDenied
-        )));
-        assert!(super::is_answered(failed(std::io::ErrorKind::WouldBlock)));
+        assert!(!super::is_answered(failed(io::ErrorKind::NotFound)));
+        assert!(super::is_answered(failed(io::ErrorKind::PermissionDenied)));
+        assert!(super::is_answered(failed(io::ErrorKind::WouldBlock)));
     }
 
     /// Too long for a client to connect to. Risk: the window loses its remote control.
@@ -2712,7 +2712,7 @@ mod tests {
         // The path of `glimt-left.sock` takes the 107 bytes exactly, and `left.123456` more.
         let padding = 107 - "//glimt-left.sock".len() - base.as_os_str().len();
         let dir = base.join("x".repeat(padding));
-        std::fs::create_dir_all(&dir).unwrap();
+        fs::create_dir_all(&dir).unwrap();
         let old = dir.join(super::socket_name("old"));
         let _own = std::os::unix::net::UnixListener::bind(&old).unwrap();
         let _taken = std::os::unix::net::UnixListener::bind(dir.join("glimt-left.sock")).unwrap();
@@ -2730,7 +2730,7 @@ mod tests {
         let socket = |id: &str| dir.join(super::socket_name(id));
         let _own = UnixListener::bind(socket("old")).unwrap();
         let focused = dir.join(super::FOCUSED_FILE);
-        std::fs::write(&focused, "old").unwrap();
+        fs::write(&focused, "old").unwrap();
         let ids = ["right".to_owned(), "right.42".to_owned()];
         assert_eq!(
             super::move_socket(&dir, "old", &ids),
@@ -2738,10 +2738,10 @@ mod tests {
         );
         assert!(UnixStream::connect(socket("right")).is_ok());
         assert!(!socket("old").exists());
-        assert_eq!(std::fs::read_to_string(&focused).unwrap(), "right");
+        assert_eq!(fs::read_to_string(&focused).unwrap(), "right");
         // Another window has `left`, so this one is `left.42`; the focused file is another's.
         let _other = UnixListener::bind(socket("left")).unwrap();
-        std::fs::write(&focused, "7").unwrap();
+        fs::write(&focused, "7").unwrap();
         let ids = ["left".to_owned(), "left.42".to_owned()];
         assert_eq!(
             super::move_socket(&dir, "right", &ids),
@@ -2749,7 +2749,7 @@ mod tests {
         );
         assert!(UnixStream::connect(socket("left.42")).is_ok());
         assert!(!socket("right").exists());
-        assert_eq!(std::fs::read_to_string(&focused).unwrap(), "7");
+        assert_eq!(fs::read_to_string(&focused).unwrap(), "7");
     }
 
     /// Risk: a window of another name sees a connection that sends nothing.
@@ -2799,7 +2799,7 @@ mod tests {
     fn run_does_only_the_actions_for_scripts() {
         let dir = temp_dir();
         for name in ["a.png", "b.png", "c.png"] {
-            std::fs::write(dir.join(name), b"").unwrap();
+            fs::write(dir.join(name), b"").unwrap();
         }
         let (mut app, ctx) = app_on(&dir);
         app.list
@@ -3006,14 +3006,14 @@ mod tests {
     fn uses_only_its_own_runtime_folder() {
         use std::os::unix::fs::MetadataExt;
         let dir = temp_dir();
-        let uid = std::fs::metadata(&dir).unwrap().uid();
+        let uid = fs::metadata(&dir).unwrap().uid();
         assert!(super::is_own_or_missing(&dir, uid));
         assert!(!super::is_own_or_missing(&dir, uid + 1));
         assert!(super::is_own_or_missing(&dir.join("none"), uid));
         let link = dir.join("link");
         std::os::unix::fs::symlink(&dir, &link).unwrap();
         assert!(!super::is_own_or_missing(&link, uid));
-        std::fs::write(dir.join("file"), "").unwrap();
+        fs::write(dir.join("file"), "").unwrap();
         assert!(!super::is_own_or_missing(&dir.join("file"), uid));
     }
 
@@ -3048,12 +3048,12 @@ mod tests {
         let fd = std::os::fd::AsRawFd::as_raw_fd(&listener);
         assert!(!super::has_waiting_client(fd));
         let _client = std::os::unix::net::UnixStream::connect(&path).unwrap();
-        std::fs::remove_file(&path).unwrap();
+        fs::remove_file(&path).unwrap();
         assert!(super::has_waiting_client(fd));
         let _served = listener.accept().unwrap();
         assert!(!super::has_waiting_client(fd));
         assert!(!super::has_waiting_client(-1));
-        let _ = std::fs::remove_file(path.with_extension("lock"));
+        let _ = fs::remove_file(path.with_extension("lock"));
     }
 
     /// With nothing when the window did it, and with "not done:" and the reason when it did not.
@@ -3217,7 +3217,7 @@ mod tests {
     #[test]
     fn wait_answers_done_after_an_edit_without_its_lock() {
         let dir = temp_dir();
-        std::fs::create_dir_all(dir.join(".marks.lock")).unwrap();
+        fs::create_dir_all(dir.join(".marks.lock")).unwrap();
         let (mut app, ctx) = app_on(&dir);
         app.list
             .set_files(["a.png", "b.png"].map(Into::into).to_vec());
@@ -3256,10 +3256,8 @@ mod tests {
     fn a_hidden_window_answers_what_waits_for_its_work() {
         let dir = temp_dir();
         let other = dir.join("other");
-        std::fs::create_dir_all(&other).unwrap();
-        image::RgbImage::new(4, 4)
-            .save(other.join("b.png"))
-            .unwrap();
+        fs::create_dir_all(&other).unwrap();
+        save_images(&other, 4, &["b.png"]);
         let (mut app, ctx) = app_on(&dir);
         let (reply, answer) = std::sync::mpsc::channel();
         let open = format!("wait open {}", other.display());
@@ -3293,7 +3291,7 @@ mod tests {
     fn a_close_before_the_folder_is_read_is_not_done() {
         let dir = temp_dir();
         let other = dir.join("other");
-        std::fs::create_dir_all(&other).unwrap();
+        fs::create_dir_all(&other).unwrap();
         let (mut app, ctx) = app_on(&dir);
         // The first listing queued a write (`keep_window_list_of`) in the writer thread that every
         // test shares. Under load it could still be queued at the close, which is then rightly told
@@ -3368,7 +3366,7 @@ mod tests {
         // A window that crashed while its work ran is told apart from an old one.
         let crashed = reason(b"", &gone).unwrap();
         assert!(crashed.contains("closed before"), "{crashed}");
-        std::fs::remove_dir_all(dir).unwrap();
+        fs::remove_dir_all(dir).unwrap();
         assert!(super::closes_the_window("quit") && super::closes_the_window("run CloseWindow"));
         assert!(!super::closes_the_window("run Next"));
     }
@@ -3380,7 +3378,7 @@ mod tests {
     fn survives_broken_commands() {
         let seed = b"select /x/a.png\0/x/b.png\nnext\r\nrun Next\nslideshow on\n";
         for bytes in broken(seed) {
-            let mut reader = std::io::Cursor::new(bytes);
+            let mut reader = io::Cursor::new(bytes);
             while let Some(Ok(_)) = super::read_command(&mut reader) {}
         }
         let dir = temp_dir();
@@ -3400,7 +3398,7 @@ mod tests {
         let long = "x".repeat(super::MOST_LINE as usize + 10);
         // The lines read, up to the first that is refused, as `serve` reads them.
         let read = |text: String| {
-            let mut reader = std::io::Cursor::new(text.into_bytes());
+            let mut reader = io::Cursor::new(text.into_bytes());
             let mut lines = Vec::new();
             while let Some(line) = super::read_command(&mut reader) {
                 let refused = line.is_err();
@@ -3503,7 +3501,7 @@ mod tests {
     /// And tells that the answer was too long.
     #[test]
     fn the_client_reads_an_answer_up_to_its_most() {
-        use std::io::Write;
+        use io::Write;
         let (mut window, client) = std::os::unix::net::UnixStream::pair().unwrap();
         threads::spawn_in_a_test(move || while window.write_all(&[b'x'; 4096]).is_ok() {});
         let (answer, read) = super::read_answer_up_to(client, 10_000);
@@ -3525,10 +3523,10 @@ mod tests {
     /// reads as done.
     #[test]
     fn a_client_that_waited_for_a_place_is_not_served_past_its_time() {
-        use std::io::Write;
+        use io::Write;
         let dir = temp_dir();
         let path = dir.join("path.sock");
-        let _ = std::fs::remove_file(&path);
+        let _ = fs::remove_file(&path);
         let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
         let wait = Duration::from_millis(1500);
@@ -3559,7 +3557,7 @@ mod tests {
         reply.unwrap().send(not_done).unwrap();
         second.shutdown(std::net::Shutdown::Write).unwrap();
         let mut got = Vec::new();
-        std::io::Read::read_to_end(&mut second, &mut got).unwrap();
+        io::Read::read_to_end(&mut second, &mut got).unwrap();
         let why = super::not_done_reason(&got);
         assert_eq!(why.as_deref(), Some(super::TIME_RAN_OUT));
         drop(first_reply);
@@ -3568,7 +3566,7 @@ mod tests {
     /// The client is told so.
     #[test]
     fn a_command_line_that_is_not_utf8_is_refused() {
-        let mut reader = std::io::Cursor::new(b"open /tmp/\xff\nnext\n".to_vec());
+        let mut reader = io::Cursor::new(b"open /tmp/\xff\nnext\n".to_vec());
         assert_eq!(super::read_command(&mut reader), Some(Err("not UTF-8")));
     }
 
@@ -3579,15 +3577,15 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let base = temp_dir();
         let target = base.join("target");
-        std::fs::create_dir_all(&target).unwrap();
-        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).unwrap();
+        fs::create_dir_all(&target).unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o755)).unwrap();
         let link = base.join("glimt");
         std::os::unix::fs::symlink(&target, &link).unwrap();
         assert!(super::make_own_folder_private(&link).is_err());
-        let mode = std::fs::metadata(&target).unwrap().permissions().mode();
+        let mode = fs::metadata(&target).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o755);
         assert!(super::make_own_folder_private(&target).is_ok());
-        let mode = std::fs::metadata(&target).unwrap().permissions().mode();
+        let mode = fs::metadata(&target).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o700);
     }
 
@@ -3616,13 +3614,13 @@ mod tests {
     fn serves_at_most_so_many_clients_at_once() {
         let dir = temp_dir();
         let path = dir.join("path.sock");
-        let _ = std::fs::remove_file(&path);
+        let _ = fs::remove_file(&path);
         let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
         let (started, starts) = std::sync::mpsc::channel();
         // Each client is served until it closes.
         let serve = move |mut stream: std::os::unix::net::UnixStream, _place| {
             let _ = started.send(());
-            let _ = std::io::copy(&mut stream, &mut std::io::sink());
+            let _ = io::copy(&mut stream, &mut io::sink());
         };
         threads::spawn_in_a_test(move || super::serve_clients(listener, 2, serve));
         let connect = || std::os::unix::net::UnixStream::connect(&path).unwrap();
@@ -3643,7 +3641,7 @@ mod tests {
         use std::io::{Read, Write};
         let dir = temp_dir();
         let path = dir.join("path.sock");
-        let _ = std::fs::remove_file(&path);
+        let _ = fs::remove_file(&path);
         let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
         let wait = Duration::from_millis(200);
@@ -3674,7 +3672,7 @@ mod tests {
         use std::io::{Read, Write};
         let dir = temp_dir();
         let path = dir.join("path.sock");
-        let _ = std::fs::remove_file(&path);
+        let _ = fs::remove_file(&path);
         let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
         static WAITING_PLACES: super::WaitingPlaces = super::WaitingPlaces::new(1);
@@ -3717,7 +3715,7 @@ mod tests {
     /// every thread.
     #[test]
     fn a_client_that_sends_slowly_is_let_go_in_time() {
-        use std::io::Write;
+        use io::Write;
         let (mut client, server) = std::os::unix::net::UnixStream::pair().unwrap();
         let (tx, _commands) = std::sync::mpsc::channel();
         let (ended_tx, ended) = std::sync::mpsc::channel();
@@ -3811,9 +3809,7 @@ mod tests {
             threads::spawn_in_a_test(move || {
                 let (stream, _) = listener.accept().unwrap();
                 let mut line = String::new();
-                std::io::BufReader::new(&stream)
-                    .read_line(&mut line)
-                    .unwrap();
+                io::BufReader::new(&stream).read_line(&mut line).unwrap();
                 let _ = has_it.send(());
                 let three_seconds = Duration::from_secs(3);
                 let other_had_it = other_has_it.recv_timeout(three_seconds).is_ok();
@@ -3957,7 +3953,7 @@ mod tests {
             super::bind_socket(&path).is_ok()
         });
         assert!(taken);
-        std::fs::remove_file(path.with_extension("lock")).unwrap();
+        fs::remove_file(path.with_extension("lock")).unwrap();
     }
 
     /// Risk: the file the link points to is emptied or locked.
@@ -3967,10 +3963,10 @@ mod tests {
         let (path, target) = (dir.join("glimt.sock"), dir.join("notes.txt"));
         // A socket left by a Glimt gone, which answers no one.
         drop(std::os::unix::net::UnixListener::bind(&path).unwrap());
-        std::fs::write(&target, "keep").unwrap();
+        fs::write(&target, "keep").unwrap();
         std::os::unix::fs::symlink(&target, path.with_extension("lock")).unwrap();
         assert!(super::bind_socket(&path).is_err_and(|e| e.is_some()));
-        assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep");
+        assert_eq!(fs::read_to_string(&target).unwrap(), "keep");
     }
 
     /// Between the remove and this window's own bind. The window then shares the name under its own
@@ -3979,9 +3975,9 @@ mod tests {
     fn a_socket_taken_while_a_left_one_is_replaced_counts_as_taken() {
         let dir = temp_dir();
         let path = dir.join("path.sock");
-        std::fs::create_dir_all(&path).unwrap();
+        fs::create_dir_all(&path).unwrap();
         assert!(super::bind_where_removed(&path, Ok(())).is_err_and(|e| e.is_none()));
-        std::fs::remove_dir(path).unwrap();
+        fs::remove_dir(path).unwrap();
     }
 
     /// It goes into the names of logs and sockets. Risk: a crafted one with a `/`, a dot or a
@@ -4004,7 +4000,7 @@ mod tests {
     fn a_left_socket_that_stays_is_told_and_the_name_is_shared() {
         let dir = temp_dir();
         let socket = |id: &str| dir.join(super::socket_name(id));
-        std::fs::create_dir_all(socket("left")).unwrap();
+        fs::create_dir_all(socket("left")).unwrap();
         assert!(super::bind_socket(&socket("left")).is_err_and(|e| e.is_some()));
         let shared = format!("left.{}", super::instance_id());
         let (id, bound) =
@@ -4012,7 +4008,7 @@ mod tests {
         assert_eq!(id, shared);
         assert!(bound.is_ok());
         drop(bound);
-        std::fs::remove_file(socket(&shared)).unwrap();
+        fs::remove_file(socket(&shared)).unwrap();
         let _own = std::os::unix::net::UnixListener::bind(socket("old")).unwrap();
         let ids = ["left".to_owned(), "left.42".to_owned()];
         assert_eq!(super::move_socket(&dir, "old", &ids), Ok("left.42".into()));
@@ -4063,7 +4059,7 @@ mod tests {
     #[test]
     fn waiting_selects_each_get_their_answer() {
         let dir = temp_dir();
-        image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
+        save_images(&dir, 4, &["a.png"]);
         let (mut app, ctx) = app_on(&dir);
         let (tx, rx) = std::sync::mpsc::channel();
         app.remote.rx = rx;
@@ -4091,11 +4087,9 @@ mod tests {
     fn commands_behind_a_waiting_select_wait_their_turn() {
         let dir = temp_dir();
         let other = dir.join("other");
-        std::fs::create_dir_all(&other).unwrap();
-        image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
-        image::RgbImage::new(4, 4)
-            .save(other.join("b.png"))
-            .unwrap();
+        fs::create_dir_all(&other).unwrap();
+        save_images(&dir, 4, &["a.png"]);
+        save_images(&other, 4, &["b.png"]);
         let (mut app, ctx) = app_on(&dir);
         let (tx, rx) = std::sync::mpsc::channel();
         app.remote.rx = rx;
@@ -4164,7 +4158,7 @@ mod tests {
         crate::metadata::marks::TEST_FILE.with(|f| *f.borrow_mut() = Some(file.clone()));
         let (mut app, ctx) = app_on(&dir);
         // Another window marks b.jpg after this one read the marks.
-        std::fs::write(&file, format!("1\t0\t{}\n", dir.join("b.jpg").display())).unwrap();
+        fs::write(&file, format!("1\t0\t{}\n", dir.join("b.jpg").display())).unwrap();
         app.list
             .set_files(["a.jpg", "b.jpg"].iter().map(Into::into).collect());
         let (reply, answer) = std::sync::mpsc::channel();
@@ -4261,7 +4255,7 @@ mod tests {
     #[test]
     fn a_carriage_return_at_the_end_of_a_path_is_kept() {
         let read = |text: &str| {
-            let mut reader = std::io::Cursor::new(text.as_bytes().to_vec());
+            let mut reader = io::Cursor::new(text.as_bytes().to_vec());
             super::read_command(&mut reader).unwrap().unwrap()
         };
         assert_eq!(read("open /pics/Trip\r\n"), "open /pics/Trip\r");
@@ -4329,11 +4323,9 @@ mod tests {
     fn commands_after_an_open_act_on_the_place_it_opens() {
         let dir = temp_dir();
         let other = dir.join("other");
-        std::fs::create_dir_all(&other).unwrap();
-        image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
-        image::RgbImage::new(4, 4)
-            .save(other.join("b.png"))
-            .unwrap();
+        fs::create_dir_all(&other).unwrap();
+        save_images(&dir, 4, &["a.png"]);
+        save_images(&other, 4, &["b.png"]);
         let (mut app, ctx) = app_on(&dir);
         let (tx, rx) = std::sync::mpsc::channel();
         app.remote.rx = rx;
@@ -4364,11 +4356,9 @@ mod tests {
     fn a_slideshow_after_an_open_runs_on_the_folder_opened() {
         let dir = temp_dir();
         let other = dir.join("other");
-        std::fs::create_dir_all(&other).unwrap();
-        image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
-        image::RgbImage::new(4, 4)
-            .save(other.join("b.png"))
-            .unwrap();
+        fs::create_dir_all(&other).unwrap();
+        save_images(&dir, 4, &["a.png"]);
+        save_images(&other, 4, &["b.png"]);
         let (mut app, ctx) = app_on(&dir);
         app.config.slideshow_subfolders = true;
         app.config.slideshow_random = true;
@@ -4405,10 +4395,8 @@ mod tests {
     fn an_open_replaces_a_look_up_that_never_answers() {
         let dir = temp_dir();
         let other = dir.join("other");
-        std::fs::create_dir_all(&other).unwrap();
-        image::RgbImage::new(4, 4)
-            .save(other.join("b.png"))
-            .unwrap();
+        fs::create_dir_all(&other).unwrap();
+        save_images(&other, 4, &["b.png"]);
         let (mut app, ctx) = app_on(&dir);
         let (tx, rx) = std::sync::mpsc::channel();
         app.remote.rx = rx;
@@ -4469,7 +4457,7 @@ mod tests {
             extended_description: None,
         };
         xmp::write_alt_text(&file, &alt_text).unwrap();
-        let meta = std::fs::metadata(&file).unwrap();
+        let meta = fs::metadata(&file).unwrap();
         let modified = meta
             .modified()
             .unwrap()
@@ -4501,11 +4489,11 @@ mod tests {
         let dir = temp_dir();
         let file = dir.join("bare.png");
         let mut png = Vec::new();
-        let mut cursor = std::io::Cursor::new(&mut png);
+        let mut cursor = io::Cursor::new(&mut png);
         image::RgbImage::new(4, 2)
             .write_to(&mut cursor, image::ImageFormat::Png)
             .unwrap();
-        std::fs::write(&file, &png).unwrap();
+        fs::write(&file, &png).unwrap();
         let record = super::info_record(&file, Some((0, 0)));
         let lines = info_lines(&String::from_utf8(record).unwrap());
         let keys = super::info_keys();
@@ -4585,14 +4573,14 @@ mod tests {
         use std::io::{Read, Write};
         let dir = temp_dir();
         let other = dir.join("other");
-        std::fs::create_dir_all(&other).unwrap();
+        fs::create_dir_all(&other).unwrap();
         let mut png = Vec::new();
-        let mut cursor = std::io::Cursor::new(&mut png);
+        let mut cursor = io::Cursor::new(&mut png);
         image::RgbImage::new(4, 2)
             .write_to(&mut cursor, image::ImageFormat::Png)
             .unwrap();
-        std::fs::write(dir.join("a.png"), &png).unwrap();
-        std::fs::write(other.join("b.png"), &png).unwrap();
+        fs::write(dir.join("a.png"), &png).unwrap();
+        fs::write(other.join("b.png"), &png).unwrap();
         let (mut app, ctx) = app_on(&dir);
         app.list.set_files(vec!["a.png".into()]);
         let shown = app.path(0);
@@ -4671,8 +4659,8 @@ mod tests {
     #[test]
     fn the_window_takes_every_listed_command() {
         let dir = temp_dir();
-        std::fs::write(dir.join("a.png"), b"").unwrap();
-        std::fs::write(dir.join("b.png"), b"").unwrap();
+        fs::write(dir.join("a.png"), b"").unwrap();
+        fs::write(dir.join("b.png"), b"").unwrap();
         let (mut app, ctx) = app_on(&dir);
         let file = dir.join("a.png").display().to_string();
         for (usage, _) in super::COMMANDS {

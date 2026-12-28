@@ -384,8 +384,7 @@ fn thumbnail_set_aside_by(path: &std::path::Path, listed: &std::path::Path) -> O
 
 #[cfg(test)]
 mod tests {
-    use crate::support::test_support::temp_dir;
-    use crate::support::test_support::{app_on, contract_folder};
+    use crate::support::test_support::{app_on, contract_folder, temp_dir};
 
     /// Those of a folder of plain files are set aside by that folder.
     #[test]

@@ -1645,11 +1645,15 @@ fn run_chooser(
 
 #[cfg(test)]
 mod tests {
+    use crate::files::file_io;
     use crate::files::file_ops;
     use crate::model::collections;
     use crate::support::lang;
-    use crate::support::test_support::app_on;
-    use crate::support::test_support::{SimulatedShare, broken, open_now, temp_dir};
+    use crate::support::test_support::{
+        SimulatedShare, app_on, broken, open_now, save_images, temp_dir,
+    };
+    use crate::support::threads;
+    use crate::ui::actions;
     use eframe::egui;
     use std::fs;
     use std::process;
@@ -1662,15 +1666,13 @@ mod tests {
         use crate::support::test_support::wait_until;
         let dir = temp_dir();
         fs::create_dir_all(dir.join("lists")).unwrap();
-        for name in ["a.png", "b.png", "c.png"] {
-            image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
-        }
+        save_images(&dir, 2, &["a.png", "b.png", "c.png"]);
         let (mut app, ctx) = app_on(&dir);
         app.search.set_query(r"re:/[ac]\.png$");
         app.update_search(&ctx);
         // The rows of a fuzzy search, best first, in another order than the list's.
         app.list.set_matches(Some(vec![2, 0]));
-        app.run(&ctx, crate::ui::actions::Action::SaveListAs);
+        app.run(&ctx, actions::Action::SaveListAs);
         // The test's chooser is shared with other tests, so the answer is given here.
         let Some(Pick::SaveList(paths)) = app.dialogs.file_dialog.take() else {
             panic!("Save List As opened no chooser to save a list");
@@ -1695,7 +1697,7 @@ mod tests {
         use super::Pick;
         use crate::support::test_support::wait_until;
         let dir = temp_dir();
-        image::RgbImage::new(2, 2).save(dir.join("a.png")).unwrap();
+        save_images(&dir, 2, &["a.png"]);
         fs::write(dir.join("c.gqv"), "#GQview collection\n").unwrap();
         let (mut app, ctx) = app_on(&dir);
         let refused = lang::tr("Not saved: a list's name must end in .txt or .m3u");
@@ -1708,11 +1710,11 @@ mod tests {
                 let before = fs::read(dir.join(name)).ok();
                 app.notice.clear();
                 // As the chooser answers when the user let it replace the file there.
-                let at_pick = crate::files::file_io::fingerprint(&dir.join(name));
-                let (tx, rx) = crate::support::threads::answer_channel(&app.busy);
+                let at_pick = file_io::fingerprint(&dir.join(name));
+                let (tx, rx) = threads::answer_channel(&app.busy);
                 tx.send((Some(dir.join(name)), at_pick)).unwrap();
                 app.dialogs.file_dialog = Some(pick);
-                app.dialogs.picked_path = crate::support::threads::Receiving::of(rx);
+                app.dialogs.picked_path = threads::Receiving::of(rx);
                 app.receive_picked(&ctx);
                 wait_until(&mut app, &ctx, |app| !app.working());
                 assert_eq!(fs::read(dir.join(name)).ok(), before, "{name}");
@@ -1727,16 +1729,16 @@ mod tests {
         use super::Pick;
         use crate::support::test_support::{app_on, wait_until};
         let dir = temp_dir();
-        image::RgbImage::new(2, 2).save(dir.join("a.png")).unwrap();
+        save_images(&dir, 2, &["a.png"]);
         let (mut app, ctx) = app_on(&dir);
         app.visit(&ctx, dir.clone());
         assert!(app.folder.is_listing());
-        app.run(&ctx, crate::ui::actions::Action::SaveListAs);
+        app.run(&ctx, actions::Action::SaveListAs);
         assert!(app.dialogs.file_dialog.is_none());
         let wait = lang::tr("The folder is still being read: save the list when it is whole");
         assert_eq!(app.notice.text(), Some(wait.as_str()));
         wait_until(&mut app, &ctx, |app| !app.folder.is_listing());
-        app.run(&ctx, crate::ui::actions::Action::SaveListAs);
+        app.run(&ctx, actions::Action::SaveListAs);
         assert!(matches!(
             app.dialogs.file_dialog.take(),
             Some(Pick::SaveList(_))
@@ -1786,12 +1788,9 @@ mod tests {
         fs::write(p("a.txt"), "a").unwrap();
         let moves = vec![(p("a.txt"), p("b.txt"))];
         let mut plan = journal::start_journal(&plans, &moves).unwrap();
-        journal::rename_step(
-            crate::files::file_io::Checked::in_a_test(&moves[0].0),
-            &moves[0].1,
-        )
-        .done_in_a_test()
-        .in_a_test();
+        journal::rename_step(file_io::Checked::in_a_test(&moves[0].0), &moves[0].1)
+            .done_in_a_test()
+            .in_a_test();
         plan.count_rename_done().unwrap();
         plan.keep_on_disk();
         // Another program changes the photo after "Later".
@@ -1860,12 +1859,9 @@ mod tests {
                 ..Default::default()
             };
             let mut plan = journal::start_journal_marked(&plans, &moves, &marks).unwrap();
-            journal::rename_step(
-                crate::files::file_io::Checked::in_a_test(&moves[0].0),
-                &moves[0].1,
-            )
-            .done_in_a_test()
-            .in_a_test();
+            journal::rename_step(file_io::Checked::in_a_test(&moves[0].0), &moves[0].1)
+                .done_in_a_test()
+                .in_a_test();
             plan.count_rename_done().unwrap();
             plan.keep_on_disk();
             // Another window rates the photo at its new name before Glimt is killed.
@@ -1891,9 +1887,9 @@ mod tests {
     #[cfg(feature = "marks")]
     #[test]
     fn a_swap_left_by_glimt_0_114_is_finished_once_with_its_marks() {
-        use crate::files::file_io::write_later_in_user_folders;
         use crate::files::journal;
         use crate::support::test_support::{run_background_until, wait_until};
+        use file_io::write_later_in_user_folders;
         let dir = temp_dir();
         let (plans, p) = (dir.join("plans"), |n: &str| dir.join(n));
         fs::create_dir_all(&dir).unwrap();
@@ -1907,7 +1903,7 @@ mod tests {
         ];
         let mut plan = journal::start_journal(&plans, &moves).unwrap();
         for (from, to) in &moves {
-            let checked = crate::files::file_io::Checked::in_a_test(from);
+            let checked = file_io::Checked::in_a_test(from);
             journal::rename_step(checked, to)
                 .done_in_a_test()
                 .in_a_test();
@@ -1964,9 +1960,9 @@ mod tests {
     #[test]
     fn the_chooser_opens_while_a_picked_file_cannot_be_looked_at() {
         use super::{CHOOSER_PICKS, Pick};
-        use crate::files::file_io::PickedFiles;
         use crate::support::test_support::{run_background_until, wait_until};
-        use crate::support::threads::lock_even_if_poisoned;
+        use file_io::PickedFiles;
+        use threads::lock_even_if_poisoned;
         let dir = temp_dir();
         fs::create_dir_all(dir.join("sub")).unwrap();
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
@@ -2013,7 +2009,7 @@ mod tests {
     /// here.)
     #[test]
     fn opening_many_files_in_their_default_applications_asks_first() {
-        use crate::ui::actions::Action;
+        use actions::Action;
         let dir = temp_dir();
         for i in 0..6 {
             image::RgbImage::new(2, 2)
@@ -2048,11 +2044,9 @@ mod tests {
     #[test]
     fn a_new_name_that_would_be_hidden_is_refused() {
         use super::Prompt;
-        use crate::ui::actions::Action;
+        use actions::Action;
         let dir = temp_dir();
-        for name in ["a.png", "b.png"] {
-            image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
-        }
+        save_images(&dir, 2, &["a.png", "b.png"]);
         let (mut app, ctx) = app_on(&dir);
         let told = |name: &str| {
             format!("{name} starts with a dot and would be hidden: choose another name")
@@ -2076,7 +2070,7 @@ mod tests {
         use crate::files::new_names::test_mount;
         use std::ffi::OsStr;
         let d = temp_dir();
-        image::RgbImage::new(2, 2).save(d.join("a.png")).unwrap();
+        save_images(&d, 2, &["a.png"]);
         let (mut app, ctx) = app_on(&d);
         let listed = |a: &crate::App| !a.list.files().is_empty();
         crate::support::test_support::wait_until(&mut app, &ctx, listed);
@@ -2116,7 +2110,7 @@ mod tests {
         let (mut app, ctx) = app_on(&dir);
         // Only whether the dialog answers is tested here: what it then deletes is file_ops.rs's
         // `asks_to_delete_for_good_what_the_trash_refused_on_a_network_mount`.
-        let none = crate::files::file_io::PickedFiles::new(Vec::new());
+        let none = file_io::PickedFiles::new(Vec::new());
         let a = crate::model::list::FileId::in_a_test("a.png", None);
         let asked = super::Asked::new(0, vec![a], None, none);
         app.dialogs
@@ -2163,7 +2157,7 @@ mod tests {
     #[test]
     fn enter_on_a_focused_cancel_deletes_nothing() {
         let dir = temp_dir();
-        image::RgbImage::new(2, 2).save(dir.join("a.png")).unwrap();
+        save_images(&dir, 2, &["a.png"]);
         let (mut app, ctx) = app_on(&dir);
         let listed = |a: &crate::App| !a.list.files().is_empty();
         crate::support::test_support::wait_until(&mut app, &ctx, listed);
@@ -2186,7 +2180,7 @@ mod tests {
             });
         };
         let done = |a: &crate::App| !a.working_besides_image();
-        app.run(&ctx, crate::ui::actions::Action::DeletePermanently);
+        app.run(&ctx, actions::Action::DeletePermanently);
         // The dialog is drawn once, then Tab moves to "Delete" and to "Cancel".
         for key in [
             None,
@@ -2208,7 +2202,7 @@ mod tests {
         // The focus goes with the button once the dialog is no longer drawn.
         press(&mut app, None);
         press(&mut app, None);
-        app.run(&ctx, crate::ui::actions::Action::DeletePermanently);
+        app.run(&ctx, actions::Action::DeletePermanently);
         press(&mut app, Some(egui::Key::Enter));
         crate::support::test_support::wait_until(&mut app, &ctx, done);
         assert!(
@@ -2290,19 +2284,19 @@ mod tests {
         for name in [latin1, " holiday.png".as_ref()] {
             let _ = fs::remove_dir_all(&dir);
             fs::create_dir_all(dir.join("trip ")).unwrap();
-            image::RgbImage::new(2, 2).save(dir.join("a.png")).unwrap();
+            save_images(&dir, 2, &["a.png"]);
             fs::rename(dir.join("a.png"), dir.join(name)).unwrap();
             let (mut app, ctx) = app_on(&dir);
             let listed = |a: &crate::App| !a.list.files().is_empty();
             crate::support::test_support::wait_until(&mut app, &ctx, listed);
-            app.run(&ctx, crate::ui::actions::Action::Rename);
+            app.run(&ctx, actions::Action::Rename);
             app.dialogs.ask_rename_folder(&dir.join("trip "));
             let (prompt, text) = app.dialogs.prompt.take().unwrap();
             app.take_prompt_answer(&ctx, prompt, &text);
             let done = |a: &crate::App| !a.working_besides_image();
             crate::support::test_support::wait_until(&mut app, &ctx, done);
             assert!(dir.join("trip ").is_dir(), "the folder was renamed");
-            app.run(&ctx, crate::ui::actions::Action::Rename);
+            app.run(&ctx, actions::Action::Rename);
             let (prompt, text) = app.dialogs.prompt.take().unwrap();
             app.take_prompt_answer(&ctx, prompt, &text);
             crate::support::test_support::wait_until(&mut app, &ctx, done);
@@ -2318,7 +2312,7 @@ mod tests {
         app.list
             .set_files(["a.png", "b.png", "c.png"].map(Into::into).to_vec());
         app.list.select([0, 1].into());
-        app.run(&ctx, crate::ui::actions::Action::NewCollection);
+        app.run(&ctx, actions::Action::NewCollection);
         app.list.set_range_end(Some(2));
         // A name of its own, so a run never finds the collection of the run before.
         let name = format!("trip-{}", process::id());
@@ -2330,7 +2324,7 @@ mod tests {
         assert_eq!(app.list.range_end(), None);
         // When a search hid one of the files meanwhile, the answer makes nothing, and says so, as
         // it would act on the files left or on the shown image instead.
-        app.run(&ctx, crate::ui::actions::Action::NewCollection);
+        app.run(&ctx, actions::Action::NewCollection);
         app.list.set_matches(Some(vec![1, 2]));
         let other = format!("{name}-hidden");
         app.notice.clear();
@@ -2348,7 +2342,7 @@ mod tests {
         let written = |a: &crate::App| !a.working_besides_image();
         crate::support::test_support::wait_until(&mut app, &ctx, written);
         // A name taken already is told too, though it is looked up in the background.
-        app.run(&ctx, crate::ui::actions::Action::NewCollection);
+        app.run(&ctx, actions::Action::NewCollection);
         app.act_on_prompt_answer(&ctx, super::Prompt::NewCollection, &name);
         crate::support::test_support::wait_until(&mut app, &ctx, written);
         let taken = crate::tf!(
@@ -2402,7 +2396,7 @@ mod tests {
         ctx: &egui::Context,
         key: Option<egui::Key>,
         mut draw: impl FnMut(&mut crate::App, &egui::Context),
-    ) -> Option<crate::ui::actions::Action> {
+    ) -> Option<actions::Action> {
         let event = |key, pressed| egui::Event::Key {
             key,
             physical_key: None,
@@ -2426,7 +2420,7 @@ mod tests {
     /// egui lets a widget gone keep the focus to the end of a frame.
     #[test]
     fn a_key_after_the_focused_widget_is_gone_runs() {
-        use crate::ui::actions::Action;
+        use actions::Action;
         let dir = temp_dir();
         let (mut app, ctx) = app_on(&dir);
         let field = egui::Id::unique("a field that is drawn once");
@@ -2446,9 +2440,9 @@ mod tests {
     /// takes the next key.
     #[test]
     fn the_key_after_esc_closed_a_prompt_runs() {
-        use crate::ui::actions::Action;
+        use actions::Action;
         let dir = temp_dir();
-        image::RgbImage::new(2, 2).save(dir.join("a.png")).unwrap();
+        save_images(&dir, 2, &["a.png"]);
         let (mut app, ctx) = app_on(&dir);
         let listed = |a: &crate::App| !a.list.files().is_empty();
         crate::support::test_support::wait_until(&mut app, &ctx, listed);
@@ -2475,10 +2469,10 @@ mod tests {
         fs::create_dir_all(&themes).unwrap();
         let file = themes.join(format!("{name}.theme"));
         fs::write(&file, "hand-edited").unwrap();
-        let _ = crate::files::file_io::take_saves_failed();
+        let _ = file_io::take_saves_failed();
         app.save_theme(&ctx, &name);
-        crate::files::file_io::wait_for_queued_writes();
-        let failed = crate::files::file_io::take_saves_failed();
+        file_io::wait_for_queued_writes();
+        let failed = file_io::take_saves_failed();
         assert!(
             failed.iter().any(|e| e.contains("exists already")),
             "{failed:?}"
@@ -2563,12 +2557,9 @@ mod tests {
         fs::write(stick.join("a.jpg"), "a").unwrap();
         let moves = vec![(stick.join("a.jpg"), stick.join("c.jpg"))];
         let mut plan = journal::start_journal(&plans, &moves).unwrap();
-        journal::rename_step(
-            crate::files::file_io::Checked::in_a_test(&moves[0].0),
-            &moves[0].1,
-        )
-        .done_in_a_test()
-        .in_a_test();
+        journal::rename_step(file_io::Checked::in_a_test(&moves[0].0), &moves[0].1)
+            .done_in_a_test()
+            .in_a_test();
         plan.count_rename_done().unwrap();
         let path = plan.path().clone();
         plan.keep_on_disk();
@@ -2624,12 +2615,9 @@ mod tests {
         fs::write(stick.join("c.jpg"), "c").unwrap();
         let moves = vec![(stick.join("c.jpg"), stick.join("d.jpg"))];
         let mut plan = journal::start_journal(&plans, &moves).unwrap();
-        journal::rename_step(
-            crate::files::file_io::Checked::in_a_test(&moves[0].0),
-            &moves[0].1,
-        )
-        .done_in_a_test()
-        .in_a_test();
+        journal::rename_step(file_io::Checked::in_a_test(&moves[0].0), &moves[0].1)
+            .done_in_a_test()
+            .in_a_test();
         plan.count_rename_done().unwrap();
         let path = plan.path().clone();
         plan.keep_on_disk();

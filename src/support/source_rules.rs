@@ -1472,6 +1472,12 @@ impl CallGraph {
     }
 }
 
+/// Fails the rule at `wrong`, the places that break it, with `advice` on what to do instead.
+#[track_caller]
+fn assert_none(wrong: &[String], advice: &str) {
+    assert!(wrong.is_empty(), "{advice}:\n{}", wrong.join("\n"));
+}
+
 /// Every source file and its text: the Rust files by their path below `src/` (`files/config.rs`),
 /// and the translations as `po/da.po`. A file added is checked without being listed anywhere.
 pub(crate) fn sources() -> Vec<(String, String)> {
@@ -1906,10 +1912,9 @@ fn the_rules_read_all_the_code_that_is_built() {
             lines.map(move |line| format!("{file}:{line}"))
         })
         .collect();
-    assert!(
-        wrong.is_empty(),
-        "code the rules do not read (#[path], include!, or a mod tests without #[cfg(test)]):\n{}",
-        wrong.join("\n")
+    assert_none(
+        &wrong,
+        "code the rules do not read (#[path], include!, or a mod tests without #[cfg(test)])",
     );
 }
 
@@ -2015,7 +2020,7 @@ fn items_are_in_order() {
             };
         }
     }
-    assert!(wrong.is_empty(), "out of order:\n{}", wrong.join("\n"));
+    assert_none(&wrong, "out of order");
 }
 
 /// As byte offsets, as `code_lines` counts the lines.
@@ -2034,11 +2039,7 @@ fn tests_get_their_folders_from_temp_dir() {
             (temporary_paths_by_hand(text).into_iter()).map(move |line| format!("{file}:{line}"))
         })
         .collect();
-    assert!(
-        wrong.is_empty(),
-        "use test_support::temp_dir():\n{}",
-        wrong.join("\n")
-    );
+    assert_none(&wrong, "use test_support::temp_dir()");
     let by_hand = "let d = std::env::temp_dir();\nmod tests {\n    let d = std::env::temp_dir();\n    \
         let e = std::env::temp_dir()\n        .join(name);\n    look(&std::env::temp_dir());\n}\n";
     assert_eq!(temporary_paths_by_hand(by_hand), [3, 4]);
@@ -2087,11 +2088,10 @@ fn the_runtime_folder_is_found_in_one_place() {
             }
         }
     }
-    assert!(
-        wrong.is_empty(),
+    assert_none(
+        &wrong,
         "$XDG_RUNTIME_DIR read outside remote::runtime_dir, where the tests do not have a \
-         runtime folder of their own:\n{}",
-        wrong.join("\n")
+         runtime folder of their own",
     );
 }
 
@@ -2172,10 +2172,9 @@ fn shared_settings_are_changed_only_while_held() {
             }
         }
     }
-    assert!(
-        wrong.is_empty(),
-        "a setting that every window shares written without test_support::shared_setting_set:\n{}",
-        wrong.join("\n")
+    assert_none(
+        &wrong,
+        "a setting that every window shares written without test_support::shared_setting_set",
     );
 }
 
@@ -2317,10 +2316,9 @@ fn parts_keep_their_fields() {
             }
         }
     }
-    assert!(
-        wrong.is_empty(),
-        "make these private, and give the part a method that says what happens:\n{}",
-        wrong.join("\n")
+    assert_none(
+        &wrong,
+        "make these private, and give the part a method that says what happens",
     );
 }
 
@@ -2419,11 +2417,7 @@ fn functions_stay_short() {
             }
         }
     }
-    assert!(
-        wrong.is_empty(),
-        "split these into functions of what each part does:\n{}",
-        wrong.join("\n")
-    );
+    assert_none(&wrong, "split these into functions of what each part does");
 }
 
 /// A table, lines `first..=last` of a function: a few lines that set it up, then one `match` that
@@ -2535,11 +2529,7 @@ fn imports_name_where_defined() {
             i += 1;
         }
     }
-    assert!(
-        wrong.is_empty(),
-        "import from the module that defines it:\n{}",
-        wrong.join("\n")
-    );
+    assert_none(&wrong, "import from the module that defines it");
 }
 
 /// A path alone, in braces, over several lines, and a glob.
@@ -2616,10 +2606,9 @@ fn agents_md_names_what_each_module_has() {
                 .map(|n| format!("{file}: {n}")),
         );
     }
-    assert!(
-        wrong.is_empty(),
-        "docs/ARCHITECTURE.md's code layout names what is not defined in that file:\n{}",
-        wrong.join("\n")
+    assert_none(
+        &wrong,
+        "docs/ARCHITECTURE.md's code layout names what is not defined in that file",
     );
 }
 
@@ -2658,11 +2647,10 @@ fn agents_md_names_every_kind_of_frozen_line() {
 #[test]
 fn panics_are_caught_in_one_place() {
     let wrong = panics_caught_outside_threads(&rust_sources());
-    assert!(
-        wrong.is_empty(),
+    assert_none(
+        &wrong,
         "a panic caught outside threads::catch_panic (use it, or resume_unwind a join's \
-         error):\n{}",
-        wrong.join("\n")
+         error)",
     );
 }
 
@@ -2791,10 +2779,9 @@ fn images_are_turned_after_they_shrink() {
         ),
     ];
     let wrong = outside_their_homes(HOMES);
-    assert!(
-        wrong.is_empty(),
-        "an image turned before it is shrunk (use decode::shrunk_upright):\n{}",
-        wrong.join("\n")
+    assert_none(
+        &wrong,
+        "an image turned before it is shrunk (use decode::shrunk_upright)",
     );
 }
 
@@ -2835,11 +2822,7 @@ fn copies_of_settings_have_one_writer() {
         .map(|(write, home)| (write.as_str(), *home))
         .collect();
     wrong.extend(spellings_outside_their_homes(&other_homes));
-    assert!(
-        wrong.is_empty(),
-        "a copy of a setting written by hand:\n{}",
-        wrong.join("\n")
-    );
+    assert_none(&wrong, "a copy of a setting written by hand");
     let planted = "fn a() {\n    VIEW_FILTER.swap(1, Relaxed);\n    \
         COLOR_MANAGEMENT.fetch_xor(true, Relaxed);\n    VIEW_FILTER.load(Relaxed);\n}\n";
     assert_eq!(
@@ -2866,10 +2849,9 @@ fn whether_a_window_listens_is_asked_in_one_place() {
         ],
     )];
     let wrong = outside_their_homes(HOMES);
-    assert!(
-        wrong.is_empty(),
-        "the remote control setting read where remote::listening() is meant:\n{}",
-        wrong.join("\n")
+    assert_none(
+        &wrong,
+        "the remote control setting read where remote::listening() is meant",
     );
 }
 
@@ -2931,10 +2913,9 @@ fn the_slideshow_never_reorders_the_list() {
             }
         }
     }
-    assert!(
-        wrong.is_empty(),
-        "the slideshow reaches a function that orders the list:\n{}",
-        wrong.join("\n")
+    assert_none(
+        &wrong,
+        "the slideshow reaches a function that orders the list",
     );
 }
 
@@ -2943,11 +2924,7 @@ fn the_slideshow_never_reorders_the_list() {
 #[test]
 fn a_round_begins_in_one_place() {
     let wrong = outside_their_homes(&[("round.clear(", &[("viewer/slideshow.rs", "begin_round")])]);
-    assert!(
-        wrong.is_empty(),
-        "a round begun outside Slideshow::begin_round:\n{}",
-        wrong.join("\n")
-    );
+    assert_none(&wrong, "a round begun outside Slideshow::begin_round");
 }
 
 /// The images planned, the pool and whether a pick found none are made in `Slideshow::make_plan`,
@@ -2967,10 +2944,9 @@ fn the_slideshows_plan_is_made_in_one_place() {
     // `make_plan` empties the images planned with `retain`, which `note_on_screen` also calls to
     // take an image shown out of the plan, so only a `clear` is watched, which no code makes.
     wrong.extend(spellings_outside_their_homes(&[("planned.clear(", home)]));
-    assert!(
-        wrong.is_empty(),
-        "the slideshow's plan made outside Slideshow::make_plan:\n{}",
-        wrong.join("\n")
+    assert_none(
+        &wrong,
+        "the slideshow's plan made outside Slideshow::make_plan",
     );
 }
 
@@ -2982,10 +2958,9 @@ fn the_slideshows_plan_is_made_in_one_place() {
 fn scroll_offsets_stay_within_the_content() {
     let wrong =
         outside_their_homes(&[("scroll_offset(", &[("ui/file_list.rs", "scrolled_within")])]);
-    assert!(
-        wrong.is_empty(),
-        "a scroll area given its offset outside file_list::scrolled_within:\n{}",
-        wrong.join("\n")
+    assert_none(
+        &wrong,
+        "a scroll area given its offset outside file_list::scrolled_within",
     );
 }
 
@@ -3031,11 +3006,10 @@ fn notices_are_given_through_their_setter() {
         let lines = notices_borrowed_in(&text).into_iter();
         wrong.extend(lines.map(|line| format!("{file}:{line} (&mut ….notice)")));
     }
-    assert!(
-        wrong.is_empty(),
+    assert_none(
+        &wrong,
         "give a notice with notice.give(…) or notice.give_error(…), or take it away with \
-         notice.clear():\n{}",
-        wrong.join("\n")
+         notice.clear()",
     );
 }
 
@@ -3085,11 +3059,10 @@ fn errors_are_not_given_as_ordinary_notices() {
     let wrong: Vec<String> = (sources.iter())
         .flat_map(|(file, text)| errors_as_ordinary_notices(file, text, &wording))
         .collect();
-    assert!(
-        wrong.is_empty(),
+    assert_none(
+        &wrong,
         "give a text of something that went wrong with give_error, send_error, Told::Error or \
-         Told::FailedWrite:\n{}",
-        wrong.join("\n")
+         Told::FailedWrite",
     );
 }
 
@@ -3240,11 +3213,10 @@ fn a_close_takes_the_failed_writes_first() {
     for (file, text) in rust_sources() {
         wrong.extend(notices_beside_writers(&file, &text));
     }
-    assert!(
-        wrong.is_empty(),
+    assert_none(
+        &wrong,
         "send a Close with ask_to_close, take a failed write in take_saves, and tell a writer \
-         thread's failure with save_failed:\n{}",
-        wrong.join("\n")
+         thread's failure with save_failed",
     );
     let file_ops = include_str!("../files/file_ops.rs");
     assert!(file_ops.contains("work: impl FnOnce() -> Option<Told> + Send + 'static,"));
@@ -3298,10 +3270,9 @@ fn writing_threads_tell_what_they_did() {
     for (file, text) in rust_sources() {
         wrong.extend(untold_writing_threads(&file, &text));
     }
-    assert!(
-        wrong.is_empty(),
-        "run a thread that writes through run_in_background or threads::told_work:\n{}",
-        wrong.join("\n")
+    assert_none(
+        &wrong,
+        "run a thread that writes through run_in_background or threads::told_work",
     );
 }
 
@@ -3422,11 +3393,7 @@ fn settings_change_through_their_setters() {
         .map(|(field, s)| format!("{field}: {s:?}"))
         .collect();
     shared.sort();
-    assert!(
-        shared.is_empty(),
-        "settings written by more than one setter:\n{}",
-        shared.join("\n")
-    );
+    assert_none(&shared, "settings written by more than one setter");
     // Two places write a setting on purpose. A folder opened with its subfolders is listed with
     // them, where the setter would first list the folder before it again. Compare shows one pane,
     // where `set_layout` would turn Compare off.
@@ -3455,11 +3422,7 @@ fn settings_change_through_their_setters() {
     for (file, text) in sources.iter().filter(|(f, _)| f != "files/config.rs") {
         wrong.extend((whole_config_writes(text).iter()).map(|line| format!("{file}:{line} (all)")));
     }
-    assert!(
-        wrong.is_empty(),
-        "set through their setters instead:\n{}",
-        wrong.join("\n")
-    );
+    assert_none(&wrong, "set through their setters instead");
 }
 
 /// `self.config` assigned, or given to `mem::replace`, `swap` or `take`, outside the tests.
@@ -4194,10 +4157,9 @@ fn one_rule_tells_the_folder_a_log_noted() {
         .filter(|(file, _)| files.contains(&file.as_str()))
         .flat_map(|(file, text)| outside_homes_in(file, text, &homes))
         .collect();
-    assert!(
-        wrong.is_empty(),
-        "a log's folder compared outside job_decisions::disk_of and folder_of:\n{}",
-        wrong.join("\n")
+    assert_none(
+        &wrong,
+        "a log's folder compared outside job_decisions::disk_of and folder_of",
     );
 }
 
@@ -4289,11 +4251,7 @@ fn a_running_jobs_log_goes_only_through_the_end_of_its_job() {
     let wrong: Vec<String> = (rust_sources().iter())
         .flat_map(|(file, text)| proofs_taken_outside_the_end_of_a_job(file, text))
         .collect();
-    assert!(
-        wrong.is_empty(),
-        "a job log's proof taken outside JobLog::end_of_job:\n{}",
-        wrong.join("\n")
-    );
+    assert_none(&wrong, "a job log's proof taken outside JobLog::end_of_job");
 }
 
 /// The places in `text`, the source of `file`, outside the tests, where a job log's proof is made
@@ -4377,10 +4335,9 @@ fn looks_at_the_disk_in_the_logs_can_say_cannot_tell() {
         })
         .flat_map(|(file, text)| sure_answers_from_the_disk_in(file, text))
         .collect();
-    assert!(
-        wrong.is_empty(),
-        "a look at the disk that answers a plain bool, which cannot say it cannot tell:\n{}",
-        wrong.join("\n")
+    assert_none(
+        &wrong,
+        "a look at the disk that answers a plain bool, which cannot say it cannot tell",
     );
 }
 
@@ -4523,10 +4480,9 @@ fn derived_files_take_metadata_in_one_place() {
         ),
     ];
     let wrong = outside_their_homes(HOMES);
-    assert!(
-        wrong.is_empty(),
-        "metadata copied to a derived file around save::derived_metadata or derived_xmp:\n{}",
-        wrong.join("\n")
+    assert_none(
+        &wrong,
+        "metadata copied to a derived file around save::derived_metadata or derived_xmp",
     );
 }
 
@@ -4550,10 +4506,9 @@ fn an_image_and_its_sidecar_change_together() {
         ),
     ];
     let wrong = outside_their_homes(HOMES);
-    assert!(
-        wrong.is_empty(),
-        "an image or its sidecar written around save::replace_with_sidecar:\n{}",
-        wrong.join("\n")
+    assert_none(
+        &wrong,
+        "an image or its sidecar written around save::replace_with_sidecar",
     );
 }
 
@@ -4608,10 +4563,9 @@ fn sidecars_are_written_through_write_sidecars() {
     let found = outside_homes_in("ui/menus.rs", around, HOMES);
     assert_eq!(found.len(), 3, "{found:?}");
     let wrong = outside_their_homes(HOMES);
-    assert!(
-        wrong.is_empty(),
-        "a sidecar of the user's written around write_sidecars:\n{}",
-        wrong.join("\n")
+    assert_none(
+        &wrong,
+        "a sidecar of the user's written around write_sidecars",
     );
 }
 
@@ -4664,10 +4618,9 @@ fn language_fields_keep_the_languages_read() {
         1
     );
     let wrong = outside_their_homes(HOMES);
-    assert!(
-        wrong.is_empty(),
-        "a language alternative written outside set_alt_text and comment_element:\n{}",
-        wrong.join("\n")
+    assert_none(
+        &wrong,
+        "a language alternative written outside set_alt_text and comment_element",
     );
 }
 
@@ -4702,10 +4655,9 @@ fn only_glimts_own_files_are_written_through_links() {
         ),
     ];
     let wrong = outside_their_homes(HOMES);
-    assert!(
-        wrong.is_empty(),
-        "replace_file used for a file that may be the user's (use file_io::replace_name):\n{}",
-        wrong.join("\n")
+    assert_none(
+        &wrong,
+        "replace_file used for a file that may be the user's (use file_io::replace_name)",
     );
 }
 
@@ -4733,10 +4685,9 @@ fn view_colours_stay_in_the_view() {
     ]
     .map(|text| (text, SHOWN));
     let wrong = outside_their_homes(&homes);
-    assert!(
-        wrong.is_empty(),
-        "the view's colour settings used outside the view (use colour::to_srgb):\n{}",
-        wrong.join("\n")
+    assert_none(
+        &wrong,
+        "the view's colour settings used outside the view (use colour::to_srgb)",
     );
 }
 
@@ -4820,10 +4771,9 @@ fn keys_answer_through_one_place() {
             }
         }
     }
-    assert!(
-        wrong.is_empty(),
-        "Enter or Esc read from the whole input (use App::answers or dialogs::entered):\n{}",
-        wrong.join("\n")
+    assert_none(
+        &wrong,
+        "Enter or Esc read from the whole input (use App::answers or dialogs::entered)",
     );
     // However the key is read, also away from the read and beside a field's own Enter.
     for caught in [
@@ -4849,11 +4799,10 @@ fn keys_answer_through_one_place() {
         assert!(!names_enter_or_esc(answer), "caught an answer: {answer}");
     }
     let wrong = outside_their_homes(KEY_READS);
-    assert!(
-        wrong.is_empty(),
+    assert_none(
+        &wrong,
         "a key read outside its homes (read it in App::read_keys, before the shortcut that \
-         would take it, and only while no dialog is open and no widget has the focus):\n{}",
-        wrong.join("\n")
+         would take it, and only while no dialog is open and no widget has the focus)",
     );
     let planted = "fn grid() {\n    if i.key_down(egui::Key::A) {}\n}\n";
     assert_eq!(
@@ -4883,10 +4832,9 @@ fn every_modal_is_in_modal_open() {
     for (file, text) in rust_sources() {
         wrong.extend(modals_outside_in(&file, &text, &list));
     }
-    assert!(
-        wrong.is_empty(),
-        "a modal not in App::modal_open, or not named with egui::Id::unique(\"…\"):\n{}",
-        wrong.join("\n")
+    assert_none(
+        &wrong,
+        "a modal not in App::modal_open, or not named with egui::Id::unique(\"…\")",
     );
     let list = "self.dialogs.confirm_delete.is_some() || self.folder.asks_login()";
     let planted = "fn ask() {\n    egui::Modal::new(egui::Id::unique(\"confirm\")).show();\n    \
@@ -5014,10 +4962,9 @@ fn broken_inputs_are_fed_by_survives_broken_tests() {
             }
         }
     }
-    assert!(
-        wrong.is_empty(),
-        "test_support::broken fed outside a survives_broken_* test:\n{}",
-        wrong.join("\n")
+    assert_none(
+        &wrong,
+        "test_support::broken fed outside a survives_broken_* test",
     );
 }
 
@@ -5037,11 +4984,10 @@ fn outside_text_is_read_by_parsers_fed_broken_input() {
         let lines = reads_without_fuzzing_test(text, &fuzzing_tests);
         wrong.extend(lines.iter().map(|line| format!("{file}:{line}")));
     }
-    assert!(
-        wrong.is_empty(),
+    assert_none(
+        &wrong,
         "outside text read with no survives_broken_* test of its parser (add one, or name the \
-         test that feeds the parser in a comment on the read):\n{}",
-        wrong.join("\n")
+         test that feeds the parser in a comment on the read)",
     );
 }
 
@@ -5122,11 +5068,7 @@ fn comments_fit_the_width() {
             }
         }
     }
-    assert!(
-        wrong.is_empty(),
-        "comments over 100 columns:\n{}",
-        wrong.join("\n")
-    );
+    assert_none(&wrong, "comments over 100 columns");
 }
 
 /// By the `install` and `cp` commands of a script, each as its source and where it goes, in the
@@ -5324,7 +5266,7 @@ fn packages_install_the_same_files() {
         }
     }
     wrong.sort();
-    assert!(wrong.is_empty(), "not installed:\n{}", wrong.join("\n"));
+    assert_none(&wrong, "not installed");
 }
 
 /// The packages are built with `full`, and CI with --all-features. Risk: a feature left out of
@@ -5382,10 +5324,9 @@ fn the_list_is_drawn_in_the_form_its_caller_asks() {
             wrong.push(format!("ui/file_list.rs:{} in {function}", i + 1));
         }
     }
-    assert!(
-        wrong.is_empty(),
-        "the list's form read from the settings, not from file_list's parameters:\n{}",
-        wrong.join("\n")
+    assert_none(
+        &wrong,
+        "the list's form read from the settings, not from file_list's parameters",
     );
 }
 
@@ -5418,11 +5359,10 @@ fn the_list_is_drawn_by_known_views() {
         ("row_clicked(", &[("ui/file_list.rs", "file_list")]),
     ];
     let wrong = outside_their_homes(VIEWS);
-    assert!(
-        wrong.is_empty(),
+    assert_none(
+        &wrong,
         "a new view of the list: give it everything in docs/ARCHITECTURE.md's \"A new way to \
-         show the list\", then add it to the views here:\n{}",
-        wrong.join("\n")
+         show the list\", then add it to the views here",
     );
     let planted = "fn pan() {\n    let opened = self.file_list(ctx, ui, &mut a, &mut b, f);\n}\n";
     assert_eq!(
@@ -5492,10 +5432,9 @@ fn every_clickable_widget_drawn_by_hand_speaks() {
             }
         }
     }
-    assert!(
-        wrong.is_empty(),
-        "a widget that takes a click with nothing for a screen reader:\n{}",
-        wrong.join("\n")
+    assert_none(
+        &wrong,
+        "a widget that takes a click with nothing for a screen reader",
     );
 }
 
@@ -5572,10 +5511,9 @@ fn renames_that_later_steps_count_on_are_synced() {
             ));
         }
     }
-    assert!(
-        wrong.is_empty(),
-        "a rename without its folder synced (file_io::sync_folder_of):\n{}",
-        wrong.join("\n")
+    assert_none(
+        &wrong,
+        "a rename without its folder synced (file_io::sync_folder_of)",
     );
 }
 
@@ -5602,10 +5540,9 @@ fn no_name_is_removed_on_a_cached_look() {
                 .map(|f| format!("{file}: {f} (same_file)")),
         );
     }
-    assert!(
-        wrong.is_empty(),
-        "a name removed after same_file rather than same_file_by_opening:\n{}",
-        wrong.join("\n")
+    assert_none(
+        &wrong,
+        "a name removed after same_file rather than same_file_by_opening",
     );
 }
 
@@ -5654,10 +5591,9 @@ fn steps_are_judged_done_in_one_place() {
             }
         }
     }
-    assert!(
-        wrong.is_empty(),
-        "an error of a step judged outside file_io::may_have_been_done:\n{}",
-        wrong.join("\n")
+    assert_none(
+        &wrong,
+        "an error of a step judged outside file_io::may_have_been_done",
     );
 }
 
@@ -6054,11 +5990,10 @@ fn paths_through_a_descriptor_are_shown_by_their_names() {
             wrong.extend(paths_made_into_text(&file, &text));
         }
     }
-    assert!(
-        wrong.is_empty(),
+    assert_none(
+        &wrong,
         "a path through a descriptor used outside the modules that show paths by their names, \
-         or a path shown there without file_io::shown_path:\n{}",
-        wrong.join("\n")
+         or a path shown there without file_io::shown_path",
     );
 }
 
@@ -6072,11 +6007,7 @@ fn paths_through_a_descriptor_are_shown_by_their_names() {
 fn names_are_shown_through_one_function() {
     let mut wrong = outside_their_homes(&[(".display(", &[]), ("::display", &[])]);
     wrong.extend(names_given_to_the_user_raw(&rust_sources()));
-    assert!(
-        wrong.is_empty(),
-        "a name or path shown without format::escaped_name:\n{}",
-        wrong.join("\n")
-    );
+    assert_none(&wrong, "a name or path shown without format::escaped_name");
 }
 
 /// Every call by which a text reaches the user, each with where it reaches the user: those of
@@ -6878,10 +6809,9 @@ fn a_path_alone_is_given_only_where_no_list_knows_the_file() {
         ],
     )];
     let wrong = outside_their_homes(HOMES);
-    assert!(
-        wrong.is_empty(),
-        "a ListedFile made from a path alone (take it from the list, App::listed_file):\n{}",
-        wrong.join("\n")
+    assert_none(
+        &wrong,
+        "a ListedFile made from a path alone (take it from the list, App::listed_file)",
     );
 }
 
@@ -6922,12 +6852,11 @@ fn gone_means_not_found() {
         });
         wrong.extend(found.map(|line| format!("{file}:{line}")));
     }
-    assert!(
-        wrong.is_empty(),
+    assert_none(
+        &wrong,
         "a look whose failure is taken for an answer (metadata().is_ok(), let Ok(…) = …, `_ =>`, \
          let Look::There(…) else, matches!(look_at(…), …)); use file_io::is_surely_gone, \
-         is_surely_there, is_surely_file, is_surely_dir or is_link, or name each answer:\n{}",
-        wrong.join("\n")
+         is_surely_there, is_surely_file, is_surely_dir or is_link, or name each answer",
     );
 }
 
@@ -7260,10 +7189,9 @@ fn c_flags_come_from_libc() {
         let found = flags_written_by_hand(text, &takers);
         wrong.extend(found.into_iter().map(|line| format!("{file}:{line}")));
     }
-    assert!(
-        wrong.is_empty(),
-        "a flag of the C library written by hand; take it from libc:\n{}",
-        wrong.join("\n")
+    assert_none(
+        &wrong,
+        "a flag of the C library written by hand; take it from libc",
     );
 }
 
@@ -7836,10 +7764,9 @@ fn every_allow_gives_its_reason() {
         let lines = allows_without_reason(&text);
         wrong.extend(lines.iter().map(|line| format!("{file}:{line}")));
     }
-    assert!(
-        wrong.is_empty(),
-        "an #[allow(…)] without its reason (say why in a comment on its line):\n{}",
-        wrong.join("\n")
+    assert_none(
+        &wrong,
+        "an #[allow(…)] without its reason (say why in a comment on its line)",
     );
 }
 
@@ -7883,11 +7810,10 @@ fn finds_an_allow_without_its_reason() {
 #[test]
 fn raw_calls_are_allowed_only_where_listed() {
     let wrong = raw_call_allows_not_listed(&rust_sources(), ALLOWED_RAW_CALLS);
-    assert!(
-        wrong.is_empty(),
+    assert_none(
+        &wrong,
         "an #[allow(clippy::disallowed_methods)] that ALLOWED_RAW_CALLS does not list, or a row \
-         that no allow stands for (a new row is an exception: ask the maintainer):\n{}",
-        wrong.join("\n")
+         that no allow stands for (a new row is an exception: ask the maintainer)",
     );
 }
 
@@ -8527,10 +8453,9 @@ fn write_results_are_not_dropped() {
         let folded = removals_folded_into_a_bool(text);
         wrong.extend(folded.iter().map(|line| format!("{file}:{line}")));
     }
-    assert!(
-        wrong.is_empty(),
-        "the result of a write dropped (handle it, or pass it on with ?):\n{}",
-        wrong.join("\n")
+    assert_none(
+        &wrong,
+        "the result of a write dropped (handle it, or pass it on with ?)",
     );
 }
 
@@ -8664,10 +8589,9 @@ fn answers_are_received_through_receiving() {
         );
     }
     wrong.extend(receivers_held_in_options(&sources));
-    assert!(
-        wrong.is_empty(),
-        "a bare Option<Receiver> (hold it in a threads::Receiving):\n{}",
-        wrong.join("\n")
+    assert_none(
+        &wrong,
+        "a bare Option<Receiver> (hold it in a threads::Receiving)",
     );
 }
 
@@ -8794,11 +8718,10 @@ fn answers_keep_the_busy_pointer() {
         .filter(|(file, function, _)| !is_listed(file, function))
         .map(|(file, function, line)| format!("{file}:{line} {function}"))
         .collect();
-    assert!(
-        wrong.is_empty(),
+    assert_none(
+        &wrong,
         "a thread sends the window an answer, and its busy pointer goes before the window has \
-         handled it (send it through an AnswerSender):\n{}",
-        wrong.join("\n")
+         handled it (send it through an AnswerSender)",
     );
     let unused: Vec<_> = (SEND_AS_THEY_GO.iter())
         .filter(|s| !(found.iter()).any(|f| (f.0.as_str(), f.1.as_str()) == (s.0, s.1)))
@@ -8849,11 +8772,10 @@ fn background_reads_on_a_share_go_through_the_gate() {
         .filter(|f| !is_excepted(f))
         .map(|(file, function)| format!("{file}: {function}"))
         .collect();
-    assert!(
-        wrong.is_empty(),
+    assert_none(
+        &wrong,
         "a thread in the background reads the user's files without the gate (listing::ReadsFirst, \
-         docs/ARCHITECTURE.md):\n{}",
-        wrong.join("\n")
+         docs/ARCHITECTURE.md)",
     );
     let unused: Vec<_> = (NEEDS_NO_GATE.iter())
         .filter(|e| {
@@ -8957,11 +8879,10 @@ fn work_through_the_gate_is_judged_wanted() {
             (work_not_judged_wanted(text, &callees).iter()).map(|line| format!("{file}:{line}")),
         );
     }
-    assert!(
-        wrong.is_empty(),
+    assert_none(
+        &wrong,
         "work through the gate passes a constant `|| true` as whether it is wanted (pass a real \
-         check, or say why in a comment above it: \"Always wanted:\"):\n{}",
-        wrong.join("\n")
+         check, or say why in a comment above it: \"Always wanted:\")",
     );
 }
 
@@ -9692,11 +9613,7 @@ fn the_rules_name_what_exists() {
             }
         }
     }
-    assert!(
-        wrong.is_empty(),
-        "the rules name what is not in the code:\n{}",
-        wrong.join("\n")
-    );
+    assert_none(&wrong, "the rules name what is not in the code");
 }
 
 /// Not for a user's file or folder, and not for Glimt's own files either, because a home folder can
@@ -9737,10 +9654,9 @@ fn the_window_thread_never_waits_for_the_disk() {
             format!("{file}:{line} {function}: {call} ({through})")
         })
         .collect();
-    assert!(
-        wrong.is_empty(),
-        "the window's thread waits for the disk (move it to a thread, as AGENTS.md says):\n{}",
-        wrong.join("\n")
+    assert_none(
+        &wrong,
+        "the window's thread waits for the disk (move it to a thread, as AGENTS.md says)",
     );
     let unused: Vec<_> = (WAITS_ON_PURPOSE.iter())
         .filter(|w| {
@@ -9802,11 +9718,7 @@ fn the_marks_lock_is_never_held_across_the_disk() {
             }
         }
     }
-    assert!(
-        wrong.is_empty(),
-        "the marks' lock is held across the disk:\n{}",
-        wrong.join("\n")
-    );
+    assert_none(&wrong, "the marks' lock is held across the disk");
 }
 
 /// Across a `catch_panic`, a channel's send or a wait (`NOT_WHILE_LOCKED`), as docs/ARCHITECTURE.md
@@ -9825,10 +9737,9 @@ fn locks_are_never_held_across_a_wait() {
                 .map(|(line, call)| format!("{file}:{line} {call}")),
         );
     }
-    assert!(
-        wrong.is_empty(),
-        "a lock is held across a catch_panic, a send or a wait (let it go first):\n{}",
-        wrong.join("\n")
+    assert_none(
+        &wrong,
+        "a lock is held across a catch_panic, a send or a wait (let it go first)",
     );
 }
 
@@ -10072,10 +9983,9 @@ fn ways_to_the_disk(calls: &[Vec<Call>]) -> Vec<Option<usize>> {
 #[test]
 fn sort_keys_that_reach_the_disk_are_worked_out_once() {
     let wrong = sorts_that_reach_the_disk(&rust_sources());
-    assert!(
-        wrong.is_empty(),
-        "sort with sort_by_cached_key by a key that looks at the disk, once for each item:\n{}",
-        wrong.join("\n")
+    assert_none(
+        &wrong,
+        "sort with sort_by_cached_key by a key that looks at the disk, once for each item",
     );
 }
 
@@ -10569,11 +10479,10 @@ fn xmp_properties_are_found_at_the_top_level() {
         .filter(|(file, _)| file != "support/source_rules.rs")
         .collect();
     let wrong = searches_for_xmp_properties(&sources);
-    assert!(
-        wrong.is_empty(),
+    assert_none(
+        &wrong,
         "find an XMP property with xmp_packet::top_level_properties, not by a search for its \
-         name:\n{}",
-        wrong.join("\n")
+         name",
     );
 }
 
@@ -11278,12 +11187,11 @@ fn packet_walks_pass_over_markup_that_is_no_element() {
         .filter(|(file, _)| file != "support/source_rules.rs")
         .collect();
     let wrong = walks_without_markup_skip(&sources);
-    assert!(
-        wrong.is_empty(),
+    assert_none(
+        &wrong,
         "pass over comments, CDATA and processing instructions with \
          xmp_packet::not_element_length, or say in the doc comment how the text given has \
-         none (`not_element_length`):\n{}",
-        wrong.join("\n")
+         none (`not_element_length`)",
     );
 }
 
@@ -11398,10 +11306,9 @@ fn worker_pools_judge_jobs_by_their_files() {
     for (file, text) in &sources {
         wrong.extend(pools_judged_by_place(file, text, &aliases));
     }
-    assert!(
-        wrong.is_empty(),
-        "send a pool's workers files, not places in the list:\n{}",
-        wrong.join("\n")
+    assert_none(
+        &wrong,
+        "send a pool's workers files, not places in the list",
     );
 }
 

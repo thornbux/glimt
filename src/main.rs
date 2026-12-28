@@ -653,17 +653,14 @@ fn main() -> eframe::Result {
 
 #[cfg(test)]
 mod tests {
-    use crate::support::test_support::app_on;
-    use crate::support::test_support::temp_dir;
+    use crate::support::test_support::{app_on, save_images, temp_dir};
 
     /// So the window's logic can be tested in milliseconds rather than through the release tests'
     /// virtual display.
     #[test]
     fn an_app_lists_its_folder_without_a_window() {
         let dir = temp_dir();
-        for name in ["b.png", "a.png"] {
-            image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
-        }
+        save_images(&dir, 4, &["b.png", "a.png"]);
         let (app, _ctx) = app_on(&dir);
         assert_eq!(app.list.files(), ["a.png", "b.png"]);
     }

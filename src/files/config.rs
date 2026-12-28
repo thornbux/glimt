@@ -1216,11 +1216,16 @@ fn merged(ours: &str, saved: &str, on_disk: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use crate::features::remote;
+    use crate::files::file_io;
+    use crate::files::job_log;
+    use crate::metadata::xmp;
     use crate::model::collections;
     use crate::model::listing;
     use crate::support::test_support::{app_on, broken, exif_with_every_row, temp_dir};
     use eframe::egui;
     use std::ffi::OsStr;
+    use std::fs;
     use std::path::{Path, PathBuf};
     use std::sync::Mutex;
 
@@ -1325,7 +1330,7 @@ mod tests {
         let dir = temp_dir();
         let path = dir.join("config");
         // A folder in the file's place cannot be read, so the save fails.
-        std::fs::create_dir_all(&path).unwrap();
+        fs::create_dir_all(&path).unwrap();
         let start = super::Config::default();
         let last_saved = Mutex::new(start.to_text());
         let mut changed = super::Config {
@@ -1333,11 +1338,11 @@ mod tests {
             ..super::Config::default()
         };
         assert!(super::write_settings(&path, &changed.to_text(), &last_saved).is_err());
-        std::fs::remove_dir(&path).unwrap();
-        std::fs::write(&path, start.to_text()).unwrap();
+        fs::remove_dir(&path).unwrap();
+        fs::write(&path, start.to_text()).unwrap();
         changed.show_marks = !start.show_marks;
         super::write_settings(&path, &changed.to_text(), &last_saved).unwrap();
-        let saved = super::Config::parse(&std::fs::read_to_string(&path).unwrap());
+        let saved = super::Config::parse(&fs::read_to_string(&path).unwrap());
         assert_eq!(saved.thumbnails, changed.thumbnails);
         assert_eq!(saved.show_marks, changed.show_marks);
     }
@@ -1350,7 +1355,7 @@ mod tests {
         let dir = temp_dir();
         let path = dir.join("config");
         let read = super::Config::default().to_text();
-        std::fs::write(&path, &read).unwrap();
+        fs::write(&path, &read).unwrap();
         let last_saved = Mutex::new(read.clone());
         let args = ["--random", "--layout", "2x2", "--fade", "long"].map(Into::into);
         let (start, _) = crate::cli::Start::parse(args.to_vec()).unwrap();
@@ -1359,7 +1364,7 @@ mod tests {
         assert!(config.slideshow_random && config.layout == "2x2" && config.slideshow_fade == 2);
         let save = |config: &super::Config| {
             super::write_settings(&path, &config.text_to_save(), &last_saved).unwrap();
-            super::Config::parse(&std::fs::read_to_string(&path).unwrap())
+            super::Config::parse(&fs::read_to_string(&path).unwrap())
         };
         assert_eq!(save(&config), super::Config::default());
         config.show_marks = !config.show_marks;
@@ -1616,10 +1621,10 @@ mod tests {
         let dir = temp_dir();
         // A new file never lands over one made meanwhile.
         let file = dir.join("new.gqv");
-        crate::files::file_io::create_file(&file, "first").unwrap();
-        assert!(crate::files::file_io::create_file(&file, "second").is_err());
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), "first");
-        let left = std::fs::read_dir(&dir).unwrap().flatten();
+        file_io::create_file(&file, "first").unwrap();
+        assert!(file_io::create_file(&file, "second").is_err());
+        assert_eq!(fs::read_to_string(&file).unwrap(), "first");
+        let left = fs::read_dir(&dir).unwrap().flatten();
         assert!(
             !left
                 .into_iter()
@@ -1628,28 +1633,21 @@ mod tests {
         // A name near the limit of 255 bytes is written again, and its sidecar too, as the
         // temporary name made from it is shortened.
         let long = dir.join(format!("{}.jpg", "a".repeat(240)));
-        crate::files::file_io::create_file(&long, "x").unwrap();
-        crate::files::file_io::replace_file(&long, "y").unwrap();
-        crate::files::file_io::replace_file(&crate::metadata::xmp::sidecar(&long), "<x/>").unwrap();
-        assert_eq!(std::fs::read_to_string(&long).unwrap(), "y");
+        file_io::create_file(&long, "x").unwrap();
+        file_io::replace_file(&long, "y").unwrap();
+        file_io::replace_file(&xmp::sidecar(&long), "<x/>").unwrap();
+        assert_eq!(fs::read_to_string(&long).unwrap(), "y");
         let file = dir.join("config");
-        std::fs::write(&file, b"slideshow_delay=5\nvideo_player=mpv \xff\n").unwrap();
+        fs::write(&file, b"slideshow_delay=5\nvideo_player=mpv \xff\n").unwrap();
         let text = super::read_lossy(&file).unwrap();
         assert_eq!(Config::parse(&text).slideshow_delay, 5);
         // A file that is not there gives none. One that is there but cannot be read (a folder)
         // gives an error and is never written over.
-        assert_eq!(
-            crate::files::file_io::read_or_none(&dir.join("none")).unwrap(),
-            None
-        );
-        assert!(crate::files::file_io::read_or_none(&dir).is_err());
-        assert!(
-            crate::files::file_io::read_or_none(&file)
-                .unwrap()
-                .is_some()
-        );
+        assert_eq!(file_io::read_or_none(&dir.join("none")).unwrap(), None);
+        assert!(file_io::read_or_none(&dir).is_err());
+        assert!(file_io::read_or_none(&file).unwrap().is_some());
         assert!(text.contains('\u{fffd}'));
-        std::fs::remove_dir_all(&dir).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
         // The choices are read by name, or by the number used before 1.0, and written by name.
         let c = Config::parse("fit_mode=width\nslideshow_fade=2\nview_filter=Inverted\ncpu_use=9");
         assert_eq!(
@@ -1952,7 +1950,7 @@ mod tests {
         now.extend(keys.map(|(key, _)| format!("state {key}")));
         now.extend(remote_names());
         // The keys of --remote info's lines, which scripts read.
-        let info = crate::features::remote::info_keys().into_iter();
+        let info = remote::info_keys().into_iter();
         now.extend(info.map(|key| format!("info_key {key}")));
         now.extend(template_fields());
         now.extend(theme_keys());
@@ -1987,10 +1985,7 @@ mod tests {
             .iter()
             .flat_map(|o| o.0.split(", "));
         now.extend(options.filter_map(|o| Some(format!("option {}", o.split(' ').next()?))));
-        let remote = [
-            crate::features::remote::REMOTE,
-            crate::features::remote::REMOTE_ALL,
-        ];
+        let remote = [remote::REMOTE, remote::REMOTE_ALL];
         now.extend(remote.map(|o| format!("option {o}")));
         now
     }
@@ -2006,7 +2001,7 @@ mod tests {
             .collect();
         let dir = temp_dir();
         let file = dir.join("a.png");
-        let out = std::fs::File::create(&file).unwrap();
+        let out = fs::File::create(&file).unwrap();
         let mut encoder = image::codecs::png::PngEncoder::new(out);
         // The TIFF structure, without the "Exif\0\0" before it in a JPEG.
         let exif = exif_with_every_row()[6..].to_vec();
@@ -2063,7 +2058,7 @@ mod tests {
             }
         });
         let filled = filled.map(|f| format!("field {f}")).collect();
-        std::fs::remove_dir_all(dir).unwrap();
+        fs::remove_dir_all(dir).unwrap();
         filled
     }
 
@@ -2095,7 +2090,7 @@ mod tests {
             shown(super::recent_path().map(|p| p.to_path_buf())),
             shown(super::sharing_path()),
             shown(collections::collections_dir()),
-            shown(crate::files::job_log::jobs_dir().map(|jobs| jobs.to_path_buf())),
+            shown(job_log::jobs_dir().map(|jobs| jobs.to_path_buf())),
             shown(super::saved_lists_dir().map(|p| p.to_path_buf())),
         ];
         #[cfg(feature = "marks")]
@@ -2109,9 +2104,9 @@ mod tests {
         }
         files.push(format!("file {}", super::LOCK_FILE));
         let runtime = runtime_folder();
-        let socket = runtime.join(crate::features::remote::socket_name("NAME"));
+        let socket = runtime.join(remote::socket_name("NAME"));
         files.push(format!("file {}", socket.display()));
-        let focused = runtime.join(crate::features::remote::FOCUSED_FILE);
+        let focused = runtime.join(remote::FOCUSED_FILE);
         files.push(format!("file {}", focused.display()));
         files.extend(owned_locks(shown));
         files
@@ -2122,7 +2117,7 @@ mod tests {
     /// same lock for the same file, or both read it and the last write drops the other's change.
     /// `shown` gives a path's line as `owned_files` does.
     fn owned_locks(shown: impl Fn(Option<PathBuf>) -> String) -> Vec<String> {
-        use crate::files::file_io::lock_beside;
+        use file_io::lock_beside;
         let mut files = Vec::new();
         // The files that the windows share (`edit_shared`) and the collections.
         let collection = collections::collections_dir().map(|d| d.join("NAME.gqv"));
@@ -2143,8 +2138,8 @@ mod tests {
         #[cfg(not(feature = "marks"))]
         files.push("file $XDG_DATA_HOME/glimt/.marks.lock".to_owned());
         let runtime = runtime_folder();
-        let socket = runtime.join(crate::features::remote::socket_name("NAME"));
-        let socket_lock = crate::features::remote::socket_lock(&socket);
+        let socket = runtime.join(remote::socket_name("NAME"));
+        let socket_lock = remote::socket_lock(&socket);
         files.push(format!("file {}", socket_lock.display()));
         use crate::metadata::xmp::{LOCK_FILES, LOCK_FOLDER, lock_file_number, sidecar_hash};
         files.push(format!("file {}", runtime.join(LOCK_FOLDER).display()));
@@ -2160,7 +2155,7 @@ mod tests {
         ];
         for (form, folder) in forms {
             let number = lock_file_number(sidecar_hash(side, folder.as_ref()));
-            let lock = crate::metadata::xmp::lock_file_path(LOCK_FOLDER.as_ref(), number);
+            let lock = xmp::lock_file_path(LOCK_FOLDER.as_ref(), number);
             files.push(format!(
                 "sidecar_lock {} by {form} is {}",
                 side.display(),
@@ -2173,7 +2168,7 @@ mod tests {
 
     /// In `$XDG_RUNTIME_DIR`, as the code names it.
     fn runtime_folder() -> PathBuf {
-        crate::features::remote::glimt_folder_in("$XDG_RUNTIME_DIR".as_ref())
+        remote::glimt_folder_in("$XDG_RUNTIME_DIR".as_ref())
     }
 
     /// A "lock_kind" line for each way Glimt takes a lock. Two versions that took locks of
@@ -2188,7 +2183,7 @@ mod tests {
         // kind std happens to take.
         let kind = |held: &Path| {
             use std::os::unix::fs::MetadataExt;
-            let meta = std::fs::metadata(held).unwrap();
+            let meta = fs::metadata(held).unwrap();
             let dev = meta.dev();
             // As glibc's `major` and `minor` split them.
             let major = ((dev >> 8) & 0xfff) | ((dev >> 32) & !0xfff);
@@ -2198,7 +2193,7 @@ mod tests {
             // between two pieces can make a line be skipped. So the file is read again until the
             // lock's line is there.
             let kind_once = || {
-                let locks = std::fs::read_to_string("/proc/locks").unwrap();
+                let locks = fs::read_to_string("/proc/locks").unwrap();
                 let line = locks
                     .lines()
                     .map(|l| l.split_whitespace().map(str::to_owned).collect::<Vec<_>>());
@@ -2214,18 +2209,17 @@ mod tests {
                 .unwrap_or_else(|| "not locked".to_string())
         };
         let lock = dir.join("lock");
-        let held = crate::files::file_io::open_and_lock(&lock).unwrap();
+        let held = file_io::open_and_lock(&lock).unwrap();
         lines.push(format!("lock_kind lock file {}", kind(&lock)));
         drop(held);
         // A plan of Rename Many and a delete's log are each a job log, which `JobLog::start` makes
         // and locks.
-        let log =
-            crate::files::job_log::JobLog::start_new(&dir.join("jobs"), "delete", &[]).unwrap();
-        let path = std::fs::read_dir(dir.join("jobs")).unwrap().flatten();
+        let log = job_log::JobLog::start_new(&dir.join("jobs"), "delete", &[]).unwrap();
+        let path = fs::read_dir(dir.join("jobs")).unwrap().flatten();
         let path = path.map(|e| e.path()).find(|p| p.is_file()).unwrap();
         lines.push(format!("lock_kind job log {}", kind(&path)));
         drop(log);
-        std::fs::remove_dir_all(dir).unwrap();
+        fs::remove_dir_all(dir).unwrap();
         lines
     }
 
@@ -2305,10 +2299,7 @@ mod tests {
     /// option renamed in the parser alone passes, because only the help is pinned.
     #[test]
     fn the_parser_takes_every_frozen_option() {
-        let remote = [
-            crate::features::remote::REMOTE,
-            crate::features::remote::REMOTE_ALL,
-        ];
+        let remote = [remote::REMOTE, remote::REMOTE_ALL];
         let usages = (crate::cli::START_OPTIONS.iter().map(|o| o.0)).chain(remote);
         for usage in usages {
             for option in usage.split(", ") {

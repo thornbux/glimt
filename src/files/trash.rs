@@ -1048,8 +1048,9 @@ mod tests {
     use crate::files::new_names;
     use crate::files::transfer_plan::StepFailed;
     use crate::support::format;
-    use crate::support::test_support::{SimulatedShare, broken, temp_dir};
+    use crate::support::test_support::{SimulatedShare, TempDir, broken, temp_dir};
     use crate::support::threads;
+    use std::fs;
     use std::path::{Path, PathBuf};
     use std::process;
     use std::slice;
@@ -1062,7 +1063,7 @@ mod tests {
     fn a_trash_that_lost_its_answer_is_told_as_one_that_may_have_gone() {
         let dir = temp_dir();
         let file = dir.join("a.png");
-        std::fs::write(&file, "x").unwrap();
+        fs::write(&file, "x").unwrap();
         let share = SimulatedShare::over(&dir);
         share.loses_answers_from(&file, libc::EIO);
         share.fails_after_step(&file, &[&file], libc::EIO);
@@ -1134,6 +1135,61 @@ mod tests {
         assert_eq!(alone, [&p("c.xmp")]);
     }
 
+    /// A trash folder of its own, and the folder `x` that files went from into it just now.
+    struct Trashed {
+        dir: TempDir,
+        trash: PathBuf,
+        x: PathBuf,
+    }
+
+    impl Trashed {
+        /// Each of `names` went there from `x`, and holds its own name as its text.
+        fn with(names: &[&str]) -> Trashed {
+            let dir = temp_dir();
+            let (trash, x) = (dir.join("trash"), dir.join("x"));
+            for d in [trash.join("files"), trash.join("info"), x.clone()] {
+                fs::create_dir_all(d).unwrap();
+            }
+            let it = Trashed { dir, trash, x };
+            for name in names {
+                it.put(&it.x.join(name), name);
+            }
+            it
+        }
+
+        /// The file that was at `from`, under `name` in the trash, with its .trashinfo.
+        fn put(&self, from: &Path, name: &str) {
+            let secs = std::time::SystemTime::now().duration_since(UNIX_EPOCH);
+            let date = format::local_time(secs.unwrap().as_secs() as i64).replacen(' ', "T", 1);
+            let info = format!(
+                "[Trash Info]\nPath={}\nDeletionDate={date}\n",
+                from.display()
+            );
+            fs::write(self.trash.join("files").join(name), name).unwrap();
+            let at = self.trash.join("info").join(format!("{name}.trashinfo"));
+            fs::write(at, info).unwrap();
+        }
+
+        fn restore(&self, trash_move: &super::TrashMove) -> super::Restored {
+            super::restore(trash_move, |_| vec![(self.trash.clone(), "/".into(), None)])
+        }
+    }
+
+    /// The move of `files` to the trash, with `sidecars` beside the first of them. It began a
+    /// minute ago, so that a busy computer does not make the files older than it.
+    fn just_moved(files: Vec<PathBuf>, sidecars: &[&str]) -> super::TrashMove {
+        let beside = |name: &&str| files[0].with_file_name(name);
+        super::TrashMove {
+            out_without_answer: Default::default(),
+            sidecars: owned_by_their_names(sidecars.iter().map(beside).collect()),
+            files,
+            sidecars_left: Vec::new(),
+            since: std::time::SystemTime::now() - std::time::Duration::from_secs(60),
+            marks: Default::default(),
+            collection: None,
+        }
+    }
+
     /// As the delete records them.
     fn owned_by_their_names(sidecars: Vec<PathBuf>) -> Vec<(PathBuf, PathBuf)> {
         (sidecars.into_iter())
@@ -1148,11 +1204,11 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let dir = temp_dir();
         let (pics, trash) = (dir.join("pics"), dir.join("Trash"));
-        std::fs::create_dir_all(pics.join("sub")).unwrap();
+        fs::create_dir_all(pics.join("sub")).unwrap();
         let (a, b) = (pics.join("a.png"), pics.join("sub/a.png"));
         for f in [&a, &b] {
-            std::fs::write(f, "x").unwrap();
-            std::fs::set_permissions(f, std::fs::Permissions::from_mode(0o444)).unwrap();
+            fs::write(f, "x").unwrap();
+            fs::set_permissions(f, fs::Permissions::from_mode(0o444)).unwrap();
             file_io::FOLDERS_SYNCED.take();
             let uri = crate::images::thumbs::uri_path(f);
             assert!(super::trash_by_hand(&trash, &[(f.as_path(), uri)]).is_empty());
@@ -1160,7 +1216,7 @@ mod tests {
             assert!(synced.contains(&trash.join("info")), "{synced:?}");
             assert!(!f.exists());
         }
-        let mut names: Vec<_> = std::fs::read_dir(trash.join("files"))
+        let mut names: Vec<_> = fs::read_dir(trash.join("files"))
             .unwrap()
             .flatten()
             .map(|e| e.file_name().into_string().unwrap())
@@ -1181,9 +1237,9 @@ mod tests {
     fn a_move_into_the_trash_that_may_have_been_done_keeps_its_trashinfo() {
         let dir = temp_dir();
         let (pics, trash) = (dir.join("pics"), dir.join("Trash"));
-        std::fs::create_dir_all(&pics).unwrap();
+        fs::create_dir_all(&pics).unwrap();
         let a = pics.join("a.png");
-        std::fs::write(&a, "x").unwrap();
+        fs::write(&a, "x").unwrap();
         let uri = crate::images::thumbs::uri_path(&a);
         let share = SimulatedShare::over(&dir);
         share.cannot_rename_in_one_step();
@@ -1205,16 +1261,15 @@ mod tests {
         let _shm = threads::lock_even_if_poisoned(&SHM_TRASH);
         use std::os::unix::fs::MetadataExt;
         let shm = Path::new("/dev/shm");
-        let dev = |p: &Path| std::fs::metadata(p).map(|m| m.dev()).ok();
+        let dev = |p: &Path| fs::metadata(p).map(|m| m.dev()).ok();
         if dev(shm).is_none() || dev(shm) == dev(&std::env::temp_dir()) {
             eprintln!("/dev/shm is not another file system here: not tested");
             return;
         }
         let dir = shm.join(format!("glimt-test-other-disk-{}", process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        fs::create_dir_all(&dir).unwrap();
         let file = dir.join("a.png");
-        std::fs::write(&file, "x").unwrap();
-        let since = std::time::SystemTime::now() - std::time::Duration::from_secs(1);
+        fs::write(&file, "x").unwrap();
         assert!(super::trash(&[file_io::Checked::in_a_test(&file)]).is_empty());
         assert!(!file.exists());
         let uid = super::own_uid().unwrap();
@@ -1222,21 +1277,13 @@ mod tests {
             .unwrap()
             .join(format!(".Trash-{uid}"));
         assert!(trash.join("info").read_dir().unwrap().next().is_some());
-        let trash_move = super::TrashMove {
-            out_without_answer: Default::default(),
-            files: vec![file.clone()],
-            sidecars: Vec::new(),
-            sidecars_left: Vec::new(),
-            since,
-            marks: Default::default(),
-            collection: None,
-        };
+        let trash_move = just_moved(vec![file.clone()], &[]);
         let super::Restored { back, error, .. } = super::restore(&trash_move, super::trash_dirs);
         assert_eq!((back, error), (vec![file], None));
-        std::fs::remove_dir_all(dir).unwrap();
+        fs::remove_dir_all(dir).unwrap();
         // The trash folders stay when another test or program has put something there.
         for d in [trash.join("files"), trash.join("info"), trash] {
-            let _ = std::fs::remove_dir(d);
+            let _ = fs::remove_dir(d);
         }
     }
 
@@ -1248,7 +1295,7 @@ mod tests {
         let _shm = threads::lock_even_if_poisoned(&SHM_TRASH);
         use std::os::unix::fs::MetadataExt;
         let shm = Path::new("/dev/shm");
-        let dev = |p: &Path| std::fs::metadata(p).map(|m| m.dev()).ok();
+        let dev = |p: &Path| fs::metadata(p).map(|m| m.dev()).ok();
         if dev(shm).is_none() || dev(shm) == dev(&std::env::temp_dir()) {
             eprintln!("/dev/shm is not another file system here: not tested");
             return;
@@ -1256,14 +1303,13 @@ mod tests {
         let pid = process::id();
         let real = shm.join(format!("glimt-test-trash-linked-{pid}"));
         let pictures = real.join("pictures");
-        std::fs::create_dir_all(&pictures).unwrap();
+        fs::create_dir_all(&pictures).unwrap();
         let dir = temp_dir();
         let link = dir.join("link");
         std::os::unix::fs::symlink(&pictures, &link).unwrap();
         let name = format!("linked {pid}.png");
         let file = link.join(&name);
-        std::fs::write(&file, "x").unwrap();
-        let since = std::time::SystemTime::now() - std::time::Duration::from_secs(1);
+        fs::write(&file, "x").unwrap();
         assert!(super::trash(&[file_io::Checked::in_a_test(&file)]).is_empty());
         assert!(!file.exists());
         let uid = super::own_uid().unwrap();
@@ -1271,26 +1317,18 @@ mod tests {
         let top = super::top_of_file_system(&pictures).unwrap();
         let trash = top.join(format!(".Trash-{uid}"));
         let info = trash.join("info").join(format!("{name}.trashinfo"));
-        let text = std::fs::read_to_string(&info).unwrap();
+        let text = fs::read_to_string(&info).unwrap();
         let relative = pictures.strip_prefix(&top).unwrap().join(&name);
         let want = crate::images::thumbs::uri_path(&relative);
         assert!(!want.starts_with('/') && want.contains("%20"), "{want}");
         assert!(text.contains(&format!("\nPath={want}\n")), "{text}");
-        let trash_move = super::TrashMove {
-            out_without_answer: Default::default(),
-            files: vec![file.clone()],
-            sidecars: Vec::new(),
-            sidecars_left: Vec::new(),
-            since,
-            marks: Default::default(),
-            collection: None,
-        };
+        let trash_move = just_moved(vec![file.clone()], &[]);
         let super::Restored { back, error, .. } = super::restore(&trash_move, super::trash_dirs);
         assert_eq!((back, error), (vec![file], None));
-        std::fs::remove_file(link).unwrap();
-        std::fs::remove_dir_all(real).unwrap();
+        fs::remove_file(link).unwrap();
+        fs::remove_dir_all(real).unwrap();
         for d in [trash.join("files"), trash.join("info"), trash] {
-            let _ = std::fs::remove_dir(d);
+            let _ = fs::remove_dir(d);
         }
     }
 
@@ -1313,8 +1351,8 @@ mod tests {
                 continue;
             }
             if in_shared {
-                std::fs::create_dir(&shared).unwrap();
-                std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o1777)).unwrap();
+                fs::create_dir(&shared).unwrap();
+                fs::set_permissions(&shared, fs::Permissions::from_mode(0o1777)).unwrap();
             }
             let trash = match in_shared {
                 true => shared.join(uid.to_string()),
@@ -1323,14 +1361,14 @@ mod tests {
             let moved = trash.with_file_name(format!("glimt-test-moved-{pid}"));
             let dir = top.join(format!("glimt-test-trash-swapped-{pid}"));
             let decoy = top.join(format!("glimt-test-decoy-{pid}"));
-            std::fs::create_dir_all(&dir).unwrap();
-            std::fs::create_dir_all(&decoy).unwrap();
+            fs::create_dir_all(&dir).unwrap();
+            fs::create_dir_all(&decoy).unwrap();
             let name = format!("swapped {pid}.png");
             let file = dir.join(&name);
-            std::fs::write(&file, "x").unwrap();
+            fs::write(&file, "x").unwrap();
             let (t, m, d) = (trash.clone(), moved.clone(), decoy.clone());
             super::MEANWHILE.set(Some(Box::new(move || {
-                std::fs::rename(&t, &m).unwrap();
+                fs::rename(&t, &m).unwrap();
                 std::os::unix::fs::symlink(&d, &t).unwrap();
             })));
             assert!(super::trash(&[file_io::Checked::in_a_test(&file)]).is_empty());
@@ -1340,18 +1378,18 @@ mod tests {
                 "the file went through the link"
             );
             assert!(moved.join("files").join(&name).exists());
-            std::fs::remove_file(&trash).unwrap();
-            std::fs::rename(&moved, &trash).unwrap();
-            std::fs::remove_file(trash.join("files").join(&name)).unwrap();
-            std::fs::remove_file(trash.join("info").join(format!("{name}.trashinfo"))).unwrap();
-            std::fs::remove_dir_all(&dir).unwrap();
-            std::fs::remove_dir_all(&decoy).unwrap();
+            fs::remove_file(&trash).unwrap();
+            fs::rename(&moved, &trash).unwrap();
+            fs::remove_file(trash.join("files").join(&name)).unwrap();
+            fs::remove_file(trash.join("info").join(format!("{name}.trashinfo"))).unwrap();
+            fs::remove_dir_all(&dir).unwrap();
+            fs::remove_dir_all(&decoy).unwrap();
             // The trash folders stay when another test or program has put something there.
             for d in [trash.join("files"), trash.join("info"), trash] {
-                let _ = std::fs::remove_dir(d);
+                let _ = fs::remove_dir(d);
             }
             if in_shared {
-                let _ = std::fs::remove_dir(&shared);
+                let _ = fs::remove_dir(&shared);
             }
         }
     }
@@ -1375,15 +1413,14 @@ mod tests {
         let dir = top.join(format!("glimt-test-undo-swap-{pid}"));
         let decoy = top.join(format!("glimt-test-undo-decoy-{pid}"));
         for d in [dir.clone(), decoy.join("files"), decoy.join("info")] {
-            std::fs::create_dir_all(d).unwrap();
+            fs::create_dir_all(d).unwrap();
         }
         let name = format!("own {pid}.png");
         let file = dir.join(&name);
-        std::fs::write(&file, "own").unwrap();
-        let since = std::time::SystemTime::now() - std::time::Duration::from_secs(1);
+        fs::write(&file, "own").unwrap();
         assert!(super::trash(&[file_io::Checked::in_a_test(&file)]).is_empty());
         // The other user's file of the same name, a .trashinfo dated now, in their folder.
-        std::fs::write(decoy.join("files").join(&name), "planted").unwrap();
+        fs::write(decoy.join("files").join(&name), "planted").unwrap();
         let secs = std::time::SystemTime::now().duration_since(UNIX_EPOCH);
         let date = format::local_time(secs.unwrap().as_secs() as i64);
         let relative = dir.strip_prefix(&top).unwrap().join(&name);
@@ -1392,34 +1429,26 @@ mod tests {
             crate::images::thumbs::uri_path(&relative),
             date.replacen(' ', "T", 1)
         );
-        std::fs::write(decoy.join("info").join(format!("{name}.trashinfo")), info).unwrap();
+        fs::write(decoy.join("info").join(format!("{name}.trashinfo")), info).unwrap();
         let swapped = std::cell::Cell::new(false);
         let dirs = |p: &Path| {
             let found = super::trash_dirs(p);
             if !swapped.replace(true) {
-                std::fs::rename(&trash, &moved).unwrap();
+                fs::rename(&trash, &moved).unwrap();
                 std::os::unix::fs::symlink(&decoy, &trash).unwrap();
             }
             found
         };
-        let trash_move = super::TrashMove {
-            out_without_answer: Default::default(),
-            files: vec![file.clone()],
-            sidecars: Vec::new(),
-            sidecars_left: Vec::new(),
-            since,
-            marks: Default::default(),
-            collection: None,
-        };
+        let trash_move = just_moved(vec![file.clone()], &[]);
         let super::Restored { back, error, .. } = super::restore(&trash_move, dirs);
         assert_eq!((back, error), (vec![file.clone()], None));
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), "own");
-        std::fs::remove_file(&trash).unwrap();
-        std::fs::rename(&moved, &trash).unwrap();
-        std::fs::remove_dir_all(&dir).unwrap();
-        std::fs::remove_dir_all(&decoy).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "own");
+        fs::remove_file(&trash).unwrap();
+        fs::rename(&moved, &trash).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+        fs::remove_dir_all(&decoy).unwrap();
         for d in [trash.join("files"), trash.join("info"), trash] {
-            let _ = std::fs::remove_dir(d);
+            let _ = fs::remove_dir(d);
         }
     }
 
@@ -1428,7 +1457,7 @@ mod tests {
     fn other_disk_top() -> Option<PathBuf> {
         use std::os::unix::fs::MetadataExt;
         let shm = Path::new("/dev/shm");
-        let dev = |p: &Path| std::fs::metadata(p).map(|m| m.dev()).ok();
+        let dev = |p: &Path| fs::metadata(p).map(|m| m.dev()).ok();
         if dev(shm).is_none() || dev(shm) == dev(&std::env::temp_dir()) {
             eprintln!("/dev/shm is not another file system here: not tested");
             return None;
@@ -1441,29 +1470,29 @@ mod tests {
     fn names_a_file_in_the_home_trash_by_its_absolute_path() {
         let dir = temp_dir();
         let file = dir.join("a b%.png");
-        std::fs::write(&file, "x").unwrap();
+        fs::write(&file, "x").unwrap();
         let home = config::host_xdg_dir("XDG_DATA_HOME", ".local/share", "Trash");
         let home = home.unwrap();
         let dev = |p: &Path| {
             use std::os::unix::fs::MetadataExt;
-            std::fs::metadata(p).map(|m| m.dev()).ok()
+            fs::metadata(p).map(|m| m.dev()).ok()
         };
         if dev(&dir) != home.ancestors().find_map(dev) {
             eprintln!("the home trash is on another file system here: not tested");
-            std::fs::remove_dir_all(&dir).unwrap();
+            fs::remove_dir_all(&dir).unwrap();
             return;
         }
         assert!(super::trash(&[file_io::Checked::in_a_test(&file)]).is_empty());
         let entries = super::read_trash(&home, Path::new("/"));
         let entry = entries.iter().find(|t| t.from == file).unwrap();
-        let text = std::fs::read_to_string(&entry.info).unwrap();
+        let text = fs::read_to_string(&entry.info).unwrap();
         let want = format!(
             "\nPath={}/a%20b%25.png\n",
             crate::images::thumbs::uri_path(&dir)
         );
         assert!(want.contains("=/") && text.contains(&want), "{text}");
-        std::fs::remove_file(&entry.file).unwrap();
-        std::fs::remove_file(&entry.info).unwrap();
+        fs::remove_file(&entry.file).unwrap();
+        fs::remove_file(&entry.info).unwrap();
     }
 
     /// gio goes on with the others. One that went is no failure, one still there on a local disk
@@ -1472,14 +1501,14 @@ mod tests {
     #[test]
     fn a_failed_program_leaves_each_file_judged_by_its_own_name() {
         let dir = temp_dir();
-        std::fs::create_dir_all(dir.join("share")).unwrap();
+        fs::create_dir_all(dir.join("share")).unwrap();
         let went = dir.join("went.png");
         let stayed = dir.join("stayed.png");
         let shared = dir.join("share/shared.png");
         let unseen = dir.join("unseen.png");
-        std::fs::write(&stayed, "x").unwrap();
-        std::fs::write(&shared, "x").unwrap();
-        std::fs::write(&unseen, "x").unwrap();
+        fs::write(&stayed, "x").unwrap();
+        fs::write(&shared, "x").unwrap();
+        fs::write(&unseen, "x").unwrap();
         let share = SimulatedShare::over(&dir);
         share.mounts_nfs_at(&dir.join("share"));
         share.fails(&unseen, libc::EACCES);
@@ -1500,17 +1529,17 @@ mod tests {
         let dir = temp_dir();
         let files: Vec<_> = (0..3).map(|n| dir.join(format!("{n}.png"))).collect();
         for f in &files {
-            std::fs::write(f, "x").unwrap();
+            fs::write(f, "x").unwrap();
         }
         let home = config::host_xdg_dir("XDG_DATA_HOME", ".local/share", "Trash");
         let home = home.unwrap();
         let dev = |p: &Path| {
             use std::os::unix::fs::MetadataExt;
-            std::fs::metadata(p).map(|m| m.dev()).ok()
+            fs::metadata(p).map(|m| m.dev()).ok()
         };
         if dev(&dir) != home.ancestors().find_map(dev) {
             eprintln!("the home trash is on another file system here: not tested");
-            std::fs::remove_dir_all(&dir).unwrap();
+            fs::remove_dir_all(&dir).unwrap();
             return;
         }
         // On a disk of its own, as the home folder in a container may be on overlayfs, where each
@@ -1532,8 +1561,8 @@ mod tests {
         assert!(files.iter().all(|f| !f.exists()));
         let entries = super::read_trash(&home, Path::new("/"));
         for t in entries.iter().filter(|t| t.from.starts_with(&dir)) {
-            std::fs::remove_file(&t.file).unwrap();
-            std::fs::remove_file(&t.info).unwrap();
+            fs::remove_file(&t.file).unwrap();
+            fs::remove_file(&t.info).unwrap();
         }
     }
 
@@ -1543,10 +1572,10 @@ mod tests {
     fn syncs_each_trashinfo_where_a_file_system_sync_does_not_reach_the_disk() {
         let dir = temp_dir();
         let (pics, trash) = (dir.join("pics"), dir.join("Trash"));
-        std::fs::create_dir_all(&pics).unwrap();
+        fs::create_dir_all(&pics).unwrap();
         let files: Vec<_> = (0..3).map(|n| pics.join(format!("{n}.png"))).collect();
         for f in &files {
-            std::fs::write(f, "x").unwrap();
+            fs::write(f, "x").unwrap();
         }
         let with_uris: Vec<_> = (files.iter())
             .map(|f| (f.as_path(), crate::images::thumbs::uri_path(f)))
@@ -1568,16 +1597,16 @@ mod tests {
     fn trashes_a_long_name_by_hand() {
         let dir = temp_dir();
         let (pics, trash) = (dir.join("pics"), dir.join("Trash"));
-        std::fs::create_dir_all(pics.join("sub")).unwrap();
+        fs::create_dir_all(pics.join("sub")).unwrap();
         let long = format!("{}.jpg", "ø".repeat(124));
         let (a, b) = (pics.join(&long), pics.join("sub").join(&long));
         for f in [&a, &b] {
-            std::fs::write(f, "x").unwrap();
+            fs::write(f, "x").unwrap();
             let uri = crate::images::thumbs::uri_path(f);
             assert!(super::trash_by_hand(&trash, &[(f.as_path(), uri)]).is_empty());
             assert!(!f.exists());
         }
-        let mut names: Vec<_> = std::fs::read_dir(trash.join("info"))
+        let mut names: Vec<_> = fs::read_dir(trash.join("info"))
             .unwrap()
             .flatten()
             .map(|e| e.file_name().into_string().unwrap())
@@ -1599,10 +1628,10 @@ mod tests {
     #[test]
     fn reads_the_trash() {
         let dir = temp_dir();
-        std::fs::create_dir_all(dir.join("info")).unwrap();
+        fs::create_dir_all(dir.join("info")).unwrap();
         let info = |name: &str, path: &str, date: &str| {
             let text = format!("[Trash Info]\nPath={path}\nDeletionDate={date}\n");
-            std::fs::write(dir.join("info").join(format!("{name}.trashinfo")), text).unwrap();
+            fs::write(dir.join("info").join(format!("{name}.trashinfo")), text).unwrap();
         };
         info(
             "bl\u{e5}b\u{e6}r x.jpg",
@@ -1610,12 +1639,12 @@ mod tests {
             "2026-10-21T10:00:00",
         );
         info("a.jpg", "p/a.jpg", "2026-10-21T11:00:00");
-        std::fs::write(dir.join("info").join("stray"), "").unwrap();
+        fs::write(dir.join("info").join("stray"), "").unwrap();
         // One larger than any .trashinfo, as a stick from someone else may hold, is not read.
         let padding = "#".repeat(super::MAX_TRASHINFO_BYTES as usize);
         let large =
             format!("[Trash Info]\nPath=/p/large.jpg\nDeletionDate=2026-10-21T12:00:00\n{padding}");
-        std::fs::write(dir.join("info").join("large.jpg.trashinfo"), large).unwrap();
+        fs::write(dir.join("info").join("large.jpg.trashinfo"), large).unwrap();
         let mut all = super::read_trash(&dir, Path::new("/mnt"));
         all.sort_by(|a, b| a.date.cmp(&b.date));
         let got: Vec<_> = all
@@ -1641,9 +1670,9 @@ mod tests {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
         let dir = temp_dir();
         let (mine, shared) = (dir.join(".Trash-1000"), dir.join(".Trash"));
-        std::fs::create_dir_all(&mine).unwrap();
-        std::fs::create_dir_all(&shared).unwrap();
-        let uid = std::fs::metadata(&mine).unwrap().uid();
+        fs::create_dir_all(&mine).unwrap();
+        fs::create_dir_all(&shared).unwrap();
+        let uid = fs::metadata(&mine).unwrap().uid();
         assert!(super::open_top_trash(&mine, Some(uid), false).is_some());
         // Another user's, as one made first by someone who can write there.
         assert!(super::open_top_trash(&mine, Some(uid + 1), false).is_none());
@@ -1652,10 +1681,10 @@ mod tests {
         assert!(super::open_top_trash(&link, Some(uid), false).is_none());
         assert!(super::open_top_trash(&dir.join("none"), Some(uid), false).is_none());
         // .Trash: without the sticky bit anyone could remove the user's folder in it.
-        let mode = |m| std::fs::Permissions::from_mode(m);
-        std::fs::set_permissions(&shared, mode(0o777)).unwrap();
+        let mode = |m| fs::Permissions::from_mode(m);
+        fs::set_permissions(&shared, mode(0o777)).unwrap();
         assert!(super::open_top_trash(&shared, None, true).is_none());
-        std::fs::set_permissions(&shared, mode(0o1777)).unwrap();
+        fs::set_permissions(&shared, mode(0o1777)).unwrap();
         assert!(super::open_top_trash(&shared, None, true).is_some());
     }
 
@@ -1665,15 +1694,15 @@ mod tests {
     fn chooses_the_top_trash_as_the_spec_says() {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
         let top = temp_dir();
-        std::fs::create_dir_all(top.join(".Trash")).unwrap();
+        fs::create_dir_all(top.join(".Trash")).unwrap();
         let uid = super::own_uid().unwrap();
-        let mode = |m| std::fs::Permissions::from_mode(m);
-        let inode = |p: &Path| std::fs::metadata(p).unwrap().ino();
+        let mode = |m| fs::Permissions::from_mode(m);
+        let inode = |p: &Path| fs::metadata(p).unwrap().ino();
         let opened = |top: &Path| super::top_trash(top).unwrap().metadata().unwrap();
-        std::fs::set_permissions(top.join(".Trash"), mode(0o777)).unwrap();
+        fs::set_permissions(top.join(".Trash"), mode(0o777)).unwrap();
         let own = top.join(format!(".Trash-{uid}"));
         assert_eq!(opened(&top).ino(), inode(&own));
-        std::fs::set_permissions(top.join(".Trash"), mode(0o1777)).unwrap();
+        fs::set_permissions(top.join(".Trash"), mode(0o1777)).unwrap();
         let shared = top.join(".Trash").join(uid.to_string());
         assert_eq!(opened(&top).ino(), inode(&shared));
         assert!(super::open_top_trash(&shared, Some(uid), false).is_some());
@@ -1684,12 +1713,12 @@ mod tests {
     fn reads_a_name_that_is_not_utf8() {
         use std::os::unix::ffi::OsStrExt;
         let dir = temp_dir();
-        std::fs::create_dir_all(dir.join("info")).unwrap();
+        fs::create_dir_all(dir.join("info")).unwrap();
         let name = std::ffi::OsStr::from_bytes(b"caf\xe9.jpg");
         let mut info = name.to_owned();
         info.push(".trashinfo");
         let text = "[Trash Info]\nPath=/photos/caf%E9.jpg\nDeletionDate=2026-11-03T12:00:00\n";
-        std::fs::write(dir.join("info").join(info), text).unwrap();
+        fs::write(dir.join("info").join(info), text).unwrap();
         let read = super::read_trash(&dir, Path::new("/"));
         assert_eq!(read.len(), 1);
         assert_eq!(read[0].file, dir.join("files").join(name));
@@ -1704,12 +1733,12 @@ mod tests {
         let dir = temp_dir();
         let (trash, photos) = (dir.join("trash"), dir.join("photos"));
         for d in [trash.join("files"), trash.join("info"), photos.clone()] {
-            std::fs::create_dir_all(d).unwrap();
+            fs::create_dir_all(d).unwrap();
         }
         // DeletionDate as gio writes it, in local time; the .trashinfo's own time, which a share
         // stamps with its server's clock, an hour off and so of no use.
         let trashed = |name: &str, kept: &str, at: SystemTime| {
-            std::fs::write(trash.join("files").join(kept), name).unwrap();
+            fs::write(trash.join("files").join(kept), name).unwrap();
             let info = trash.join("info").join(format!("{kept}.trashinfo"));
             let from = photos.join(name);
             let secs = at.duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
@@ -1718,9 +1747,9 @@ mod tests {
                 "[Trash Info]\nPath={}\nDeletionDate={date}\n",
                 from.display()
             );
-            std::fs::write(&info, text).unwrap();
+            fs::write(&info, text).unwrap();
             let skewed = SystemTime::now() - Duration::from_secs(3600);
-            let file = std::fs::File::options().write(true).open(&info).unwrap();
+            let file = fs::File::options().write(true).open(&info).unwrap();
             file.set_modified(skewed).unwrap();
         };
         let now = SystemTime::now();
@@ -1731,13 +1760,8 @@ mod tests {
         trashed("IMG_0002.jpg.xmp", "IMG_0002.jpg.xmp", now);
         let dirs = |_: &Path| vec![(trash.clone(), "/".into(), None)];
         let trash_move = |files: &[&str], sidecars: &[&str]| super::TrashMove {
-            out_without_answer: Default::default(),
-            files: files.iter().map(|f| photos.join(f)).collect(),
-            sidecars: owned_by_their_names(sidecars.iter().map(|f| photos.join(f)).collect()),
-            sidecars_left: Vec::new(),
             since: now - Duration::from_secs(1),
-            marks: Default::default(),
-            collection: None,
+            ..just_moved(files.iter().map(|f| photos.join(f)).collect(), sidecars)
         };
         // IMG_0001.jpg went alone: January's sidecar of its name stays in the trash.
         let super::Restored { back, error, .. } =
@@ -1748,10 +1772,10 @@ mod tests {
         let old = super::restore(&trash_move(&["IMG_0001.jpg.xmp"], &[]), dirs);
         assert!(old.back.is_empty() && old.error.is_some());
         // IMG_0002.jpg went with its sidecar, and both come back; never over a file there.
-        std::fs::write(photos.join("IMG_0002.jpg"), "new").unwrap();
+        fs::write(photos.join("IMG_0002.jpg"), "new").unwrap();
         let taken = super::restore(&trash_move(&["IMG_0002.jpg"], &["IMG_0002.jpg.xmp"]), dirs);
         assert!(taken.back.is_empty() && taken.error.is_some());
-        std::fs::remove_file(photos.join("IMG_0002.jpg")).unwrap();
+        fs::remove_file(photos.join("IMG_0002.jpg")).unwrap();
         file_io::FOLDERS_SYNCED.take();
         let super::Restored { back, error, .. } =
             super::restore(&trash_move(&["IMG_0002.jpg"], &["IMG_0002.jpg.xmp"]), dirs);
@@ -1766,16 +1790,16 @@ mod tests {
         trashed("IMG_0003.jpg", "IMG_0003.jpg", now);
         let stick = dir.join("stick");
         for d in [stick.join("files"), stick.join("info")] {
-            std::fs::create_dir_all(d).unwrap();
+            fs::create_dir_all(d).unwrap();
         }
-        std::fs::write(stick.join("files/IMG_0003.jpg"), "planted").unwrap();
+        fs::write(stick.join("files/IMG_0003.jpg"), "planted").unwrap();
         let secs = now.duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
         let next_year = format::local_time(secs + 365 * 24 * 3600).replacen(' ', "T", 1);
         let info = format!(
             "[Trash Info]\nPath={}\nDeletionDate={next_year}\n",
             photos.join("IMG_0003.jpg").display()
         );
-        std::fs::write(stick.join("info/IMG_0003.jpg.trashinfo"), info).unwrap();
+        fs::write(stick.join("info/IMG_0003.jpg.trashinfo"), info).unwrap();
         let both = |_: &Path| {
             let root = PathBuf::from("/");
             vec![
@@ -1786,13 +1810,13 @@ mod tests {
         let super::Restored { back, error, .. } =
             super::restore(&trash_move(&["IMG_0003.jpg"], &[]), both);
         assert_eq!((back, error), (vec![photos.join("IMG_0003.jpg")], None));
-        let got = std::fs::read_to_string(photos.join("IMG_0003.jpg")).unwrap();
+        let got = fs::read_to_string(photos.join("IMG_0003.jpg")).unwrap();
         assert_eq!(got, "IMG_0003.jpg");
         // The same in one trash folder, the stick's own, where the user's file went too.
         let at = |kept: &str, from: &str, date: &str, text: &str| {
-            std::fs::write(stick.join("files").join(kept), text).unwrap();
+            fs::write(stick.join("files").join(kept), text).unwrap();
             let info = format!("[Trash Info]\nPath={from}\nDeletionDate={date}\n");
-            std::fs::write(stick.join("info").join(format!("{kept}.trashinfo")), info).unwrap();
+            fs::write(stick.join("info").join(format!("{kept}.trashinfo")), info).unwrap();
         };
         let today = format::local_time(secs).replacen(' ', "T", 1);
         let img4 = photos.join("IMG_0004.jpg").display().to_string();
@@ -1801,7 +1825,7 @@ mod tests {
         let super::Restored { back, error, .. } =
             super::restore(&trash_move(&["IMG_0004.jpg"], &[]), both);
         assert_eq!((back, error), (vec![photos.join("IMG_0004.jpg")], None));
-        let got = std::fs::read_to_string(photos.join("IMG_0004.jpg")).unwrap();
+        let got = fs::read_to_string(photos.join("IMG_0004.jpg")).unwrap();
         assert_eq!(got, "mine");
         // One dated half an hour ahead, within the hour let through: still after the user's.
         let soon = format::local_time(secs + 1800).replacen(' ', "T", 1);
@@ -1811,7 +1835,7 @@ mod tests {
         let super::Restored { back, error, .. } =
             super::restore(&trash_move(&["IMG_0005.jpg"], &[]), both);
         assert_eq!((back, error), (vec![photos.join("IMG_0005.jpg")], None));
-        let got = std::fs::read_to_string(photos.join("IMG_0005.jpg")).unwrap();
+        let got = fs::read_to_string(photos.join("IMG_0005.jpg")).unwrap();
         assert_eq!(got, "mine");
         // One of the same name trashed a second before the move: another file's, the move's own
         // comes back. Alone, it is taken, as the move may have begun in that second.
@@ -1820,15 +1844,14 @@ mod tests {
         at("IMG_0006.jpg", &img6, &before, "other");
         at("IMG_0006.2.jpg", &img6, &today, "mine");
         let thrown6 = super::TrashMove {
-            out_without_answer: Default::default(),
             since: now,
             ..trash_move(&["IMG_0006.jpg"], &[])
         };
         let super::Restored { back, error, .. } = super::restore(&thrown6, both);
         assert_eq!((back, error), (vec![photos.join("IMG_0006.jpg")], None));
-        let got = std::fs::read_to_string(photos.join("IMG_0006.jpg")).unwrap();
+        let got = fs::read_to_string(photos.join("IMG_0006.jpg")).unwrap();
         assert_eq!(got, "mine");
-        std::fs::remove_file(photos.join("IMG_0006.jpg")).unwrap();
+        fs::remove_file(photos.join("IMG_0006.jpg")).unwrap();
         // One file emptied from the trash meanwhile: the others still come back.
         trashed("IMG_0007.jpg", "IMG_0007.jpg", now);
         let super::Restored { back, error, .. } =
@@ -1837,16 +1860,15 @@ mod tests {
         assert!(error.is_some_and(|e| e.contains("IMG_0099.jpg")));
         let super::Restored { back, error, .. } = super::restore(&thrown6, both);
         assert_eq!((back, error), (vec![photos.join("IMG_0006.jpg")], None));
-        let got = std::fs::read_to_string(photos.join("IMG_0006.jpg")).unwrap();
+        let got = fs::read_to_string(photos.join("IMG_0006.jpg")).unwrap();
         assert_eq!(got, "other");
         // A sidecar alone at the name holds its file back, unless it is the file's own, which the
         // move could not take to the trash. Then the file comes back beside it.
         trashed("IMG_0008.jpg", "IMG_0008.jpg", now);
-        std::fs::write(photos.join("IMG_0008.jpg.xmp"), "own").unwrap();
+        fs::write(photos.join("IMG_0008.jpg.xmp"), "own").unwrap();
         let alone = super::restore(&trash_move(&["IMG_0008.jpg"], &[]), dirs);
         assert!(alone.back.is_empty() && alone.error.is_some());
         let own = super::TrashMove {
-            out_without_answer: Default::default(),
             sidecars_left: vec![photos.join("IMG_0008.jpg.xmp")],
             ..trash_move(&["IMG_0008.jpg"], &[])
         };
@@ -1858,234 +1880,104 @@ mod tests {
     /// file's sidecar in the trash.
     #[test]
     fn a_failed_restore_never_splits_a_file_from_its_sidecar() {
-        let dir = temp_dir();
-        let (trash, x, y) = (dir.join("trash"), dir.join("x"), dir.join("y"));
-        for d in [trash.join("files"), trash.join("info"), x.clone()] {
-            std::fs::create_dir_all(d).unwrap();
-        }
-        let now = std::time::SystemTime::now();
-        let secs = now.duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
-        let date = format::local_time(secs).replacen(' ', "T", 1);
-        for (from, kept) in [
-            (x.join("a.jpg"), "a.jpg"),
-            (y.join("b.jpg"), "b.jpg"),
-            (x.join("a.jpg.xmp"), "a.jpg.xmp"),
-        ] {
-            file_io::create_file(&trash.join("files").join(kept), kept).unwrap();
-            let text = format!(
-                "[Trash Info]\nPath={}\nDeletionDate={date}\n",
-                from.display()
-            );
-            let info = trash.join("info").join(format!("{kept}.trashinfo"));
-            file_io::create_file(&info, text).unwrap();
-        }
+        let it = Trashed::with(&["a.jpg", "a.jpg.xmp"]);
         // The folder y is gone, so b.jpg cannot come back, but a.jpg comes back with its sidecar.
-        let trash_move = super::TrashMove {
-            out_without_answer: Default::default(),
-            files: vec![x.join("a.jpg"), y.join("b.jpg")],
-            sidecars: owned_by_their_names(vec![x.join("a.jpg.xmp")]),
-            sidecars_left: Vec::new(),
-            since: now - std::time::Duration::from_secs(1),
-            marks: Default::default(),
-            collection: None,
-        };
-        let dirs = |_: &Path| vec![(trash.clone(), "/".into(), None)];
-        let super::Restored { back, error, .. } = super::restore(&trash_move, dirs);
-        assert_eq!(back, [x.join("a.jpg")]);
-        assert!(error.is_some());
-        assert!(x.join("a.jpg.xmp").exists());
+        let (a, b) = (it.x.join("a.jpg"), it.dir.join("y/b.jpg"));
+        it.put(&b, "b.jpg");
+        let restored = it.restore(&just_moved(vec![a.clone(), b], &["a.jpg.xmp"]));
+        assert_eq!(restored.back, [a]);
+        assert!(restored.error.is_some());
+        assert!(it.x.join("a.jpg.xmp").exists());
     }
 
     /// Risk: a Move to Trash's take-back leaves a photo in the trash, apart from the sidecar the
     /// trash refused, when the look at it there fails, though its own log knows it.
     #[test]
     fn a_take_back_puts_back_a_file_whose_look_in_the_trash_fails() {
-        let dir = temp_dir();
-        let (trash, x) = (dir.join("trash"), dir.join("x"));
-        for d in [trash.join("files"), trash.join("info"), x.clone()] {
-            std::fs::create_dir_all(d).unwrap();
-        }
-        let now = std::time::SystemTime::now();
-        let secs = now.duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
-        let date = format::local_time(secs).replacen(' ', "T", 1);
-        let (a, in_trash) = (x.join("a.jpg"), trash.join("files").join("a.jpg"));
-        file_io::create_file(&in_trash, "a").unwrap();
-        let text = format!("[Trash Info]\nPath={}\nDeletionDate={date}\n", a.display());
-        let info = trash.join("info").join("a.jpg.trashinfo");
-        file_io::create_file(&info, text).unwrap();
+        let it = Trashed::with(&["a.jpg"]);
+        let (a, in_trash) = (it.x.join("a.jpg"), it.trash.join("files/a.jpg"));
         let trash_move = super::TrashMove {
-            out_without_answer: Default::default(),
-            files: vec![a.clone()],
-            sidecars: Vec::new(),
-            sidecars_left: vec![x.join("a.jpg.xmp")],
-            since: now - std::time::Duration::from_secs(1),
-            marks: Default::default(),
-            collection: None,
+            sidecars_left: vec![it.x.join("a.jpg.xmp")],
+            ..just_moved(vec![a.clone()], &[])
         };
         // The share drops for the look at the fingerprint, and answers again for the rename.
         let share = SimulatedShare::over(&in_trash);
         share.fails_one_look(&in_trash, libc::EIO);
-        let dirs = |_: &Path| vec![(trash.clone(), "/".into(), None)];
-        let restored = super::restore(&trash_move, dirs);
+        let restored = it.restore(&trash_move);
         drop(share);
         assert_eq!(restored.back, slice::from_ref(&a), "{restored:?}");
-        assert_eq!(std::fs::read_to_string(&a).unwrap(), "a");
+        assert_eq!(fs::read_to_string(&a).unwrap(), "a.jpg");
     }
 
     /// Each look-up takes a dozen system calls or more, so one for each file and sidecar would be
     /// millions of them for 500,000 files.
     #[test]
     fn undo_looks_up_the_trash_folders_once_for_each_folder() {
-        let dir = temp_dir();
-        let (trash, x) = (dir.join("trash"), dir.join("x"));
-        for d in [trash.join("files"), trash.join("info"), x.clone()] {
-            std::fs::create_dir_all(d).unwrap();
-        }
-        let now = std::time::SystemTime::now();
-        let secs = now.duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
-        let date = format::local_time(secs).replacen(' ', "T", 1);
-        let names = [
-            "a.jpg",
-            "a.jpg.xmp",
-            "b.jpg",
-            "b.jpg.xmp",
-            "c.jpg",
-            "c.jpg.xmp",
-        ];
-        for kept in names {
-            file_io::create_file(&trash.join("files").join(kept), kept).unwrap();
-            let text = format!(
-                "[Trash Info]\nPath={}\nDeletionDate={date}\n",
-                x.join(kept).display()
-            );
-            let info = trash.join("info").join(format!("{kept}.trashinfo"));
-            file_io::create_file(&info, text).unwrap();
-        }
-        let (files, sidecars): (Vec<_>, Vec<_>) = names
-            .iter()
-            .map(|n| x.join(n))
-            .partition(|p| p.extension().is_some_and(|e| e == "jpg"));
-        let trash_move = super::TrashMove {
-            out_without_answer: Default::default(),
-            files,
-            sidecars: owned_by_their_names(sidecars),
-            sidecars_left: Vec::new(),
-            since: now - std::time::Duration::from_secs(1),
-            marks: Default::default(),
-            collection: None,
-        };
+        let sidecars = ["a.jpg.xmp", "b.jpg.xmp", "c.jpg.xmp"];
+        let it = Trashed::with(&[&["a.jpg", "b.jpg", "c.jpg"][..], &sidecars].concat());
+        let files = ["a.jpg", "b.jpg", "c.jpg"].map(|n| it.x.join(n)).to_vec();
         let looked_up = std::cell::Cell::new(0);
         let dirs = |_: &Path| {
             looked_up.set(looked_up.get() + 1);
-            vec![(trash.clone(), "/".into(), None)]
+            vec![(it.trash.clone(), "/".into(), None)]
         };
-        let super::Restored { back, error, .. } = super::restore(&trash_move, dirs);
+        let super::Restored { back, error, .. } =
+            super::restore(&just_moved(files, &sidecars), dirs);
         assert_eq!(back.len(), 3, "{error:?}");
-        assert_eq!(std::fs::read_dir(&x).unwrap().count(), 6);
+        assert_eq!(fs::read_dir(&it.x).unwrap().count(), 6);
         // Once for the folder as named, and once for its real path when that is another.
-        let spellings = 1 + usize::from(crate::model::listing::real_dir(&x) != x);
+        let spellings = 1 + usize::from(crate::model::listing::real_dir(&it.x) != it.x);
         assert_eq!(looked_up.get(), spellings);
     }
 
     /// Risk: the file comes back, and its sidecar waits in the trash.
     #[test]
     fn a_file_comes_back_from_the_trash_only_with_its_sidecar() {
-        let dir = temp_dir();
-        let (trash, x) = (dir.join("trash"), dir.join("x"));
-        for d in [trash.join("files"), trash.join("info"), x.clone()] {
-            std::fs::create_dir_all(d).unwrap();
-        }
-        let now = std::time::SystemTime::now();
-        let secs = now.duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
-        let date = format::local_time(secs).replacen(' ', "T", 1);
-        for kept in ["a.jpg", "a.jpg.xmp"] {
-            file_io::create_file(&trash.join("files").join(kept), kept).unwrap();
-            let text = format!(
-                "[Trash Info]\nPath={}\nDeletionDate={date}\n",
-                x.join(kept).display()
-            );
-            let info = trash.join("info").join(format!("{kept}.trashinfo"));
-            file_io::create_file(&info, text).unwrap();
-        }
-        let trash_move = super::TrashMove {
-            out_without_answer: Default::default(),
-            files: vec![x.join("a.jpg")],
-            sidecars: owned_by_their_names(vec![x.join("a.jpg.xmp")]),
-            sidecars_left: Vec::new(),
-            since: now - std::time::Duration::from_secs(1),
-            marks: Default::default(),
-            collection: None,
-        };
-        let dirs = |_: &Path| vec![(trash.clone(), "/".into(), None)];
+        let it = Trashed::with(&["a.jpg", "a.jpg.xmp"]);
         // The sidecar's name in the trash cannot be unlinked, so it cannot come back.
-        let share = SimulatedShare::over(&dir);
+        let share = SimulatedShare::over(&it.dir);
         share.cannot_rename_in_one_step();
-        share.unlink_fails(&trash.join("files/a.jpg.xmp"), libc::EPERM);
-        let super::Restored { back, error, .. } = super::restore(&trash_move, dirs);
+        share.unlink_fails(&it.trash.join("files/a.jpg.xmp"), libc::EPERM);
+        let restored = it.restore(&just_moved(vec![it.x.join("a.jpg")], &["a.jpg.xmp"]));
         drop(share);
-        assert!(back.is_empty(), "{error:?}");
-        assert!(error.unwrap().contains("stays in the trash"));
-        assert_eq!(std::fs::read_dir(&x).unwrap().count(), 0);
-        assert!(trash.join("files/a.jpg").exists() && trash.join("info/a.jpg.trashinfo").exists());
+        assert!(restored.back.is_empty(), "{restored:?}");
+        assert!(restored.error.unwrap().contains("stays in the trash"));
+        assert_eq!(fs::read_dir(&it.x).unwrap().count(), 0);
+        for kept in ["files/a.jpg", "info/a.jpg.trashinfo"] {
+            assert!(it.trash.join(kept).exists(), "{kept}");
+        }
     }
 
     /// The file goes back into the trash, as its sidecar cannot come out. Risk: the file counts as
     /// back and its .trashinfo goes, so a file back in the trash is listed by no trash view.
     #[test]
     fn a_way_back_into_the_trash_that_may_have_been_done_keeps_the_trashinfo() {
-        let dir = temp_dir();
-        let (trash, x) = (dir.join("trash"), dir.join("x"));
-        for d in [trash.join("files"), trash.join("info"), x.clone()] {
-            std::fs::create_dir_all(d).unwrap();
-        }
-        let now = std::time::SystemTime::now();
-        let secs = now.duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
-        let date = format::local_time(secs).replacen(' ', "T", 1);
-        for kept in ["a.jpg", "a.jpg.xmp"] {
-            let text = format!(
-                "[Trash Info]\nPath={}\nDeletionDate={date}\n",
-                x.join(kept).display()
-            );
-            let info = trash.join("info").join(format!("{kept}.trashinfo"));
-            file_io::create_file(&info, text).unwrap();
-        }
+        let it = Trashed::with(&["a.jpg", "a.jpg.xmp"]);
+        let a = it.x.join("a.jpg");
         // The sidecar's file is gone from the trash, so it surely cannot come out.
-        file_io::create_file(&trash.join("files/a.jpg"), "a.jpg").unwrap();
-        let trash_move = super::TrashMove {
-            out_without_answer: Default::default(),
-            files: vec![x.join("a.jpg")],
-            sidecars: owned_by_their_names(vec![x.join("a.jpg.xmp")]),
-            sidecars_left: Vec::new(),
-            since: now - std::time::Duration::from_secs(1),
-            marks: Default::default(),
-            collection: None,
-        };
-        let dirs = |_: &Path| vec![(trash.clone(), "/".into(), None)];
+        fs::remove_file(it.trash.join("files/a.jpg.xmp")).unwrap();
+        let trash_move = just_moved(vec![a.clone()], &["a.jpg.xmp"]);
         // The file's way back is a link and an unlink of its name out, whose answer is lost.
-        let share = SimulatedShare::over(&dir);
+        let share = SimulatedShare::over(&it.dir);
         share.cannot_rename_in_one_step();
-        share.unlink_fails(&x.join("a.jpg"), libc::EIO);
-        let restored = super::restore(&trash_move, dirs);
+        share.unlink_fails(&a, libc::EIO);
+        let restored = it.restore(&trash_move);
         drop(share);
         assert!(restored.back.is_empty(), "{:?}", restored.error);
         assert!(restored.error.is_some());
-        assert!(trash.join("info/a.jpg.trashinfo").exists());
+        assert!(it.trash.join("info/a.jpg.trashinfo").exists());
         // A later Undo, once the share shows the file out alone, counts it as back. Risk: every
         // later Undo fails, as its own name is taken by the file (#281).
         let out_without_answer: std::collections::HashMap<_, _> =
             restored.out_without_answer().collect();
-        assert_eq!(
-            out_without_answer.keys().collect::<Vec<_>>(),
-            [&x.join("a.jpg")]
-        );
-        std::fs::remove_file(trash.join("files/a.jpg")).unwrap();
-        std::fs::remove_file(trash.join("info/a.jpg.xmp.trashinfo")).unwrap();
-        let again = super::TrashMove {
+        assert_eq!(out_without_answer.keys().collect::<Vec<_>>(), [&a]);
+        fs::remove_file(it.trash.join("files/a.jpg")).unwrap();
+        fs::remove_file(it.trash.join("info/a.jpg.xmp.trashinfo")).unwrap();
+        let again = it.restore(&super::TrashMove {
             out_without_answer,
             ..trash_move
-        };
-        let super::Restored { back, error, .. } = super::restore(&again, dirs);
-        assert_eq!(back, [x.join("a.jpg")], "{error:?}");
+        });
+        assert_eq!(again.back, [a], "{:?}", again.error);
     }
 
     /// A sidecar whose way back failed with an error that may hide a rename done (an unlink whose
@@ -2094,128 +1986,51 @@ mod tests {
     /// file of its name would take it back.
     #[test]
     fn a_file_stays_out_of_the_trash_when_its_sidecar_may_be_back() {
-        let dir = temp_dir();
-        let (trash, x) = (dir.join("trash"), dir.join("x"));
-        for d in [trash.join("files"), trash.join("info"), x.clone()] {
-            std::fs::create_dir_all(d).unwrap();
-        }
-        let now = std::time::SystemTime::now();
-        let secs = now.duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
-        let date = format::local_time(secs).replacen(' ', "T", 1);
-        for kept in ["a.jpg", "a.jpg.xmp"] {
-            file_io::create_file(&trash.join("files").join(kept), kept).unwrap();
-            let text = format!(
-                "[Trash Info]\nPath={}\nDeletionDate={date}\n",
-                x.join(kept).display()
-            );
-            let info = trash.join("info").join(format!("{kept}.trashinfo"));
-            file_io::create_file(&info, text).unwrap();
-        }
-        let trash_move = super::TrashMove {
-            out_without_answer: Default::default(),
-            files: vec![x.join("a.jpg")],
-            sidecars: owned_by_their_names(vec![x.join("a.jpg.xmp")]),
-            sidecars_left: Vec::new(),
-            since: now - std::time::Duration::from_secs(1),
-            marks: Default::default(),
-            collection: None,
-        };
-        let dirs = |_: &Path| vec![(trash.clone(), "/".into(), None)];
+        let it = Trashed::with(&["a.jpg", "a.jpg.xmp"]);
         // The sidecar is linked at its name, and the unlink of its name in the trash fails with an
         // error that says nothing of what was done.
-        let share = SimulatedShare::over(&dir);
+        let share = SimulatedShare::over(&it.dir);
         share.cannot_rename_in_one_step();
-        share.unlink_fails(&trash.join("files/a.jpg.xmp"), libc::EIO);
-        let super::Restored { back, error, .. } = super::restore(&trash_move, dirs);
+        share.unlink_fails(&it.trash.join("files/a.jpg.xmp"), libc::EIO);
+        let restored = it.restore(&just_moved(vec![it.x.join("a.jpg")], &["a.jpg.xmp"]));
         drop(share);
-        assert_eq!(back, [x.join("a.jpg")], "{error:?}");
-        assert!(error.is_none(), "{error:?}");
-        assert_eq!(std::fs::read_to_string(x.join("a.jpg")).unwrap(), "a.jpg");
-        assert_eq!(
-            std::fs::read_to_string(x.join("a.jpg.xmp")).unwrap(),
-            "a.jpg.xmp"
-        );
-        assert!(!trash.join("files/a.jpg.xmp").exists());
-        assert!(!trash.join("info/a.jpg.xmp.trashinfo").exists());
+        assert_eq!(restored.back, [it.x.join("a.jpg")], "{restored:?}");
+        assert!(restored.error.is_none(), "{restored:?}");
+        for name in ["a.jpg", "a.jpg.xmp"] {
+            assert_eq!(fs::read_to_string(it.x.join(name)).unwrap(), name);
+        }
+        for gone in ["files/a.jpg.xmp", "info/a.jpg.xmp.trashinfo"] {
+            assert!(!it.trash.join(gone).exists(), "{gone}");
+        }
     }
 
     /// It stays in the trash with its sidecar.
     #[test]
     fn a_file_that_cannot_come_back_holds_none_back() {
-        let dir = temp_dir();
-        let (trash, x) = (dir.join("trash"), dir.join("x"));
-        for d in [trash.join("files"), trash.join("info"), x.clone()] {
-            std::fs::create_dir_all(d).unwrap();
-        }
-        let now = std::time::SystemTime::now();
-        let secs = now.duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
-        let date = format::local_time(secs).replacen(' ', "T", 1);
+        let it = Trashed::with(&["a.jpg", "a.jpg.xmp", "b.jpg", "b.jpg.xmp"]);
         // b.jpg's own file is gone from the trash, so it cannot come back.
-        for kept in ["a.jpg", "a.jpg.xmp", "b.jpg", "b.jpg.xmp"] {
-            if kept != "b.jpg" {
-                file_io::create_file(&trash.join("files").join(kept), kept).unwrap();
-            }
-            let text = format!(
-                "[Trash Info]\nPath={}\nDeletionDate={date}\n",
-                x.join(kept).display()
-            );
-            let info = trash.join("info").join(format!("{kept}.trashinfo"));
-            file_io::create_file(&info, text).unwrap();
-        }
-        let trash_move = super::TrashMove {
-            out_without_answer: Default::default(),
-            files: vec![x.join("b.jpg"), x.join("a.jpg")],
-            sidecars: owned_by_their_names(vec![x.join("b.jpg.xmp"), x.join("a.jpg.xmp")]),
-            sidecars_left: Vec::new(),
-            since: now - std::time::Duration::from_secs(1),
-            marks: Default::default(),
-            collection: None,
-        };
-        let dirs = |_: &Path| vec![(trash.clone(), "/".into(), None)];
-        let super::Restored { back, error, .. } = super::restore(&trash_move, dirs);
-        assert_eq!(back, [x.join("a.jpg")]);
-        assert!(error.is_some());
-        assert!(x.join("a.jpg.xmp").exists() && !x.join("b.jpg.xmp").exists());
-        assert!(trash.join("files/b.jpg.xmp").exists());
+        fs::remove_file(it.trash.join("files/b.jpg")).unwrap();
+        let files = ["b.jpg", "a.jpg"].map(|n| it.x.join(n)).to_vec();
+        let restored = it.restore(&just_moved(files, &["b.jpg.xmp", "a.jpg.xmp"]));
+        assert_eq!(restored.back, [it.x.join("a.jpg")]);
+        assert!(restored.error.is_some());
+        assert!(it.x.join("a.jpg.xmp").exists() && !it.x.join("b.jpg.xmp").exists());
+        assert!(it.trash.join("files/b.jpg.xmp").exists());
     }
 
     /// The file stays in the trash, so the photo neither gets that sidecar's keywords nor loses its
     /// own.
     #[test]
     fn a_restore_is_refused_by_a_sidecar_that_took_the_name() {
-        let dir = temp_dir();
-        let (trash, x) = (dir.join("trash"), dir.join("x"));
-        for d in [trash.join("files"), trash.join("info"), x.clone()] {
-            std::fs::create_dir_all(d).unwrap();
+        let it = Trashed::with(&["a.jpg", "a.jpg.xmp"]);
+        fs::write(it.x.join("a.jpg.xmp"), "stranger").unwrap();
+        let restored = it.restore(&just_moved(vec![it.x.join("a.jpg")], &["a.jpg.xmp"]));
+        assert!(restored.back.is_empty() && restored.error.is_some());
+        assert!(!it.x.join("a.jpg").exists());
+        for kept in ["files/a.jpg", "files/a.jpg.xmp"] {
+            assert!(it.trash.join(kept).exists(), "{kept}");
         }
-        let now = std::time::SystemTime::now();
-        let secs = now.duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
-        let date = format::local_time(secs).replacen(' ', "T", 1);
-        for kept in ["a.jpg", "a.jpg.xmp"] {
-            file_io::create_file(&trash.join("files").join(kept), kept).unwrap();
-            let text = format!(
-                "[Trash Info]\nPath={}\nDeletionDate={date}\n",
-                x.join(kept).display()
-            );
-            let info = trash.join("info").join(format!("{kept}.trashinfo"));
-            file_io::create_file(&info, text).unwrap();
-        }
-        file_io::create_file(&x.join("a.jpg.xmp"), "stranger").unwrap();
-        let trash_move = super::TrashMove {
-            out_without_answer: Default::default(),
-            files: vec![x.join("a.jpg")],
-            sidecars: owned_by_their_names(vec![x.join("a.jpg.xmp")]),
-            sidecars_left: Vec::new(),
-            since: now - std::time::Duration::from_secs(1),
-            marks: Default::default(),
-            collection: None,
-        };
-        let dirs = |_: &Path| vec![(trash.clone(), "/".into(), None)];
-        let super::Restored { back, error, .. } = super::restore(&trash_move, dirs);
-        assert!(back.is_empty() && error.is_some());
-        assert!(!x.join("a.jpg").exists());
-        assert!(trash.join("files/a.jpg").exists() && trash.join("files/a.jpg.xmp").exists());
-        let stranger = std::fs::read_to_string(x.join("a.jpg.xmp")).unwrap();
+        let stranger = fs::read_to_string(it.x.join("a.jpg.xmp")).unwrap();
         assert_eq!(stranger, "stranger");
     }
 
@@ -2225,22 +2040,22 @@ mod tests {
     #[test]
     fn restores_a_file_named_through_a_link_to_another_disk() {
         let dir = temp_dir();
-        std::fs::create_dir_all(dir.join("disk/photos")).unwrap();
+        fs::create_dir_all(dir.join("disk/photos")).unwrap();
         let disk = dir.join("disk").canonicalize().unwrap();
         let trash = disk.join(".Trash-1000");
         for d in [trash.join("files"), trash.join("info")] {
-            std::fs::create_dir_all(d).unwrap();
+            fs::create_dir_all(d).unwrap();
         }
         std::os::unix::fs::symlink(disk.join("photos"), dir.join("link")).unwrap();
         let secs = std::time::SystemTime::now().duration_since(UNIX_EPOCH);
         let date = format::local_time(secs.unwrap().as_secs() as i64);
         for name in ["a.jpg", "a.jpg.xmp"] {
-            std::fs::write(trash.join("files").join(name), name).unwrap();
+            fs::write(trash.join("files").join(name), name).unwrap();
             let info = format!(
                 "[Trash Info]\nPath=photos/{name}\nDeletionDate={}\n",
                 date.replacen(' ', "T", 1)
             );
-            std::fs::write(trash.join("info").join(format!("{name}.trashinfo")), info).unwrap();
+            fs::write(trash.join("info").join(format!("{name}.trashinfo")), info).unwrap();
         }
         // As trash_dirs gives them: the disk's trash only for a path on the disk itself.
         let dirs = |p: &Path| match p.starts_with(&disk) {
@@ -2248,15 +2063,7 @@ mod tests {
             false => Vec::new(),
         };
         let file = dir.join("link/a.jpg");
-        let trash_move = super::TrashMove {
-            out_without_answer: Default::default(),
-            files: vec![file.clone()],
-            sidecars: owned_by_their_names(vec![dir.join("link/a.jpg.xmp")]),
-            sidecars_left: Vec::new(),
-            since: std::time::SystemTime::now() - std::time::Duration::from_secs(1),
-            marks: Default::default(),
-            collection: None,
-        };
+        let trash_move = just_moved(vec![file.clone()], &["a.jpg.xmp"]);
         let super::Restored { back, error, .. } = super::restore(&trash_move, dirs);
         assert_eq!((back, error), (vec![file], None));
         assert!(disk.join("photos/a.jpg").exists() && disk.join("photos/a.jpg.xmp").exists());

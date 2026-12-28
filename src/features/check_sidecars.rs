@@ -625,7 +625,9 @@ fn row_text(path: &Path, lacking: &Lacking, fields: SidecarFields) -> ShownText 
 mod tests {
     use super::CheckSidecars;
     use crate::metadata::xmp;
-    use crate::support::test_support::{app_on, click_at, middle_of, temp_dir, texts_drawn};
+    use crate::support::test_support::{
+        app_on, click_at, middle_of, save_images, temp_dir, texts_drawn,
+    };
     use eframe::egui;
     use std::fs;
     use std::time::Duration;
@@ -750,7 +752,7 @@ mod tests {
         for name in ["a.jpg", "b.jpg", "link.jpg"] {
             xmp::jpeg_holding(&dir.join(name), keywords);
         }
-        image::RgbImage::new(4, 4).save(dir.join("c.png")).unwrap();
+        save_images(&dir, 4, &["c.png"]);
         fs::write(dir.join("d.raf"), b"raw").unwrap();
         std::os::unix::fs::symlink(dir.join("away"), dir.join("link.jpg.xmp")).unwrap();
         let before = fs::read(dir.join("a.jpg")).unwrap();

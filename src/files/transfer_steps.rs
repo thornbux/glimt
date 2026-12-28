@@ -540,10 +540,12 @@ fn finish_sidecar_step(
 
 #[cfg(test)]
 mod tests {
-    use crate::files::file_io::PendingSync;
+    use crate::files::file_io;
     use crate::files::jobs;
-    use crate::support::test_support::contract_folder;
-    use crate::support::test_support::{EVERY_STOP, Started, temp_dir};
+    use crate::support::test_support::{
+        EVERY_STOP, Started, contract_folder, temp_dir, with_fingerprints,
+    };
+    use file_io::PendingSync;
     use std::collections::HashSet;
     use std::fs;
     use std::path::PathBuf;
@@ -572,8 +574,7 @@ mod tests {
             }
             let job = super::Job::new("Moving", 1, jobs::JobWrites::TheFiles, Vec::new());
             let paths = [from.join("a.cr2")];
-            let picked = crate::files::file_io::PickedFiles::new(paths.to_vec());
-            let (_, picked) = picked.wait_for_fingerprints();
+            let picked = with_fingerprints(paths.to_vec());
             let (errors, put) =
                 super::put_files(&paths, (&picked, &to), transfer, (&job, job.offer_stop()));
             drop(share);
@@ -591,7 +592,7 @@ mod tests {
         fs::write(to.join("a.cr2"), "raw").unwrap();
         fs::write(to.join("a.cr2.xmp"), "own").unwrap();
         let _socket = std::os::unix::net::UnixListener::bind(to.join("a.xmp")).unwrap();
-        let now = crate::files::file_io::fingerprint(&to.join("a.cr2")).unwrap();
+        let now = file_io::fingerprint(&to.join("a.cr2")).unwrap();
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.cannot_rename_in_one_step();
         share.unlink_fails(&to.join("a.xmp"), libc::EPERM);
@@ -623,8 +624,7 @@ mod tests {
         let _socket = std::os::unix::net::UnixListener::bind(from.join("a.cr2.xmp")).unwrap();
         let job = super::Job::new("Moving", 2, jobs::JobWrites::TheFiles, Vec::new());
         let paths = [from.join("a.cr2"), from.join("a.nef")];
-        let picked = crate::files::file_io::PickedFiles::new(paths.to_vec());
-        let (_, picked) = picked.wait_for_fingerprints();
+        let picked = with_fingerprints(paths.to_vec());
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.cannot_rename_in_one_step();
         share.unlink_fails(&from.join("a.cr2.xmp"), libc::EPERM);
@@ -645,7 +645,7 @@ mod tests {
         fs::remove_file(from.join("a.cr2.xmp")).unwrap();
         let _socket = std::os::unix::net::UnixListener::bind(to.join("a.cr2.xmp")).unwrap();
         let moved = |n: &str| {
-            let now = crate::files::file_io::fingerprint(&to.join(n)).unwrap();
+            let now = file_io::fingerprint(&to.join(n)).unwrap();
             (from.join(n), to.join(n), now)
         };
         let share = crate::support::test_support::SimulatedShare::over(&dir);
@@ -671,7 +671,7 @@ mod tests {
         fs::create_dir_all(&to).unwrap();
         let moved = |n: &str| {
             fs::write(to.join(n), n).unwrap();
-            let now = crate::files::file_io::fingerprint(&to.join(n)).unwrap();
+            let now = file_io::fingerprint(&to.join(n)).unwrap();
             (from.join(n), to.join(n), now)
         };
         let pairs = vec![moved("a.jpg"), moved("b.jpg"), moved("c.jpg")];
@@ -690,7 +690,7 @@ mod tests {
     /// 500,000 files takes tens of seconds more.
     #[test]
     fn a_move_and_its_undo_read_the_mount_table_once() {
-        use crate::files::file_io::MOUNT_TABLES_PARSED;
+        use file_io::MOUNT_TABLES_PARSED;
         let dir = temp_dir();
         let (from, to) = (dir.join("from"), dir.join("to"));
         let _ = fs::remove_dir_all(&dir);
@@ -701,8 +701,7 @@ mod tests {
             fs::write(path, "jpg").unwrap();
         }
         let job = super::Job::new("Moving", paths.len(), jobs::JobWrites::TheFiles, Vec::new());
-        let picked = crate::files::file_io::PickedFiles::new(paths.clone());
-        let (_, picked) = picked.wait_for_fingerprints();
+        let picked = with_fingerprints(paths.clone());
         MOUNT_TABLES_PARSED.set(0);
         let (errors, put) = super::put_files(
             &paths,
@@ -717,13 +716,7 @@ mod tests {
             MOUNT_TABLES_PARSED.get()
         );
         let moved = (put.iter())
-            .map(|(from, to)| {
-                (
-                    from.clone(),
-                    to.clone(),
-                    crate::files::file_io::fingerprint(to).unwrap(),
-                )
-            })
+            .map(|(from, to)| (from.clone(), to.clone(), file_io::fingerprint(to).unwrap()))
             .collect();
         MOUNT_TABLES_PARSED.set(0);
         let (back, _, errors) = super::move_back(moved);
@@ -843,7 +836,7 @@ mod tests {
     /// reported (#337).
     #[test]
     fn a_sidecar_finished_beside_a_photo_that_went_back_is_synced() {
-        use crate::files::file_io::STEPS_AND_SYNCS;
+        use file_io::STEPS_AND_SYNCS;
         let dir = temp_dir();
         let (from, to) = (dir.join("from"), dir.join("to"));
         let _ = fs::remove_dir_all(&dir);
@@ -852,8 +845,7 @@ mod tests {
         fs::write(from.join("a.jpg"), "photo").unwrap();
         fs::write(from.join("a.jpg.xmp"), "own").unwrap();
         let paths = [from.join("a.jpg")];
-        let picked = crate::files::file_io::PickedFiles::new(paths.to_vec());
-        let (_, picked) = picked.wait_for_fingerprints();
+        let picked = with_fingerprints(paths.to_vec());
         let writes = jobs::JobWrites::TheFiles;
         let job = super::Job::new("Moving", 1, writes, Vec::new());
         // The sidecar is linked at its new name, and the unlink of its old one loses its answer.
@@ -898,8 +890,7 @@ mod tests {
             }
             fs::write(from.join("b.jpg.xmp"), "b's").unwrap();
             let paths = [from.join("a.jpg")];
-            let picked = crate::files::file_io::PickedFiles::new(paths.to_vec());
-            let (_, picked) = picked.wait_for_fingerprints();
+            let picked = with_fingerprints(paths.to_vec());
             let job = super::Job::new("Copying", 1, jobs::JobWrites::TheFiles, Vec::new());
             let names = from.clone();
             let swap = move || {
@@ -942,8 +933,7 @@ mod tests {
         fs::write(dir.join("photo.jpg"), "photo").unwrap();
         std::os::unix::fs::symlink(dir.join("photo.jpg"), from.join("a.jpg")).unwrap();
         let paths = [from.join("a.jpg")];
-        let picked = crate::files::file_io::PickedFiles::new(paths.to_vec());
-        let (_, picked) = picked.wait_for_fingerprints();
+        let picked = with_fingerprints(paths.to_vec());
         let writes = jobs::JobWrites::TheFiles;
         let job = super::Job::new("Copying", 1, writes, Vec::new());
         let how = super::Transfer::Copy;
@@ -1003,7 +993,7 @@ mod tests {
         // unlinked) nor copied.
         let _socket = std::os::unix::net::UnixListener::bind(to.join("a.cr2.xmp")).unwrap();
         let moved = |n: &str| {
-            let now = crate::files::file_io::fingerprint(&to.join(n)).unwrap();
+            let now = file_io::fingerprint(&to.join(n)).unwrap();
             (from.join(n), to.join(n), now)
         };
         // a.cr2 alone, and then with another RAW file of its stem, which takes the stem's sidecar.
@@ -1135,8 +1125,7 @@ mod tests {
                 let paths: Vec<PathBuf> = picked.iter().map(|p| from.join(p)).collect();
                 let job =
                     super::Job::new("Moving", paths.len(), jobs::JobWrites::TheFiles, Vec::new());
-                let picked_now = crate::files::file_io::PickedFiles::new(paths.clone());
-                let (_, fingerprints) = picked_now.wait_for_fingerprints();
+                let fingerprints = with_fingerprints(paths.clone());
                 let how = transfer;
                 let (errors, put) =
                     super::put_files(&paths, (&fingerprints, &to), how, (&job, job.offer_stop()));
@@ -1153,7 +1142,7 @@ mod tests {
                 }
                 let pairs = (put.iter())
                     .map(|(f, t)| {
-                        let now = crate::files::file_io::fingerprint(t).unwrap();
+                        let now = file_io::fingerprint(t).unwrap();
                         (f.clone(), t.clone(), now)
                     })
                     .collect();
@@ -1380,9 +1369,8 @@ mod tests {
                 fs::write(source.join("a.jpg.xmp"), "own").unwrap();
                 let job = super::Job::new("Moving", 1, jobs::JobWrites::TheFiles, Vec::new());
                 let job = Arc::new(job);
-                let picked = crate::files::file_io::PickedFiles::new(vec![photo.clone()]);
-                let (_, picked) = picked.wait_for_fingerprints();
-                let at_move = crate::files::file_io::fingerprint(&photo).unwrap();
+                let picked = with_fingerprints(vec![photo.clone()]);
+                let at_move = file_io::fingerprint(&photo).unwrap();
                 let share = Share(SimulatedShare::over(&dir), way);
                 fault(source, target, &job, &share);
                 let (errors, counted_as) = match way {
@@ -1614,7 +1602,7 @@ mod tests {
                 }
                 Copy => {
                     fs::write(&photo, "photo").unwrap();
-                    let picked = crate::files::file_io::fingerprint(&photo).unwrap();
+                    let picked = file_io::fingerprint(&photo).unwrap();
                     let at = to.join("a.jpg");
                     let made = super::copy_never_over_until_stopped(&photo, &at, picked, &|| false);
                     super::PhotoPut::Copied(Box::new(made.done_in_a_test()))
@@ -1658,8 +1646,7 @@ mod tests {
         let dir = contract_folder();
         let (to, a) = (dir.join("sub"), dir.join("a.png"));
         let job = super::Job::new("Moving", 1, jobs::JobWrites::TheFiles, Vec::new());
-        let picked = crate::files::file_io::PickedFiles::new(vec![a.clone()]);
-        let (_, picked) = picked.wait_for_fingerprints();
+        let picked = with_fingerprints(vec![a.clone()]);
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.loses_answers_from(&a, libc::EIO);
         share.fails_after_step(&a, &[&to.join("a.png")], libc::EIO);
@@ -1733,7 +1720,7 @@ mod tests {
         use crate::support::test_support::{CaseJob, CaseTo};
         match (&case.to, case.job) {
             (CaseTo::Names(before), CaseJob::UndoOfAMove) => {
-                let fingerprint = |now| crate::files::file_io::fingerprint(now).unwrap();
+                let fingerprint = |now| file_io::fingerprint(now).unwrap();
                 let moved = (before.iter().zip(&case.picked))
                     .map(|(before, now)| (before.clone(), now.clone(), fingerprint(now)))
                     .collect();
@@ -1746,8 +1733,7 @@ mod tests {
                 };
                 let writes = jobs::JobWrites::TheFiles;
                 let job = super::Job::new("Moving", case.picked.len(), writes, Vec::new());
-                let picked = crate::files::file_io::PickedFiles::new(case.picked.clone());
-                let (_, picked) = picked.wait_for_fingerprints();
+                let picked = with_fingerprints(case.picked.clone());
                 let (_errors, _put) = super::put_files(
                     &case.picked,
                     (&picked, to),

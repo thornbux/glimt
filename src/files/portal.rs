@@ -382,6 +382,7 @@ pub fn open_with(path: &std::path::Path) -> Result<bool, ShownText> {
 mod tests {
     use crate::support::test_support::temp_dir;
     use crate::support::threads;
+    use std::fs;
     use std::sync::mpsc;
     use std::time::Duration;
 
@@ -393,7 +394,7 @@ mod tests {
         let at = dir.join("at.pdf");
         let file = super::create_unnamed(&at).unwrap();
         assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
-        let gone = std::fs::symlink_metadata(&at).unwrap_err();
+        let gone = fs::symlink_metadata(&at).unwrap_err();
         assert_eq!(gone.kind(), std::io::ErrorKind::NotFound);
     }
 
@@ -519,7 +520,7 @@ mod tests {
             let _ = tx.send(call.is_err());
         });
         let ended = rx.recv_timeout(Duration::from_secs(5));
-        std::fs::remove_file(&at).unwrap();
+        fs::remove_file(&at).unwrap();
         assert_eq!(ended, Ok(true), "the call waited past its limit");
     }
 

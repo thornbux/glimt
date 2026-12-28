@@ -2798,15 +2798,29 @@ fn is_linked(file: &File) -> std::io::Result<bool> {
 
 #[cfg(test)]
 mod tests {
+    use crate::files::file_io;
     use crate::files::job_log;
     use crate::files::new_names;
     use crate::files::trash;
     use crate::images::save;
     use crate::metadata::xmp;
     use crate::support::test_support::{SimulatedShare, TempDir, contract_folder, temp_dir};
+    use std::fs;
     use std::path::{Path, PathBuf};
     use std::slice;
     use std::time::{Duration, UNIX_EPOCH};
+
+    /// A Rename Many of `moves`, its plan in `plans`, killed once its first step was done and
+    /// counted.
+    fn kill_after_the_first_step(plans: &Path, moves: &[(PathBuf, PathBuf)]) {
+        let mut plan = super::start_journal(plans, moves).unwrap();
+        let (from, to) = &moves[0];
+        super::rename_step(file_io::Checked::in_a_test(from), to)
+            .done_in_a_test()
+            .in_a_test();
+        plan.count_step_done();
+        plan.keep_on_disk();
+    }
 
     /// And its old name is gone. Risk: a sidecar that a share lost in a failed move counts as
     /// beside its file, and the loss is not told.
@@ -2814,32 +2828,20 @@ mod tests {
     fn a_step_is_finished_only_when_its_new_name_holds_the_file() {
         let dir = temp_dir();
         let (a, b) = (dir.join("a.jpg.xmp"), dir.join("b.jpg.xmp"));
-        use crate::files::file_io::Checked;
-        use crate::files::file_io::StepLeft::{AtNewName, CannotTell};
+        use file_io::Checked;
+        use file_io::StepLeft::{AtNewName, CannotTell};
         assert_eq!(
-            super::finish_step(
-                Checked::in_a_test(&a),
-                &b,
-                &mut crate::files::file_io::PendingSync::new()
-            ),
+            super::finish_step(Checked::in_a_test(&a), &b, &mut file_io::PendingSync::new()),
             CannotTell
         );
-        std::fs::write(&b, "b").unwrap();
+        fs::write(&b, "b").unwrap();
         assert_eq!(
-            super::finish_step(
-                Checked::in_a_test(&a),
-                &b,
-                &mut crate::files::file_io::PendingSync::new()
-            ),
+            super::finish_step(Checked::in_a_test(&a), &b, &mut file_io::PendingSync::new()),
             AtNewName
         );
-        std::fs::write(&a, "a").unwrap();
+        fs::write(&a, "a").unwrap();
         assert_eq!(
-            super::finish_step(
-                Checked::in_a_test(&a),
-                &b,
-                &mut crate::files::file_io::PendingSync::new()
-            ),
+            super::finish_step(Checked::in_a_test(&a), &b, &mut file_io::PendingSync::new()),
             CannotTell
         );
         assert!(a.exists() && b.exists());
@@ -2872,9 +2874,9 @@ mod tests {
     fn puts_back_the_steps_whose_count_was_lost() {
         let dir = temp_dir();
         let plans = dir.join("plans");
-        std::fs::create_dir_all(&plans).unwrap();
+        fs::create_dir_all(&plans).unwrap();
         let p = |n: &str| dir.join(n);
-        let text = |n| std::fs::read_to_string(p(n)).unwrap();
+        let text = |n| fs::read_to_string(p(n)).unwrap();
         let moves = vec![
             (p("a.jpg"), p(".tmp-0")),
             (p("b.jpg"), p(".tmp-1")),
@@ -2886,7 +2888,7 @@ mod tests {
         let start = |moves: &super::Moves, steps: usize| {
             let cut = super::start_journal(&plans, moves).unwrap();
             for (from, to) in &moves[..steps] {
-                std::fs::rename(from, to).unwrap();
+                fs::rename(from, to).unwrap();
             }
             cut
         };
@@ -2896,13 +2898,13 @@ mod tests {
         let plan = super::JobLogPath::in_a_test(&plans.join("cut"));
         let mut cut = start(&moves, 3);
         cut.count_step_done();
-        std::fs::copy(cut.path(), &plan).unwrap();
+        fs::copy(cut.path(), &plan).unwrap();
         drop(cut);
         assert_eq!(super::repaired(&plan, &moves, Some(1), true), Some((3, 0)));
         assert_eq!((text("a.jpg"), text("b.jpg")), ("a".into(), "b".into()));
         assert!(!p(".tmp-0").exists() && !p(".tmp-1").exists() && !plan.exists());
-        std::fs::remove_file(p("a.jpg")).unwrap();
-        std::fs::remove_file(p("b.jpg")).unwrap();
+        fs::remove_file(p("a.jpg")).unwrap();
+        fs::remove_file(p("b.jpg")).unwrap();
         for undo in [true, false] {
             // Two steps are done and the third linked, with one counted, so b and .tmp-0 are one
             // file. When put back, the link goes first. When finished, the third step is the link's
@@ -2911,9 +2913,9 @@ mod tests {
             write_with_time(&p("b.jpg"), "b", 1);
             let plan = super::JobLogPath::in_a_test(&plans.join("cut"));
             let mut cut = start(&moves, 2);
-            std::fs::hard_link(p(".tmp-0"), p("b.jpg")).unwrap();
+            fs::hard_link(p(".tmp-0"), p("b.jpg")).unwrap();
             cut.count_step_done();
-            std::fs::copy(cut.path(), &plan).unwrap();
+            fs::copy(cut.path(), &plan).unwrap();
             drop(cut);
             let (a, b, steps) = match undo {
                 true => ("a", "b", 3),
@@ -2925,8 +2927,8 @@ mod tests {
             );
             assert_eq!((text("a.jpg"), text("b.jpg")), (a.into(), b.into()));
             assert!(!p(".tmp-0").exists() && !p(".tmp-1").exists() && !plan.exists());
-            std::fs::remove_file(p("a.jpg")).unwrap();
-            std::fs::remove_file(p("b.jpg")).unwrap();
+            fs::remove_file(p("a.jpg")).unwrap();
+            fs::remove_file(p("b.jpg")).unwrap();
             // A chain without swaps, a → A … d → D, with three done, the fourth linked, and one
             // counted.
             let chain: Vec<_> = ["a", "b", "c", "d"]
@@ -2941,9 +2943,9 @@ mod tests {
                 write_with_time(&p(&format!("{n}.png")), n, k);
             }
             let mut cut = start(&chain, 3);
-            std::fs::hard_link(p("d.png"), p("D.png")).unwrap();
+            fs::hard_link(p("d.png"), p("D.png")).unwrap();
             cut.count_step_done();
-            std::fs::copy(cut.path(), &plan).unwrap();
+            fs::copy(cut.path(), &plan).unwrap();
             drop(cut);
             let steps = if undo { 4 } else { 1 };
             assert_eq!(
@@ -2955,12 +2957,9 @@ mod tests {
                     true => (n.to_string(), n.to_uppercase()),
                     false => (n.to_uppercase(), n.to_string()),
                 };
-                assert_eq!(
-                    std::fs::read_to_string(p(&format!("{keep}.png"))).unwrap(),
-                    n
-                );
+                assert_eq!(fs::read_to_string(p(&format!("{keep}.png"))).unwrap(), n);
                 assert!(!p(&format!("{gone}.png")).exists());
-                std::fs::remove_file(p(&format!("{keep}.png"))).unwrap();
+                fs::remove_file(p(&format!("{keep}.png"))).unwrap();
             }
         }
         for undo in [true, false] {
@@ -2970,7 +2969,7 @@ mod tests {
             let plan = super::JobLogPath::in_a_test(&plans.join("cut"));
             let mut cut = start(&moves, 2);
             cut.count_step_done();
-            std::fs::copy(cut.path(), &plan).unwrap();
+            fs::copy(cut.path(), &plan).unwrap();
             drop(cut);
             let (a, b) = match undo {
                 true => ("a", "b"),
@@ -2979,8 +2978,8 @@ mod tests {
             assert_eq!(super::repaired(&plan, &moves, Some(1), undo), Some((2, 0)));
             assert_eq!((text("a.jpg"), text("b.jpg")), (a.into(), b.into()));
             assert!(!p(".tmp-0").exists() && !p(".tmp-1").exists() && !plan.exists());
-            std::fs::remove_file(p("a.jpg")).unwrap();
-            std::fs::remove_file(p("b.jpg")).unwrap();
+            fs::remove_file(p("a.jpg")).unwrap();
+            fs::remove_file(p("b.jpg")).unwrap();
         }
     }
 
@@ -2989,13 +2988,13 @@ mod tests {
     fn a_finish_that_fails_undoes_its_own_steps() {
         let dir = temp_dir();
         let p = |n: &str| dir.join(n);
-        std::fs::write(p("a.jpg"), "a").unwrap();
+        fs::write(p("a.jpg"), "a").unwrap();
         // A file put at the new name by hand stops the second step.
-        std::fs::write(p("b.jpg"), "other").unwrap();
+        fs::write(p("b.jpg"), "other").unwrap();
         let moves = vec![(p("a.jpg"), p(".tmp-0")), (p(".tmp-0"), p("b.jpg"))];
         assert_eq!(super::finish(&moves, 0), (0, 1));
-        assert_eq!(std::fs::read_to_string(p("a.jpg")).unwrap(), "a");
-        assert_eq!(std::fs::read_to_string(p("b.jpg")).unwrap(), "other");
+        assert_eq!(fs::read_to_string(p("a.jpg")).unwrap(), "a");
+        assert_eq!(fs::read_to_string(p("b.jpg")).unwrap(), "other");
         assert!(!p(".tmp-0").exists());
     }
 
@@ -3005,7 +3004,7 @@ mod tests {
     fn a_whole_swap_counted_at_half_stays_swapped() {
         let dir = temp_dir();
         let plans = dir.join("plans");
-        std::fs::create_dir_all(&plans).unwrap();
+        fs::create_dir_all(&plans).unwrap();
         let p = |n: &str| dir.join(n);
         let moves = vec![
             (p("a.jpg"), p(".tmp-0")),
@@ -3013,16 +3012,16 @@ mod tests {
             (p(".tmp-0"), p("b.jpg")),
             (p(".tmp-1"), p("a.jpg")),
         ];
-        std::fs::write(p("a.jpg"), "b").unwrap();
-        std::fs::write(p("b.jpg"), "a").unwrap();
+        fs::write(p("a.jpg"), "b").unwrap();
+        fs::write(p("b.jpg"), "a").unwrap();
         let plan = super::JobLogPath::in_a_test(&plans.join("cut"));
         let mut cut = super::start_journal(&plans, &moves).unwrap();
         cut.count_step_done();
         cut.count_step_done();
-        std::fs::copy(cut.path(), &plan).unwrap();
+        fs::copy(cut.path(), &plan).unwrap();
         drop(cut);
         assert_eq!(super::repaired(&plan, &moves, Some(2), false), Some((0, 0)));
-        let text = |n| std::fs::read_to_string(p(n)).unwrap();
+        let text = |n| fs::read_to_string(p(n)).unwrap();
         assert_eq!((text("a.jpg"), text("b.jpg")), ("b".into(), "a".into()));
         assert!(!plan.exists());
     }
@@ -3048,7 +3047,7 @@ mod tests {
     fn puts_cut_short_renames_right() {
         let dir = temp_dir();
         let plans = dir.join("plans");
-        std::fs::create_dir_all(&dir).unwrap();
+        fs::create_dir_all(&dir).unwrap();
         let p = |n: &str| dir.join(n);
         // Rename Many swapping a and b through temporary names.
         let moves = vec![
@@ -3073,7 +3072,7 @@ mod tests {
             Some((moves.clone(), 0))
         );
         drop(running);
-        assert!(std::fs::read_dir(&plans).unwrap().next().is_none());
+        assert!(fs::read_dir(&plans).unwrap().next().is_none());
         // A plan finished while another window waits for its lock is not taken for one cut short.
         let finishing = super::start_journal(&plans, &moves).unwrap();
         let ends = crate::support::threads::spawn_in_a_test(move || {
@@ -3083,8 +3082,8 @@ mod tests {
         assert!(super::cut_short_parts(&plans).is_empty());
         ends.join().unwrap();
         // Cut short after two steps: both files under hidden names.
-        std::fs::write(p(".tmp-0"), "a").unwrap();
-        std::fs::write(p(".tmp-1"), "b").unwrap();
+        fs::write(p(".tmp-0"), "a").unwrap();
+        fs::write(p(".tmp-1"), "b").unwrap();
         let mut cut = super::start_journal(&plans, &moves).unwrap();
         cut.count_step_done();
         cut.count_step_done();
@@ -3092,7 +3091,7 @@ mod tests {
         std::mem::forget(cut);
         // As after a crash, the lock is gone with the process.
         let found = {
-            std::fs::copy(&plan, plans.join("crashed")).unwrap();
+            fs::copy(&plan, plans.join("crashed")).unwrap();
             super::cut_short_parts(&plans)
         };
         let (path, read, done) = found
@@ -3100,11 +3099,11 @@ mod tests {
             .find(|f| f.0.ends_with("crashed"))
             .unwrap();
         assert_eq!((&read, done), (&moves, Some(2)));
-        let text = |n| std::fs::read_to_string(p(n)).unwrap();
+        let text = |n| fs::read_to_string(p(n)).unwrap();
         // Cut short between the link and the unlink of the third step, b.jpg and .tmp-0 are one
         // file. When finished, the old name goes, and nothing is left to ask about again.
-        std::fs::hard_link(p(".tmp-0"), p("b.jpg")).unwrap();
-        std::fs::copy(&path, plans.join("linked")).unwrap();
+        fs::hard_link(p(".tmp-0"), p("b.jpg")).unwrap();
+        fs::copy(&path, plans.join("linked")).unwrap();
         assert_eq!(
             super::repaired(
                 &super::JobLogPath::in_a_test(&plans.join("linked")),
@@ -3116,11 +3115,11 @@ mod tests {
         );
         assert_eq!((text("a.jpg"), text("b.jpg")), ("b".into(), "a".into()));
         assert!(!p(".tmp-0").exists());
-        std::fs::rename(p("a.jpg"), p(".tmp-1")).unwrap();
-        std::fs::rename(p("b.jpg"), p(".tmp-0")).unwrap();
+        fs::rename(p("a.jpg"), p(".tmp-1")).unwrap();
+        fs::rename(p("b.jpg"), p(".tmp-0")).unwrap();
         // The same is put back. The new name of the half-done step goes, then the two before.
-        std::fs::hard_link(p(".tmp-0"), p("b.jpg")).unwrap();
-        std::fs::copy(&path, plans.join("linked")).unwrap();
+        fs::hard_link(p(".tmp-0"), p("b.jpg")).unwrap();
+        fs::copy(&path, plans.join("linked")).unwrap();
         assert_eq!(
             super::repaired(
                 &super::JobLogPath::in_a_test(&plans.join("linked")),
@@ -3131,10 +3130,10 @@ mod tests {
             Some((3, 0))
         );
         assert_eq!((text("a.jpg"), text("b.jpg")), ("a".into(), "b".into()));
-        std::fs::rename(p("a.jpg"), p(".tmp-0")).unwrap();
-        std::fs::rename(p("b.jpg"), p(".tmp-1")).unwrap();
+        fs::rename(p("a.jpg"), p(".tmp-0")).unwrap();
+        fs::rename(p("b.jpg"), p(".tmp-1")).unwrap();
         // While another window puts it right, this one does nothing.
-        let other = std::fs::File::open(&path).unwrap();
+        let other = fs::File::open(&path).unwrap();
         other.lock().unwrap();
         assert_eq!(super::repaired(&path, &read, done, true), None);
         drop(other);
@@ -3142,17 +3141,17 @@ mod tests {
         assert_eq!((text("a.jpg"), text("b.jpg")), ("a".into(), "b".into()));
         assert!(!path.exists());
         // One that opened it before it was deleted finds it has no name left.
-        std::fs::write(&path, "x").unwrap();
-        let opened = std::fs::File::open(&path).unwrap();
-        std::fs::remove_file(&path).unwrap();
+        fs::write(&path, "x").unwrap();
+        let opened = fs::File::open(&path).unwrap();
+        fs::remove_file(&path).unwrap();
         assert!(!super::is_linked(&opened).unwrap());
         // A second window that asked about it too finds it gone, and does nothing.
         assert_eq!(super::repaired(&path, &read, done, true), None);
         assert_eq!((text("a.jpg"), text("b.jpg")), ("a".into(), "b".into()));
         // Finishing instead gives the new names.
-        std::fs::rename(p("a.jpg"), p(".tmp-0")).unwrap();
-        std::fs::rename(p("b.jpg"), p(".tmp-1")).unwrap();
-        std::fs::copy(&plan, plans.join("crashed")).unwrap();
+        fs::rename(p("a.jpg"), p(".tmp-0")).unwrap();
+        fs::rename(p("b.jpg"), p(".tmp-1")).unwrap();
+        fs::copy(&plan, plans.join("crashed")).unwrap();
         assert_eq!(
             super::repaired(
                 &super::JobLogPath::in_a_test(&plans.join("crashed")),
@@ -3167,10 +3166,10 @@ mod tests {
         // finished. The swap is whole and the plan gone, so it is not done a second time. It can
         // also be undone.
         let after_three = || {
-            std::fs::write(p(".tmp-1"), "b").unwrap();
-            std::fs::write(p("b.jpg"), "a").unwrap();
-            std::fs::remove_file(p("a.jpg")).unwrap();
-            std::fs::copy(&plan, plans.join("crashed")).unwrap();
+            fs::write(p(".tmp-1"), "b").unwrap();
+            fs::write(p("b.jpg"), "a").unwrap();
+            fs::remove_file(p("a.jpg")).unwrap();
+            fs::copy(&plan, plans.join("crashed")).unwrap();
         };
         after_three();
         assert_eq!(
@@ -3203,31 +3202,31 @@ mod tests {
     fn a_name_another_file_took_after_later_is_left() {
         let dir = temp_dir();
         let (plans, p) = (dir.join("plans"), |n: &str| dir.join(n));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(p("a.jpg"), "a").unwrap();
-        std::fs::write(p("c.jpg"), "c").unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(p("a.jpg"), "a").unwrap();
+        fs::write(p("c.jpg"), "c").unwrap();
         let moves = vec![(p("a.jpg"), p("b.jpg")), (p("c.jpg"), p("d.jpg"))];
         let mut plan = super::start_journal(&plans, &moves).unwrap();
         for (a, b) in &moves {
-            super::rename_step(crate::files::file_io::Checked::in_a_test(a), b)
+            super::rename_step(file_io::Checked::in_a_test(a), b)
                 .done_in_a_test()
                 .in_a_test();
             plan.count_step_done();
         }
         plan.keep_on_disk();
         // After "Later", the photo at d.jpg goes, and another file takes its name.
-        std::fs::remove_file(p("d.jpg")).unwrap();
-        std::fs::write(p("d.jpg"), "another").unwrap();
+        fs::remove_file(p("d.jpg")).unwrap();
+        fs::write(p("d.jpg"), "another").unwrap();
         let (plan, moves, done) = super::cut_short_parts(&plans).remove(0);
         assert_eq!(super::repaired(&plan, &moves, done, true), Some((0, 1)));
-        let read = |n: &str| std::fs::read_to_string(p(n)).unwrap();
+        let read = |n: &str| fs::read_to_string(p(n)).unwrap();
         assert_eq!(
             (read("b.jpg"), read("d.jpg")),
             ("a".into(), "another".into())
         );
         assert!(!p("a.jpg").exists() && !p("c.jpg").exists());
         assert_eq!(super::cut_short_parts(&plans).len(), 1);
-        std::fs::remove_file(p("d.jpg")).unwrap();
+        fs::remove_file(p("d.jpg")).unwrap();
         assert_eq!(super::repaired(&plan, &moves, done, true), Some((1, 0)));
         assert_eq!(read("a.jpg"), "a");
         assert!(super::cut_short_parts(&plans).is_empty());
@@ -3241,27 +3240,19 @@ mod tests {
     fn a_file_of_the_same_size_a_second_off_is_another_file() {
         let dir = temp_dir();
         let (plans, p) = (dir.join("plans"), |n: &str| dir.join(n));
-        std::fs::create_dir_all(&dir).unwrap();
+        fs::create_dir_all(&dir).unwrap();
         let set_time = |path: &Path, seconds| {
-            let file = std::fs::File::options().write(true).open(path).unwrap();
+            let file = fs::File::options().write(true).open(path).unwrap();
             let time = UNIX_EPOCH + Duration::new(seconds, 500_000_000);
             file.set_modified(time).unwrap();
         };
-        std::fs::write(p("a.jpg"), "a").unwrap();
+        fs::write(p("a.jpg"), "a").unwrap();
         set_time(&p("a.jpg"), 1_700_000_000);
         let moves = vec![(p("a.jpg"), p("b.jpg"))];
-        let mut plan = super::start_journal(&plans, &moves).unwrap();
-        super::rename_step(
-            crate::files::file_io::Checked::in_a_test(&moves[0].0),
-            &moves[0].1,
-        )
-        .done_in_a_test()
-        .in_a_test();
-        plan.count_step_done();
-        plan.keep_on_disk();
+        kill_after_the_first_step(&plans, &moves);
         // Another photo of the batch, of the same size and a second later, takes b.jpg's name.
-        std::fs::remove_file(p("b.jpg")).unwrap();
-        std::fs::write(p("b.jpg"), "x").unwrap();
+        fs::remove_file(p("b.jpg")).unwrap();
+        fs::write(p("b.jpg"), "x").unwrap();
         set_time(&p("b.jpg"), 1_700_000_001);
         let (plan, moves, done) = super::cut_short_parts(&plans).remove(0);
         assert!(
@@ -3269,7 +3260,7 @@ mod tests {
                 .contains(": ")
         );
         assert_eq!(super::repaired(&plan, &moves, done, true), Some((0, 1)));
-        assert_eq!(std::fs::read_to_string(p("b.jpg")).unwrap(), "x");
+        assert_eq!(fs::read_to_string(p("b.jpg")).unwrap(), "x");
         assert!(!p("a.jpg").exists());
     }
 
@@ -3278,24 +3269,24 @@ mod tests {
     fn a_sidecar_rewritten_after_later_still_goes_back() {
         let dir = temp_dir();
         let (plans, p) = (dir.join("plans"), |n: &str| dir.join(n));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(p("a.jpg"), "a").unwrap();
-        std::fs::write(p("a.jpg.xmp"), "old").unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(p("a.jpg"), "a").unwrap();
+        fs::write(p("a.jpg.xmp"), "old").unwrap();
         let moves = vec![(p("a.jpg"), p("b.jpg")), (p("a.jpg.xmp"), p("b.jpg.xmp"))];
         let mut plan = super::start_journal(&plans, &moves).unwrap();
         for (a, b) in &moves {
-            super::rename_step(crate::files::file_io::Checked::in_a_test(a), b)
+            super::rename_step(file_io::Checked::in_a_test(a), b)
                 .done_in_a_test()
                 .in_a_test();
             plan.count_step_done();
         }
         plan.keep_on_disk();
         // After "Later", a keyword is saved: the sidecar is written anew, as a new file.
-        std::fs::remove_file(p("b.jpg.xmp")).unwrap();
-        std::fs::write(p("b.jpg.xmp"), "new keyword").unwrap();
+        fs::remove_file(p("b.jpg.xmp")).unwrap();
+        fs::write(p("b.jpg.xmp"), "new keyword").unwrap();
         let (plan, moves, done) = super::cut_short_parts(&plans).remove(0);
         assert_eq!(super::repaired(&plan, &moves, done, true), Some((2, 0)));
-        let read = |n: &str| std::fs::read_to_string(p(n)).unwrap();
+        let read = |n: &str| fs::read_to_string(p(n)).unwrap();
         assert_eq!(
             (read("a.jpg"), read("a.jpg.xmp")),
             ("a".into(), "new keyword".into())
@@ -3309,25 +3300,17 @@ mod tests {
     fn a_photo_that_cannot_be_looked_at_stops_the_repair() {
         let dir = temp_dir();
         let (plans, p) = (dir.join("plans"), |n: &str| dir.join(n));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(p("a.jpg"), "a").unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(p("a.jpg"), "a").unwrap();
         let moves = vec![(p("a.jpg"), p("b.jpg"))];
-        let mut plan = super::start_journal(&plans, &moves).unwrap();
-        super::rename_step(
-            crate::files::file_io::Checked::in_a_test(&moves[0].0),
-            &moves[0].1,
-        )
-        .done_in_a_test()
-        .in_a_test();
-        plan.count_step_done();
-        plan.keep_on_disk();
+        kill_after_the_first_step(&plans, &moves);
         let (plan, moves, done) = super::cut_short_parts(&plans).remove(0);
         let share = SimulatedShare::over(&dir);
         share.fails(&p("b.jpg"), libc::EIO);
         let repaired = super::repaired(&plan, &moves, done, true);
         drop(share);
         assert_eq!(repaired, Some((0, 1)));
-        assert_eq!(std::fs::read_to_string(p("b.jpg")).unwrap(), "a");
+        assert_eq!(fs::read_to_string(p("b.jpg")).unwrap(), "a");
         assert_eq!(super::cut_short_parts(&plans).len(), 1);
     }
 
@@ -3337,22 +3320,14 @@ mod tests {
     fn a_plan_that_cannot_be_read_stops_the_repair() {
         let dir = temp_dir();
         let (plans, p) = (dir.join("plans"), |n: &str| dir.join(n));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(p("a.jpg"), "a").unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(p("a.jpg"), "a").unwrap();
         let moves = vec![(p("a.jpg"), p("b.jpg"))];
-        let mut plan = super::start_journal(&plans, &moves).unwrap();
-        super::rename_step(
-            crate::files::file_io::Checked::in_a_test(&moves[0].0),
-            &moves[0].1,
-        )
-        .done_in_a_test()
-        .in_a_test();
-        plan.count_step_done();
-        plan.keep_on_disk();
+        kill_after_the_first_step(&plans, &moves);
         let (plan, moves, done) = super::cut_short_parts(&plans).remove(0);
-        std::fs::write(&plan, [0xff, 0xfe]).unwrap();
+        fs::write(&plan, [0xff, 0xfe]).unwrap();
         assert_eq!(super::repaired(&plan, &moves, done, true), Some((0, 1)));
-        assert_eq!(std::fs::read_to_string(p("b.jpg")).unwrap(), "a");
+        assert_eq!(fs::read_to_string(p("b.jpg")).unwrap(), "a");
         let shown = plan.display().to_string();
         assert!(
             super::names_left(&super::CutShort::in_a_test(&plan, &moves, done), true)
@@ -3371,33 +3346,23 @@ mod tests {
     fn a_photo_on_a_device_numbered_anew_still_goes_back() {
         let dir = temp_dir();
         let (plans, p) = (dir.join("plans"), |n: &str| dir.join(n));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(p("a.jpg"), "a").unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(p("a.jpg"), "a").unwrap();
         let moves = vec![(p("a.jpg"), p("b.jpg"))];
-        let mut plan = super::start_journal(&plans, &moves).unwrap();
-        super::rename_step(
-            crate::files::file_io::Checked::in_a_test(&moves[0].0),
-            &moves[0].1,
-        )
-        .done_in_a_test()
-        .in_a_test();
-        plan.count_step_done();
-        plan.keep_on_disk();
+        kill_after_the_first_step(&plans, &moves);
         let (plan, moves, done) = super::cut_short_parts(&plans).remove(0);
         // The plan names the photo by another device, as after a reboot.
-        let (Some((device, inode)), size, time) =
-            crate::files::file_io::fingerprint(&p("b.jpg")).unwrap()
-        else {
+        let (Some((device, inode)), size, time) = file_io::fingerprint(&p("b.jpg")).unwrap() else {
             panic!("no device");
         };
         let written = super::Record::Written {
             number: 0,
             fingerprint: (Some((device + 1, inode)), size, time),
         };
-        let file = std::fs::File::options().append(true).open(&plan).unwrap();
+        let file = fs::File::options().append(true).open(&plan).unwrap();
         (super::JobLog::found(plan.clone(), file).add_records(&[written])).unwrap();
         assert_eq!(super::repaired(&plan, &moves, done, true), Some((1, 0)));
-        assert_eq!(std::fs::read_to_string(p("a.jpg")).unwrap(), "a");
+        assert_eq!(fs::read_to_string(p("a.jpg")).unwrap(), "a");
     }
 
     /// It is turned and saved after "Later", and then a copy is saved over it (Save As, Crop). The
@@ -3407,18 +3372,10 @@ mod tests {
         let dir = temp_dir();
         let plans = job_log::jobs_dir().unwrap();
         let p = |n: &str| dir.join(n);
-        std::fs::create_dir_all(&dir).unwrap();
+        fs::create_dir_all(&dir).unwrap();
         image::RgbImage::new(2, 3).save(p("a.png")).unwrap();
         let moves = vec![(p("a.png"), p("b.png"))];
-        let mut plan = super::start_journal(&plans, &moves).unwrap();
-        super::rename_step(
-            crate::files::file_io::Checked::in_a_test(&moves[0].0),
-            &moves[0].1,
-        )
-        .done_in_a_test()
-        .in_a_test();
-        plan.count_step_done();
-        plan.keep_on_disk();
+        kill_after_the_first_step(&plans, &moves);
         let png = |w, h| {
             let mut bytes = std::io::Cursor::new(Vec::new());
             let image = image::RgbImage::new(w, h);
@@ -3426,10 +3383,10 @@ mod tests {
             bytes.into_inner()
         };
         // After "Later", the photo at b.png is turned and saved, then a copy is saved over it.
-        let read = crate::files::file_io::fingerprint_before_reading(&p("b.png")).unwrap();
+        let read = file_io::fingerprint_before_reading(&p("b.png")).unwrap();
         let turned = save::Derived::Turned;
         save::replace_with_sidecar(&p("b.png"), &p("b.png"), read, png(3, 2), turned).unwrap();
-        let asked = crate::files::file_io::fingerprint(&p("b.png"));
+        let asked = file_io::fingerprint(&p("b.png"));
         let copy = save::MadeCopy::in_a_test(png(4, 4), None);
         save::save_copy_with_sidecar(&copy, &p("b.png"), asked).unwrap();
         let (plan, moves, done) = (super::cut_short_parts(&plans).into_iter())
@@ -3447,10 +3404,10 @@ mod tests {
     fn a_refused_repair_can_leave_the_names_as_they_are() {
         let dir = temp_dir();
         let (plans, p) = (dir.join("plans"), |n: &str| dir.join(n));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(p("a.jpg"), "a").unwrap();
-        std::fs::write(p("b.jpg"), "b").unwrap();
-        std::fs::write(p("c.jpg"), "c").unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(p("a.jpg"), "a").unwrap();
+        fs::write(p("b.jpg"), "b").unwrap();
+        fs::write(p("c.jpg"), "c").unwrap();
         let hidden = |n: &str| p(&format!("{}x-{n}", super::HIDDEN_NAME));
         // A swap of a.jpg and b.jpg, then c.jpg to d.jpg, cut short with a.jpg's photo under its
         // hidden name and c.jpg's at d.jpg.
@@ -3462,17 +3419,14 @@ mod tests {
         ];
         let mut plan = super::start_journal(&plans, &moves).unwrap();
         for k in [0, 1] {
-            super::rename_step(
-                crate::files::file_io::Checked::in_a_test(&moves[k].0),
-                &moves[k].1,
-            )
-            .done_in_a_test()
-            .in_a_test();
+            super::rename_step(file_io::Checked::in_a_test(&moves[k].0), &moves[k].1)
+                .done_in_a_test()
+                .in_a_test();
             plan.count_step_done();
         }
         plan.keep_on_disk();
         // Another program changes the photo now at a.jpg (b's), so the repair is refused.
-        std::fs::write(p("a.jpg"), "b, edited").unwrap();
+        fs::write(p("a.jpg"), "b, edited").unwrap();
         let (plan, moves, done) = super::cut_short_parts(&plans).remove(0);
         assert_eq!(super::repaired(&plan, &moves, done, true), Some((0, 1)));
         let list = super::names_left(&super::CutShort::in_a_test(&plan, &moves, done), true);
@@ -3496,7 +3450,7 @@ mod tests {
         );
         assert!(super::cut_short_parts(&plans).is_empty());
         assert!(!plan.exists());
-        let read = |p: &PathBuf| std::fs::read_to_string(p).unwrap();
+        let read = |p: &PathBuf| fs::read_to_string(p).unwrap();
         assert_eq!(
             (read(&h), read(&a), read(&c)),
             ("a".into(), "b, edited".into(), "c".into())
@@ -3512,10 +3466,10 @@ mod tests {
     fn leaving_the_names_gives_no_photo_the_sidecar_planned_for_another() {
         let dir = temp_dir();
         let (plans, p) = (dir.join("plans"), |n: &str| dir.join(n));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(p("a.jpg"), "a").unwrap();
-        std::fs::write(p("a.jpg.xmp"), "a's keywords").unwrap();
-        std::fs::write(p("b.jpg"), "b").unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(p("a.jpg"), "a").unwrap();
+        fs::write(p("a.jpg.xmp"), "a's keywords").unwrap();
+        fs::write(p("b.jpg"), "b").unwrap();
         let hidden = |k: usize| p(&format!("{}x-{k}", super::HIDDEN_NAME));
         // The swap of a.jpg, with its sidecar, and b.jpg, as Rename Many plans it.
         let moves = vec![
@@ -3526,19 +3480,11 @@ mod tests {
             (hidden(1), p("b.jpg.xmp")),
             (hidden(2), p("a.jpg")),
         ];
-        let mut plan = super::start_journal(&plans, &moves).unwrap();
-        super::rename_step(
-            crate::files::file_io::Checked::in_a_test(&moves[0].0),
-            &moves[0].1,
-        )
-        .done_in_a_test()
-        .in_a_test();
-        plan.count_step_done();
-        plan.keep_on_disk();
+        kill_after_the_first_step(&plans, &moves);
         let (plan, moves, done) = super::cut_short_parts(&plans).remove(0);
         assert!(super::left_as_they_are(&super::CutShort::in_a_test(&plan, &moves, done)).is_ok());
         assert!(!plan.exists());
-        let text = |n: &str| std::fs::read_to_string(p(n)).ok();
+        let text = |n: &str| fs::read_to_string(p(n)).ok();
         assert_eq!(text("a.jpg.xmp").as_deref(), Some("a's keywords"));
         assert_eq!(text("b.jpg.xmp"), None);
     }
@@ -3550,23 +3496,23 @@ mod tests {
     fn leaving_the_names_after_a_repair_half_done_follows_each_file() {
         let dir = temp_dir();
         let (plans, p) = (dir.join("plans"), |n: &str| dir.join(n));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(p("IMG_1.jpg"), "1").unwrap();
-        std::fs::write(p("IMG_2.jpg"), "2").unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(p("IMG_1.jpg"), "1").unwrap();
+        fs::write(p("IMG_2.jpg"), "2").unwrap();
         let moves = vec![
             (p("IMG_1.jpg"), p("Trip_1.jpg")),
             (p("IMG_2.jpg"), p("Trip_2.jpg")),
         ];
         let mut plan = super::start_journal(&plans, &moves).unwrap();
         for (a, b) in &moves {
-            super::rename_step(crate::files::file_io::Checked::in_a_test(a), b)
+            super::rename_step(file_io::Checked::in_a_test(a), b)
                 .done_in_a_test()
                 .in_a_test();
             plan.count_step_done();
         }
         plan.keep_on_disk();
         // The card is imported again, so IMG_1.jpg's name is taken: only IMG_2.jpg goes back.
-        std::fs::write(p("IMG_1.jpg"), "new").unwrap();
+        fs::write(p("IMG_1.jpg"), "new").unwrap();
         let (plan, moves, done) = super::cut_short_parts(&plans).remove(0);
         assert_eq!(super::repaired(&plan, &moves, done, true), Some((1, 1)));
         let followed =
@@ -3580,27 +3526,19 @@ mod tests {
     fn leaving_the_names_follows_a_file_that_cannot_be_looked_at() {
         let dir = temp_dir();
         let (plans, p) = (dir.join("plans"), |n: &str| dir.join(n));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(p("a.jpg"), "a").unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(p("a.jpg"), "a").unwrap();
         let moves = vec![(p("a.jpg"), p("b.jpg"))];
-        let mut plan = super::start_journal(&plans, &moves).unwrap();
-        super::rename_step(
-            crate::files::file_io::Checked::in_a_test(&moves[0].0),
-            &moves[0].1,
-        )
-        .done_in_a_test()
-        .in_a_test();
-        plan.count_step_done();
-        plan.keep_on_disk();
+        kill_after_the_first_step(&plans, &moves);
         let (plan, moves, done) = super::cut_short_parts(&plans).remove(0);
         let share = SimulatedShare::over(&dir);
         share.fails(&p("b.jpg"), libc::EIO);
-        let _ = crate::files::file_io::take_saves_failed();
+        let _ = file_io::take_saves_failed();
         let followed =
             super::left_as_they_are(&super::CutShort::in_a_test(&plan, &moves, done)).ok();
         drop(share);
         assert_eq!(followed, Some(vec![(p("a.jpg"), p("b.jpg"))]));
-        let told = crate::files::file_io::take_saves_failed();
+        let told = file_io::take_saves_failed();
         assert!(told.iter().any(|t| t.contains("b.jpg")), "{told:?}");
     }
 
@@ -3612,18 +3550,10 @@ mod tests {
         let dir = temp_dir();
         let (plans, photos) = (dir.join("plans"), dir.join("photos"));
         let p = |n: &str| photos.join(n);
-        std::fs::create_dir_all(&photos).unwrap();
-        std::fs::write(p("a.jpg"), "a").unwrap();
+        fs::create_dir_all(&photos).unwrap();
+        fs::write(p("a.jpg"), "a").unwrap();
         let moves = vec![(p("a.jpg"), p("A.jpg"))];
-        let mut plan = super::start_journal(&plans, &moves).unwrap();
-        super::rename_step(
-            crate::files::file_io::Checked::in_a_test(&moves[0].0),
-            &moves[0].1,
-        )
-        .done_in_a_test()
-        .in_a_test();
-        plan.count_step_done();
-        plan.keep_on_disk();
+        kill_after_the_first_step(&plans, &moves);
         let (plan, moves, _) = super::cut_short_parts(&plans).remove(0);
         let (known, folders) = super::read_plan_known(&plan, moves.len()).unwrap();
         // The one step done, as the count tells it; a look cannot tell it on such a disk.
@@ -3644,23 +3574,23 @@ mod tests {
     fn leaving_the_names_keeps_the_marks_of_a_photo_back_at_its_old_name() {
         let dir = temp_dir();
         let (plans, p) = (dir.join("plans"), |n: &str| dir.join(n));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(p("IMG_1.jpg"), "1").unwrap();
-        std::fs::write(p("IMG_2.jpg"), "2").unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(p("IMG_1.jpg"), "1").unwrap();
+        fs::write(p("IMG_2.jpg"), "2").unwrap();
         let moves = vec![
             (p("IMG_1.jpg"), p("Trip_1.jpg")),
             (p("IMG_2.jpg"), p("Trip_2.jpg")),
         ];
         let mut plan = super::start_journal(&plans, &moves).unwrap();
         for (a, b) in &moves {
-            super::rename_step(crate::files::file_io::Checked::in_a_test(a), b)
+            super::rename_step(file_io::Checked::in_a_test(a), b)
                 .done_in_a_test()
                 .in_a_test();
             plan.count_step_done();
         }
         plan.keep_on_disk();
         // IMG_1.jpg's name is taken, so only IMG_2.jpg goes back.
-        std::fs::write(p("IMG_1.jpg"), "new").unwrap();
+        fs::write(p("IMG_1.jpg"), "new").unwrap();
         let (plan, moves, done) = super::cut_short_parts(&plans).remove(0);
         assert_eq!(super::repaired(&plan, &moves, done, true), Some((1, 1)));
         let share = SimulatedShare::over(&dir);
@@ -3679,28 +3609,25 @@ mod tests {
         let plans = dir.join("plans");
         let p = |n: &str| dir.join("photos").join(n);
         let moves = vec![(p("a.jpg"), p("b.jpg")), (p("c.jpg"), p("d.jpg"))];
-        crate::files::file_io::FOLDERS_SYNCED.take();
+        file_io::FOLDERS_SYNCED.take();
         let plan = super::start_journal(&plans, &moves).unwrap();
-        assert_eq!(
-            crate::files::file_io::FOLDERS_SYNCED.take(),
-            [plans.clone(), dir.clone()]
-        );
+        assert_eq!(file_io::FOLDERS_SYNCED.take(), [plans.clone(), dir.clone()]);
         drop(plan);
         assert_eq!(
-            crate::files::file_io::FOLDERS_SYNCED.take(),
+            file_io::FOLDERS_SYNCED.take(),
             [dir.join("photos"), plans.clone()]
         );
         let kept = super::start_journal(&plans, &moves).unwrap();
-        crate::files::file_io::FOLDERS_SYNCED.take();
+        file_io::FOLDERS_SYNCED.take();
         kept.keep_on_disk();
-        assert!(crate::files::file_io::FOLDERS_SYNCED.take().is_empty());
+        assert!(file_io::FOLDERS_SYNCED.take().is_empty());
     }
 
     /// Once, both after a Rename Many and after a repair that finished the renames, once the window
     /// has followed them.
     #[test]
     fn the_plan_goes_and_the_user_is_told_when_the_renames_did_not_reach_the_disk() {
-        use crate::files::file_io::take_saves_failed;
+        use file_io::take_saves_failed;
         let dir = temp_dir();
         let plans = dir.join("plans");
         let moves = vec![(dir.join("a.jpg"), dir.join("b.jpg"))];
@@ -3762,11 +3689,11 @@ mod tests {
     #[test]
     fn a_step_takes_only_the_proof_of_its_own_name() {
         use super::StepProof;
-        use crate::files::file_io::Checked;
+        use file_io::Checked;
         let dir = temp_dir();
         let p = |n: &str| dir.join(n);
         for n in ["a", "b"] {
-            std::fs::write(p(n), n).unwrap();
+            fs::write(p(n), n).unwrap();
         }
         let swap = vec![
             (p("a"), p(".t0")),
@@ -3787,15 +3714,15 @@ mod tests {
         assert!(p("a").exists() && !p(".t0").exists());
         // Risk: a file planted at a hidden name before the plan's own step gave it is renamed as
         // the plan's file.
-        std::fs::write(p(".t0"), "planted").unwrap();
-        std::fs::rename(p("b"), p("b.kept")).unwrap();
+        fs::write(p(".t0"), "planted").unwrap();
+        fs::rename(p("b"), p("b.kept")).unwrap();
         assert!(
             plan.rename_step(2, StepProof::HiddenName)
                 .has_failed_in_a_test()
         );
         assert!(!p("b").exists());
-        std::fs::rename(p("b.kept"), p("b")).unwrap();
-        std::fs::remove_file(p(".t0")).unwrap();
+        fs::rename(p("b.kept"), p("b")).unwrap();
+        fs::remove_file(p(".t0")).unwrap();
         for (k, (from, _)) in swap[..2].iter().enumerate() {
             let own = Checked::in_a_test(from);
             plan.rename_step(k, StepProof::Photo(own))
@@ -3807,8 +3734,8 @@ mod tests {
                 .done_in_a_test()
                 .in_a_test();
         }
-        assert_eq!(std::fs::read_to_string(p("a")).unwrap(), "b");
-        assert_eq!(std::fs::read_to_string(p("b")).unwrap(), "a");
+        assert_eq!(fs::read_to_string(p("a")).unwrap(), "b");
+        assert_eq!(fs::read_to_string(p("b")).unwrap(), "a");
         drop(plan);
     }
 
@@ -3831,7 +3758,7 @@ mod tests {
     #[test]
     fn a_name_that_cannot_be_read_is_left() {
         let dir = temp_dir();
-        std::fs::write(dir.join("f"), b"").unwrap();
+        fs::write(dir.join("f"), b"").unwrap();
         let moves = [(dir.join("f/a.jpg"), dir.join("b.jpg"))];
         assert_eq!(super::finish(&moves, 0), (0, 1));
         assert_eq!(
@@ -3846,23 +3773,20 @@ mod tests {
     fn a_second_name_goes_only_when_the_other_opens() {
         let dir = temp_dir();
         let plans = dir.join("plans");
-        std::fs::create_dir_all(&plans).unwrap();
+        fs::create_dir_all(&plans).unwrap();
         let p = |n: &str| dir.join(n);
         let moves = vec![(p("a.jpg"), p("b.jpg"))];
-        std::fs::write(p("a.jpg"), "a").unwrap();
-        std::fs::hard_link(p("a.jpg"), p("b.jpg")).unwrap();
+        fs::write(p("a.jpg"), "a").unwrap();
+        fs::hard_link(p("a.jpg"), p("b.jpg")).unwrap();
         // The share's cache still shows b.jpg, which an open finds gone.
         let share = SimulatedShare::over(&dir);
         share.opens_fail(&p("b.jpg"), libc::ENOENT);
-        let step = super::rename_step(
-            crate::files::file_io::Checked::in_a_test(&p("a.jpg")),
-            &p("b.jpg"),
-        );
+        let step = super::rename_step(file_io::Checked::in_a_test(&p("a.jpg")), &p("b.jpg"));
         drop(share);
         assert!(step.has_failed_in_a_test() && p("a.jpg").exists());
         let plan = super::JobLogPath::in_a_test(&plans.join("cut"));
         let cut = super::start_journal(&plans, &moves).unwrap();
-        std::fs::copy(cut.path(), &plan).unwrap();
+        fs::copy(cut.path(), &plan).unwrap();
         drop(cut);
         let share = SimulatedShare::over(&dir);
         share.opens_fail(&p("a.jpg"), libc::ENOENT);
@@ -3877,23 +3801,23 @@ mod tests {
     fn a_damaged_plan_is_held_and_told() {
         let dir = temp_dir();
         let (plans, p) = (dir.join("plans"), |n: &str| dir.join(n));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(p("a.jpg"), "a").unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(p("a.jpg"), "a").unwrap();
         let moves = vec![(p("a.jpg"), p("c.jpg"))];
         let plan = super::start_journal(&plans, &moves).unwrap();
         let path = plan.path().clone();
         plan.keep_on_disk();
-        let text = std::fs::read(&path).unwrap();
+        let text = fs::read(&path).unwrap();
         let to = p("c.jpg").into_os_string().into_encoded_bytes();
         let at = text.windows(to.len()).position(|w| w == to).unwrap();
         let damaged = [&text[..at], b"-", &text[at + to.len()..]].concat();
-        std::fs::write(&path, damaged).unwrap();
-        let _ = crate::files::file_io::take_saves_failed();
+        fs::write(&path, damaged).unwrap();
+        let _ = file_io::take_saves_failed();
         let folder = super::JobsFolder::in_a_test(&plans);
         let (found, held) = super::jobs_cut_short_holding_their_names(&folder, |_| {});
         assert!(found.is_empty());
         assert!(held.contains(&p("a.jpg")), "{held:?}");
-        let told = crate::files::file_io::take_saves_failed();
+        let told = file_io::take_saves_failed();
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
         assert!(told.iter().any(|t| t.contains(&name)), "{told:?}");
         assert!(super::cut_short_plans(&plans).is_empty());
@@ -3907,8 +3831,8 @@ mod tests {
     fn a_plan_that_cannot_be_opened_is_told() {
         let dir = temp_dir();
         let (plans, p) = (dir.join("plans"), |n: &str| dir.join(n));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(p("a.jpg"), "a").unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(p("a.jpg"), "a").unwrap();
         let moves = vec![(p("a.jpg"), p("c.jpg"))];
         let plan = super::start_journal(&plans, &moves).unwrap();
         let path = plan.path().clone();
@@ -3918,10 +3842,10 @@ mod tests {
         };
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
         let told_of_it = || {
-            let told = crate::files::file_io::take_saves_failed();
+            let told = file_io::take_saves_failed();
             told.iter().filter(|t| t.contains(&name)).count()
         };
-        let _ = crate::files::file_io::take_saves_failed();
+        let _ = file_io::take_saves_failed();
         let share = SimulatedShare::over(&plans);
         share.opens_fail(&path, libc::EIO);
         let folder = super::JobsFolder::in_a_test(&plans);
@@ -3944,21 +3868,21 @@ mod tests {
     fn a_plan_a_save_cannot_note_in_is_told() {
         let dir = temp_dir();
         let (plans, p) = (dir.join("plans"), |n: &str| dir.join(n));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(p("a.jpg"), "a").unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(p("a.jpg"), "a").unwrap();
         let moves = vec![(p("a.jpg"), p("c.jpg"))];
         let plan = super::start_journal(&plans, &moves).unwrap();
         let path = plan.path().clone();
         plan.keep_on_disk();
-        let before = crate::files::file_io::fingerprint(&p("a.jpg")).unwrap();
+        let before = file_io::fingerprint(&p("a.jpg")).unwrap();
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
         let told_of_it = || {
-            let told = crate::files::file_io::take_saves_failed();
+            let told = file_io::take_saves_failed();
             told.iter()
                 .filter(|t| t.contains("Could not save") && t.contains(&name))
                 .count()
         };
-        let _ = crate::files::file_io::take_saves_failed();
+        let _ = file_io::take_saves_failed();
         let folder = super::JobsFolder::in_a_test(&plans);
         // The plan cannot be read.
         let share = SimulatedShare::over(&plans);
@@ -3968,7 +3892,7 @@ mod tests {
         // Nor can its marks at the new names, which are told too.
         assert!(super::read_marks_at_new_names(&path).is_empty());
         drop(share);
-        let told = crate::files::file_io::take_saves_failed();
+        let told = file_io::take_saves_failed();
         assert_eq!(told.iter().filter(|t| t.contains(&name)).count(), 1);
         // The plan can be read, but not opened to be locked, which opens it for writing too.
         let share = SimulatedShare::over(&plans);
@@ -3985,16 +3909,16 @@ mod tests {
     fn names_left_as_they_are_wait_for_their_stick() {
         let dir = temp_dir();
         let (stick, plans) = (dir.join("stick"), dir.join("plans"));
-        std::fs::create_dir_all(&stick).unwrap();
+        fs::create_dir_all(&stick).unwrap();
         let p = |n: &str| stick.join(n);
         // Its folder on another device, as an empty mount point is.
         let take_out = || {
             super::ON_ANOTHER_DEVICE.with_borrow_mut(|folders| folders.push(stick.clone()));
         };
         let moves = vec![(p("a.jpg"), p("c.jpg"))];
-        std::fs::write(p("a.jpg"), "a").unwrap();
+        fs::write(p("a.jpg"), "a").unwrap();
         let mut plan = super::start_journal(&plans, &moves).unwrap();
-        std::fs::rename(p("a.jpg"), p("c.jpg")).unwrap();
+        fs::rename(p("a.jpg"), p("c.jpg")).unwrap();
         plan.count_step_done();
         let path = plan.path().clone();
         plan.keep_on_disk();
@@ -4009,7 +3933,7 @@ mod tests {
         let (found, held) = super::jobs_cut_short_holding_their_names(&folder, |_| {});
         assert!(found.is_empty());
         assert!(held.contains(&p("c.jpg")), "{held:?}");
-        assert_eq!(crate::files::file_io::take_saves_failed().len(), 1);
+        assert_eq!(file_io::take_saves_failed().len(), 1);
         assert!(path.exists());
         // The stick back, the start follows the plan.
         super::ON_ANOTHER_DEVICE.with_borrow_mut(Vec::clear);
@@ -4018,9 +3942,9 @@ mod tests {
         assert_eq!(found[0].pairs(), moves);
         found.remove(0).remove_now();
         // The window's Leave without the stick leaves nothing, and the plan is asked about again.
-        std::fs::write(p("a.jpg"), "a").unwrap();
+        fs::write(p("a.jpg"), "a").unwrap();
         let mut plan = super::start_journal(&plans, &moves).unwrap();
-        std::fs::rename(p("a.jpg"), p("c.jpg")).unwrap();
+        fs::rename(p("a.jpg"), p("c.jpg")).unwrap();
         plan.count_step_done();
         let path = plan.path().clone();
         plan.keep_on_disk();
@@ -4043,12 +3967,12 @@ mod tests {
     fn a_stick_pulled_out_while_names_left_are_looked_at_keeps_the_plan() {
         let dir = temp_dir();
         let (stick, plans) = (dir.join("stick"), dir.join("plans"));
-        std::fs::create_dir_all(&stick).unwrap();
+        fs::create_dir_all(&stick).unwrap();
         let p = |n: &str| stick.join(n);
         let pull_out_during_the_looks = || {
             let pulled = stick.clone();
             super::BEFORE_THE_NAMES.set(Some(Box::new(move || {
-                std::fs::rename(pulled.join("c.jpg"), pulled.join("c.jpg.away")).unwrap();
+                fs::rename(pulled.join("c.jpg"), pulled.join("c.jpg.away")).unwrap();
                 super::ON_ANOTHER_DEVICE.with_borrow_mut(|folders| folders.push(pulled));
             })));
         };
@@ -4058,12 +3982,12 @@ mod tests {
                 "the names were not looked at"
             );
             super::ON_ANOTHER_DEVICE.with_borrow_mut(Vec::clear);
-            std::fs::rename(p("c.jpg.away"), p("c.jpg")).unwrap();
+            fs::rename(p("c.jpg.away"), p("c.jpg")).unwrap();
         };
         let moves = vec![(p("a.jpg"), p("c.jpg"))];
-        std::fs::write(p("a.jpg"), "a").unwrap();
+        fs::write(p("a.jpg"), "a").unwrap();
         let mut plan = super::start_journal(&plans, &moves).unwrap();
-        std::fs::rename(p("a.jpg"), p("c.jpg")).unwrap();
+        fs::rename(p("a.jpg"), p("c.jpg")).unwrap();
         plan.count_step_done();
         let path = plan.path().clone();
         plan.keep_on_disk();
@@ -4084,7 +4008,7 @@ mod tests {
         put_back();
         assert!(found.is_empty(), "followed while pulled out");
         assert!(held.contains(&p("c.jpg")), "{held:?}");
-        assert_eq!(crate::files::file_io::take_saves_failed().len(), 1);
+        assert_eq!(file_io::take_saves_failed().len(), 1);
         let mut found = super::renames_done_in(&plans);
         assert_eq!(found[0].pairs(), moves);
         found.remove(0).remove_now();
@@ -4135,10 +4059,10 @@ mod tests {
             ),
         ];
         for (moves, done, photos, pairs, halves) in cases {
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).unwrap();
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
             for (n, text) in photos.iter().zip(["a", "b"]) {
-                std::fs::write(p(n), text).unwrap();
+                fs::write(p(n), text).unwrap();
             }
             let mut plan = super::start_journal(&plans, moves).unwrap();
             (0..done).for_each(|_| plan.count_step_done());
@@ -4162,7 +4086,7 @@ mod tests {
             assert_eq!(again.marks_when_begun().at_old_names, marks_now);
             again.remove_now();
             assert!(!path.exists());
-            assert_eq!(std::fs::read_to_string(p(photos[0])).unwrap(), "a");
+            assert_eq!(fs::read_to_string(p(photos[0])).unwrap(), "a");
         }
     }
 
@@ -4178,9 +4102,9 @@ mod tests {
         let moves = vec![(p("a.jpg"), p("c.jpg"))];
         let back = vec![(p("c.jpg"), p("a.jpg"))];
         for (then, again) in [((0, 0), back.clone()), ((1, 0), Vec::new())] {
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).unwrap();
-            std::fs::write(p("c.jpg"), "a").unwrap();
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(p("c.jpg"), "a").unwrap();
             let marks = super::MarksWhenBegun {
                 at_old_names: super::MarksAtOldNames::from([(p("a.jpg"), (0, 2))]),
                 at_new_names: super::MarksAtNewNames::from([(p("c.jpg"), then)]),
@@ -4206,7 +4130,7 @@ mod tests {
             assert!(again_found.marks_when_begun().at_old_names.is_empty());
             again_found.remove_now();
             assert!(!path.exists());
-            assert_eq!(std::fs::read_to_string(p("a.jpg")).unwrap(), "a");
+            assert_eq!(fs::read_to_string(p("a.jpg")).unwrap(), "a");
         }
     }
 
@@ -4217,11 +4141,11 @@ mod tests {
     fn a_start_keeps_a_photo_whose_sidecar_cannot_go_back() {
         let dir = temp_dir();
         let p = |n: &str| dir.join(n);
-        let text = |n: &str| std::fs::read_to_string(p(n)).ok();
-        std::fs::write(p("c.jpg"), "a").unwrap();
-        std::fs::write(p("c.jpg.xmp"), "keywords").unwrap();
+        let text = |n: &str| fs::read_to_string(p(n)).ok();
+        fs::write(p("c.jpg"), "a").unwrap();
+        fs::write(p("c.jpg.xmp"), "keywords").unwrap();
         // Another file at the sidecar's old name, where it cannot go.
-        std::fs::write(p("a.jpg.xmp"), "another's").unwrap();
+        fs::write(p("a.jpg.xmp"), "another's").unwrap();
         let renamed = [(p("a.jpg"), p("c.jpg"))];
         let mut plan = super::start_journal(&dir.join("plans"), &renamed).unwrap();
         plan.count_step_done();
@@ -4247,7 +4171,7 @@ mod tests {
         let dir = temp_dir();
         let plans = dir.join("plans");
         let p = |n: &str| dir.join(n);
-        let text = |n: &str| std::fs::read_to_string(p(n)).ok();
+        let text = |n: &str| fs::read_to_string(p(n)).ok();
         // Cut short with `done` steps counted.
         let cut_short = |moves: &[(PathBuf, PathBuf)], done: usize| {
             let mut plan = super::start_journal(&plans, moves).unwrap();
@@ -4264,10 +4188,10 @@ mod tests {
             // finishes the renames.
             (false, "a.jpg.xmp", "c.jpg", "c.jpg.xmp"),
         ] {
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).unwrap();
-            std::fs::write(p(photo_at), "a").unwrap();
-            std::fs::write(p(sidecar_at), "keywords").unwrap();
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(p(photo_at), "a").unwrap();
+            fs::write(p(sidecar_at), "keywords").unwrap();
             let plan = cut_short(&renamed, 1);
             assert_eq!(
                 super::repaired(&plan, &renamed, Some(1), undo).map(|(_, left)| left),
@@ -4282,10 +4206,10 @@ mod tests {
         }
         // The same undo cut short, and the user leaves the names as they are: the sidecar goes to
         // the name the photo is left at, before the plan goes.
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(p("c.jpg"), "a").unwrap();
-        std::fs::write(p("a.jpg.xmp"), "keywords").unwrap();
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(p("c.jpg"), "a").unwrap();
+        fs::write(p("a.jpg.xmp"), "keywords").unwrap();
         let plan = cut_short(&renamed, 1);
         assert!(
             super::left_as_they_are(&super::CutShort::in_a_test(&plan, &renamed, Some(1))).is_ok()
@@ -4295,8 +4219,8 @@ mod tests {
         assert_eq!(text("a.jpg.xmp"), None);
         // A swap whose undo in the window was cut short with the sidecar of a.jpg's photo, which
         // was at b.jpg, under the hidden name between. Both photos are back.
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
         let hidden = |k: usize| format!("{}x-{k}", super::HIDDEN_NAME);
         let swap = [
             (p("a.jpg"), p(&hidden(0))),
@@ -4304,9 +4228,9 @@ mod tests {
             (p(&hidden(0)), p("b.jpg")),
             (p(&hidden(1)), p("a.jpg")),
         ];
-        std::fs::write(p("a.jpg"), "a").unwrap();
-        std::fs::write(p("b.jpg"), "b").unwrap();
-        std::fs::write(p(&format!("{}.xmp", hidden(0))), "a's").unwrap();
+        fs::write(p("a.jpg"), "a").unwrap();
+        fs::write(p("b.jpg"), "b").unwrap();
+        fs::write(p(&format!("{}.xmp", hidden(0))), "a's").unwrap();
         let plan = cut_short(&swap, 0);
         assert_eq!(
             super::repaired(&plan, &swap, Some(0), true).map(|(_, left)| left),
@@ -4315,7 +4239,7 @@ mod tests {
         assert_eq!(text("a.jpg.xmp").as_deref(), Some("a's"));
         assert_eq!(text("b.jpg.xmp"), None);
         assert_eq!(
-            std::fs::read_dir(&dir).unwrap().count(),
+            fs::read_dir(&dir).unwrap().count(),
             4,
             "a, b, a's sidecar and plans/"
         );
@@ -4327,19 +4251,19 @@ mod tests {
     fn undoes_the_steps_done() {
         let dir = temp_dir();
         let p = |n: &str| dir.join(n);
-        std::fs::write(p("a"), "a").unwrap();
-        std::fs::write(p("b"), "b").unwrap();
+        fs::write(p("a"), "a").unwrap();
+        fs::write(p("b"), "b").unwrap();
         let moves = vec![(p("a"), p(".t0")), (p("b"), p(".t1")), (p(".t0"), p("b"))];
         assert_eq!(super::finish(&moves, 0), (3, 0));
         assert!(!p("a").exists() && p(".t1").exists());
-        assert_eq!(std::fs::read_to_string(p("b")).unwrap(), "a");
+        assert_eq!(fs::read_to_string(p("b")).unwrap(), "a");
         assert_eq!(super::undo(&moves, 3), (3, 0));
-        assert_eq!(std::fs::read_to_string(p("a")).unwrap(), "a");
-        assert_eq!(std::fs::read_to_string(p("b")).unwrap(), "b");
+        assert_eq!(fs::read_to_string(p("a")).unwrap(), "a");
+        assert_eq!(fs::read_to_string(p("b")).unwrap(), "b");
         // Two are done, and one of them is put back by hand, so only the other is undone.
-        std::fs::rename(p("a"), p(".t0")).unwrap();
-        std::fs::rename(p("b"), p(".t1")).unwrap();
-        std::fs::rename(p(".t1"), p("b")).unwrap();
+        fs::rename(p("a"), p(".t0")).unwrap();
+        fs::rename(p("b"), p(".t1")).unwrap();
+        fs::rename(p(".t1"), p("b")).unwrap();
         assert_eq!(super::undo(&moves, 2), (1, 0));
         assert!(p("a").exists() && p("b").exists() && !p(".t0").exists());
     }
@@ -4373,23 +4297,23 @@ mod tests {
                         continue;
                     }
                     for undo in [false, true] {
-                        let _ = std::fs::remove_dir_all(&dir);
-                        std::fs::create_dir_all(&dir).unwrap();
+                        let _ = fs::remove_dir_all(&dir);
+                        fs::create_dir_all(&dir).unwrap();
                         for (k, f) in from.iter().enumerate() {
                             write_with_time(&p(f), f, k);
                         }
                         let mut plan = super::start_journal(&plans, &moves).unwrap();
                         for (a, b) in &moves[..cut] {
-                            std::fs::rename(a, b).unwrap();
+                            fs::rename(a, b).unwrap();
                             plan.count_step_done();
                         }
                         if half {
-                            std::fs::hard_link(&moves[cut].0, &moves[cut].1).unwrap();
+                            fs::hard_link(&moves[cut].0, &moves[cut].1).unwrap();
                         }
                         // As after a crash, the plan is on disk and no longer locked.
-                        let bytes = std::fs::read(plan.path()).unwrap();
+                        let bytes = fs::read(plan.path()).unwrap();
                         drop(plan);
-                        std::fs::write(plans.join("crashed"), bytes).unwrap();
+                        fs::write(plans.join("crashed"), bytes).unwrap();
                         let [(path, read, done)] = &super::cut_short_parts(&plans)[..] else {
                             panic!("one plan");
                         };
@@ -4400,9 +4324,9 @@ mod tests {
                         assert!(!path.exists(), "{case}");
                         let names = if undo { from } else { to };
                         for (f, n) in from.iter().zip(names) {
-                            assert_eq!(std::fs::read_to_string(p(n)).unwrap(), *f, "{case}");
+                            assert_eq!(fs::read_to_string(p(n)).unwrap(), *f, "{case}");
                         }
-                        let mut there: Vec<String> = (std::fs::read_dir(&dir).unwrap())
+                        let mut there: Vec<String> = (fs::read_dir(&dir).unwrap())
                             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
                             .filter(|n| n != "plans")
                             .collect();
@@ -4430,9 +4354,9 @@ mod tests {
     /// get the same time, and the repair's check of each file by its size and time then passes also
     /// on the wrong file.
     fn write_with_time(path: &Path, text: &str, k: usize) {
-        std::fs::write(path, text).unwrap();
+        fs::write(path, text).unwrap();
         let time = UNIX_EPOCH + Duration::from_secs(1_700_000_000 + k as u64);
-        let file = std::fs::File::options().write(true).open(path).unwrap();
+        let file = fs::File::options().write(true).open(path).unwrap();
         file.set_modified(time).unwrap();
     }
 
@@ -4448,21 +4372,21 @@ mod tests {
         case: &str,
     ) {
         let plans = dir.join("plans");
-        let _ = std::fs::remove_dir_all(dir);
-        std::fs::create_dir_all(dir).unwrap();
+        let _ = fs::remove_dir_all(dir);
+        fs::create_dir_all(dir).unwrap();
         for (k, f) in from.iter().enumerate() {
             write_with_time(&dir.join(f), f, k);
         }
         let mut plan = super::start_journal(&plans, moves).unwrap();
         for (a, b) in &moves[..cut] {
-            std::fs::rename(a, b).unwrap();
+            fs::rename(a, b).unwrap();
         }
         for _ in 0..counted {
             plan.count_step_done();
         }
-        let bytes = std::fs::read(plan.path()).unwrap();
+        let bytes = fs::read(plan.path()).unwrap();
         drop(plan);
-        std::fs::write(plans.join("crashed"), bytes).unwrap();
+        fs::write(plans.join("crashed"), bytes).unwrap();
         let [(path, read, done)] = &super::cut_short_parts(&plans)[..] else {
             panic!("one plan");
         };
@@ -4480,10 +4404,10 @@ mod tests {
             assert!(!path.exists(), "{case}");
         }
         // Each photo is under a name it is meant to have, and none under a hidden one.
-        let mut there: Vec<(String, String)> = (std::fs::read_dir(dir).unwrap())
+        let mut there: Vec<(String, String)> = (fs::read_dir(dir).unwrap())
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
             .filter(|n| n != "plans")
-            .map(|n| (std::fs::read_to_string(dir.join(&n)).unwrap(), n))
+            .map(|n| (fs::read_to_string(dir.join(&n)).unwrap(), n))
             .collect();
         there.sort();
         assert!(
@@ -4497,7 +4421,7 @@ mod tests {
         }
         let names = if undo { from } else { to };
         for (f, n) in from.iter().zip(names) {
-            assert_eq!(std::fs::read_to_string(dir.join(n)).unwrap(), *f, "{case}");
+            assert_eq!(fs::read_to_string(dir.join(n)).unwrap(), *f, "{case}");
         }
     }
 
@@ -4506,12 +4430,12 @@ mod tests {
     fn a_plan_not_removed_is_told() {
         let dir = temp_dir();
         // A plan below a file, which no file system removes.
-        std::fs::write(dir.join("file"), "").unwrap();
-        let _ = crate::files::file_io::take_saves_failed();
+        fs::write(dir.join("file"), "").unwrap();
+        let _ = file_io::take_saves_failed();
         let sure = job_log::Sure::of(&Ok::<(), ()>(())).unwrap();
         let plan = super::JobLogPath::in_a_test(&dir.join("file").join("plan"));
         super::remove_plan(&plan, &[], sure);
-        let failed = crate::files::file_io::take_saves_failed();
+        let failed = file_io::take_saves_failed();
         assert!(
             failed.iter().any(|e| e.contains("Could not remove")),
             "{failed:?}"
@@ -4528,12 +4452,12 @@ mod tests {
         hide(&side, hidden);
         log.keep_for_a_later_start(a);
         log.remove_unless_kept();
-        crate::files::file_io::wait_for_queued_writes();
-        crate::files::file_io::wait_for_queued_writes();
+        file_io::wait_for_queued_writes();
+        file_io::wait_for_queued_writes();
     }
 
     fn logs_in(logs: &Path) -> usize {
-        let Ok(entries) = std::fs::read_dir(logs) else {
+        let Ok(entries) = fs::read_dir(logs) else {
             return 0;
         };
         entries.flatten().filter(|e| e.path().is_file()).count()
@@ -4554,10 +4478,10 @@ mod tests {
         let mut hidden_names = Vec::new();
         for photo in photos {
             let side = xmp::sidecar(photo);
-            let hidden = crate::files::file_io::tmp_path(&side);
+            let hidden = file_io::tmp_path(&side);
             // A sidecar that an earlier start gave back would take the name.
-            let _ = std::fs::remove_file(&side);
-            std::fs::write(&hidden, "hidden").unwrap();
+            let _ = fs::remove_file(&side);
+            fs::write(&hidden, "hidden").unwrap();
             log.note_aside(photo, &[(side, hidden.clone())]);
             if went.contains(photo) {
                 log.note_done(slice::from_ref(photo));
@@ -4575,18 +4499,18 @@ mod tests {
         let dir = contract_folder();
         let logs = dir.join("logs");
         let a = dir.join("a.png");
-        let hidden = crate::files::file_io::tmp_path(&xmp::sidecar(&a));
+        let hidden = file_io::tmp_path(&xmp::sidecar(&a));
         leave_a_kept_log(&logs, &a, &hidden, |side, hidden| {
-            std::fs::rename(side, hidden).unwrap();
+            fs::rename(side, hidden).unwrap();
         });
-        std::fs::rename(&a, dir.join("moved.png")).unwrap();
-        let _ = crate::files::file_io::take_saves_failed();
+        fs::rename(&a, dir.join("moved.png")).unwrap();
+        let _ = file_io::take_saves_failed();
         assert_eq!(start_counting(&logs), 1);
-        assert_eq!(std::fs::read_to_string(&hidden).unwrap(), "a");
-        let told = crate::files::file_io::take_saves_failed().join("\n");
+        assert_eq!(fs::read_to_string(&hidden).unwrap(), "a");
+        let told = file_io::take_saves_failed().join("\n");
         assert!(told.contains(&hidden.display().to_string()), "{told}");
         assert_eq!(start_counting(&logs), 0, "the kept log stayed");
-        assert!(crate::files::file_io::take_saves_failed().is_empty());
+        assert!(file_io::take_saves_failed().is_empty());
     }
 
     /// As a share that linked it and lost the answer of the unlink leaves it. The log goes. Risk:
@@ -4597,16 +4521,16 @@ mod tests {
         let logs = dir.join("logs");
         let a = dir.join("a.png");
         let side = xmp::sidecar(&a);
-        let hidden = crate::files::file_io::tmp_path(&side);
+        let hidden = file_io::tmp_path(&side);
         leave_a_kept_log(&logs, &a, &hidden, |side, hidden| {
-            std::fs::hard_link(side, hidden).unwrap();
+            fs::hard_link(side, hidden).unwrap();
         });
-        let _ = crate::files::file_io::take_saves_failed();
+        let _ = file_io::take_saves_failed();
         assert_eq!(start_counting(&logs), 1);
-        let told = crate::files::file_io::take_saves_failed();
+        let told = file_io::take_saves_failed();
         assert!(told.is_empty(), "{told:?}");
         assert!(!hidden.exists());
-        assert_eq!(std::fs::read_to_string(&side).unwrap(), "a");
+        assert_eq!(fs::read_to_string(&side).unwrap(), "a");
         assert_eq!(start_counting(&logs), 0, "the kept log stayed");
     }
 
@@ -4618,21 +4542,21 @@ mod tests {
         let logs = dir.join("logs");
         let a = dir.join("a.png");
         let side = xmp::sidecar(&a);
-        let hidden = crate::files::file_io::tmp_path(&side);
+        let hidden = file_io::tmp_path(&side);
         leave_a_kept_log(&logs, &a, &hidden, |side, hidden| {
-            std::fs::rename(side, hidden).unwrap();
+            fs::rename(side, hidden).unwrap();
         });
-        std::fs::write(&side, "another").unwrap();
-        let _ = crate::files::file_io::take_saves_failed();
+        fs::write(&side, "another").unwrap();
+        let _ = file_io::take_saves_failed();
         assert_eq!(start_counting(&logs), 1);
-        let told = crate::files::file_io::take_saves_failed().join("\n");
+        let told = file_io::take_saves_failed().join("\n");
         assert!(told.contains(&hidden.display().to_string()), "{told}");
         assert!(told.contains(&side.display().to_string()), "{told}");
         assert_eq!(start_counting(&logs), 0, "the kept log stayed");
-        let told = crate::files::file_io::take_saves_failed();
+        let told = file_io::take_saves_failed();
         assert!(told.is_empty(), "told again: {told:?}");
-        assert_eq!(std::fs::read_to_string(&hidden).unwrap(), "a");
-        assert_eq!(std::fs::read_to_string(&side).unwrap(), "another");
+        assert_eq!(fs::read_to_string(&hidden).unwrap(), "a");
+        assert_eq!(fs::read_to_string(&side).unwrap(), "another");
     }
 
     /// Of a Delete for good of the photo `a` that Glimt was killed during, after it put the photo's
@@ -4641,7 +4565,7 @@ mod tests {
         let side = xmp::sidecar(a);
         let mut log = super::delete_log_in(logs);
         log.note_aside(a, &[(side.clone(), hidden.to_path_buf())]);
-        std::fs::rename(&side, hidden).unwrap();
+        fs::rename(&side, hidden).unwrap();
         drop(log);
     }
 
@@ -4654,20 +4578,20 @@ mod tests {
         new_names::test_mount(&dir, Some("ext4"));
         let logs = dir.join("logs");
         let (card, card_a) = (dir.join("card"), dir.join("card-a"));
-        std::fs::create_dir(&card).unwrap();
+        fs::create_dir(&card).unwrap();
         let a = card.join("a.png");
         let hidden = leave_hidden_sidecars(&logs, slice::from_ref(&a), slice::from_ref(&a));
         // Card A comes out, and card B, with a file at a.png's hidden name, is mounted at the same
         // path.
-        std::fs::rename(&card, &card_a).unwrap();
-        std::fs::create_dir(&card).unwrap();
-        std::fs::write(&hidden[0], "card B's").unwrap();
+        fs::rename(&card, &card_a).unwrap();
+        fs::create_dir(&card).unwrap();
+        fs::write(&hidden[0], "card B's").unwrap();
         assert_eq!(start_counting(&logs), 1);
-        assert_eq!(std::fs::read_to_string(&hidden[0]).unwrap(), "card B's");
+        assert_eq!(fs::read_to_string(&hidden[0]).unwrap(), "card B's");
         assert_eq!(logs_in(&logs), 1, "the log did not stay for card A");
         // Card A is back.
-        std::fs::remove_dir_all(&card).unwrap();
-        std::fs::rename(&card_a, &card).unwrap();
+        fs::remove_dir_all(&card).unwrap();
+        fs::rename(&card_a, &card).unwrap();
         assert_eq!(start_counting(&logs), 1);
         assert!(!hidden[0].exists(), "the hidden sidecar of a.png stayed");
         assert_eq!(logs_in(&logs), 0);
@@ -4681,13 +4605,13 @@ mod tests {
         let dir = contract_folder();
         let logs = dir.join("logs");
         let a = dir.join("a.png");
-        let hidden = crate::files::file_io::tmp_path(&xmp::sidecar(&a));
+        let hidden = file_io::tmp_path(&xmp::sidecar(&a));
         leave_a_killed_log(&logs, &a, &hidden);
-        std::fs::write(&a, "turned, of another size").unwrap();
-        let _ = crate::files::file_io::take_saves_failed();
+        fs::write(&a, "turned, of another size").unwrap();
+        let _ = file_io::take_saves_failed();
         assert_eq!(start_counting(&logs), 1);
-        assert_eq!(std::fs::read_to_string(&hidden).unwrap(), "a");
-        let told = crate::files::file_io::take_saves_failed().join("\n");
+        assert_eq!(fs::read_to_string(&hidden).unwrap(), "a");
+        let told = file_io::take_saves_failed().join("\n");
         assert!(told.contains(&hidden.display().to_string()), "{told}");
         assert_eq!(start_counting(&logs), 0);
     }
@@ -4700,7 +4624,7 @@ mod tests {
         let logs = dir.join("logs");
         let a = dir.join("a.png");
         let side = xmp::sidecar(&a);
-        let hidden = crate::files::file_io::tmp_path(&side);
+        let hidden = file_io::tmp_path(&side);
         leave_a_killed_log(&logs, &a, &hidden);
         let share = SimulatedShare::over(&dir);
         share.fails(&hidden, libc::EIO);
@@ -4708,7 +4632,7 @@ mod tests {
         drop(share);
         assert_eq!(found, 1);
         assert_eq!(start_counting(&logs), 1, "the log went");
-        assert_eq!(std::fs::read_to_string(&side).unwrap(), "a");
+        assert_eq!(fs::read_to_string(&side).unwrap(), "a");
     }
 
     /// By a disk mounted read-only, say. The log goes. Risk: every start tells the same failure
@@ -4718,21 +4642,21 @@ mod tests {
         let dir = contract_folder();
         let logs = dir.join("logs");
         let a = dir.join("a.png");
-        let hidden = crate::files::file_io::tmp_path(&xmp::sidecar(&a));
+        let hidden = file_io::tmp_path(&xmp::sidecar(&a));
         leave_a_kept_log(&logs, &a, &hidden, |side, hidden| {
-            std::fs::rename(side, hidden).unwrap();
+            fs::rename(side, hidden).unwrap();
         });
         // The link at the sidecar's name is made, and the unlink of the hidden one refused.
         let share = SimulatedShare::over(&dir);
         share.cannot_rename_in_one_step();
         share.unlink_fails(&hidden, libc::EACCES);
-        let _ = crate::files::file_io::take_saves_failed();
+        let _ = file_io::take_saves_failed();
         let found = start_counting(&logs);
         drop(share);
         assert_eq!(found, 1);
-        let told = crate::files::file_io::take_saves_failed().join("\n");
+        let told = file_io::take_saves_failed().join("\n");
         assert!(told.contains(&hidden.display().to_string()), "{told}");
-        assert_eq!(std::fs::read_to_string(&hidden).unwrap(), "a");
+        assert_eq!(fs::read_to_string(&hidden).unwrap(), "a");
         assert_eq!(start_counting(&logs), 0, "the log stayed to tell it again");
     }
 
@@ -4744,19 +4668,19 @@ mod tests {
         let dir = temp_dir();
         let (trash, x) = (dir.join("trash"), dir.join("x"));
         for d in [trash.join("files"), trash.join("info"), x.clone()] {
-            std::fs::create_dir_all(d).unwrap();
+            fs::create_dir_all(d).unwrap();
         }
         let now = std::time::SystemTime::now();
         let secs = now.duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
         let date = crate::support::format::local_time(secs).replacen(' ', "T", 1);
         let (in_trash, a) = (trash.join("files/a.jpg"), x.join("a.jpg"));
         let info = trash.join("info/a.jpg.trashinfo");
-        std::fs::write(&in_trash, "a").unwrap();
+        fs::write(&in_trash, "a").unwrap();
         let text = format!("[Trash Info]\nPath={}\nDeletionDate={date}\n", a.display());
-        std::fs::write(&info, text).unwrap();
-        let fingerprint = crate::files::file_io::fingerprint(&in_trash).unwrap();
+        fs::write(&info, text).unwrap();
+        let fingerprint = file_io::fingerprint(&in_trash).unwrap();
         // The first Undo's rename was done, and its answer lost.
-        std::fs::rename(&in_trash, &a).unwrap();
+        fs::rename(&in_trash, &a).unwrap();
         let trash_move = trash::TrashMove {
             out_without_answer: [(a.clone(), fingerprint)].into(),
             files: vec![a.clone()],
@@ -4769,7 +4693,7 @@ mod tests {
         let dirs = |_: &Path| vec![(trash.clone(), "/".into(), None)];
         let trash::Restored { back, error, .. } = trash::restore(&trash_move, dirs);
         assert_eq!((back, error), (vec![a], None));
-        assert!(crate::files::file_io::is_surely_gone(&info));
+        assert!(file_io::is_surely_gone(&info));
     }
 
     /// Glimt 0.123 and older wrote it for a rename in one step, so there is nothing left to do, and
@@ -4780,7 +4704,7 @@ mod tests {
         use super::Record;
         let dir = contract_folder();
         let (old, new, jobs) = (dir.join("old"), dir.join("new"), dir.join("jobs"));
-        std::fs::create_dir_all(&old).unwrap();
+        fs::create_dir_all(&old).unwrap();
         for is_renamed in [false, true] {
             let tree = Record::Tree {
                 from: old.clone(),
@@ -4792,10 +4716,10 @@ mod tests {
                 .collect();
             drop(super::JobLog::start_new(&jobs, "rename-folder", &folders).unwrap());
             if is_renamed {
-                std::fs::rename(&old, &new).unwrap();
+                fs::rename(&old, &new).unwrap();
             }
             super::start_on(&jobs);
-            assert_eq!(std::fs::read_dir(&jobs).unwrap().count(), 0, "{is_renamed}");
+            assert_eq!(fs::read_dir(&jobs).unwrap().count(), 0, "{is_renamed}");
             assert!(if is_renamed { &new } else { &old }.is_dir());
         }
     }
@@ -4811,32 +4735,32 @@ mod tests {
         let (nas, jobs, away) = (dir.join("nas"), dir.join("jobs"), dir.join("away"));
         let (album, renamed) = (nas.join("album"), nas.join("Album"));
         let hidden = nas.join(format!("{}t-folder", super::HIDDEN_NAME));
-        std::fs::create_dir_all(&album).unwrap();
-        std::fs::create_dir(&away).unwrap();
-        std::fs::write(album.join("a.jpg"), "a").unwrap();
+        fs::create_dir_all(&album).unwrap();
+        fs::create_dir(&away).unwrap();
+        fs::write(album.join("a.jpg"), "a").unwrap();
         drop(super::start_folder_log(&jobs, &album, &renamed, &hidden).unwrap());
-        std::fs::rename(&album, &hidden).unwrap();
+        fs::rename(&album, &hidden).unwrap();
         // The share is not mounted: nas is an empty folder on another device, and the folder at the
         // hidden name is on the share.
-        std::fs::rename(&hidden, away.join("share")).unwrap();
+        fs::rename(&hidden, away.join("share")).unwrap();
         super::ON_ANOTHER_DEVICE.with_borrow_mut(|folders| folders.push(nas.clone()));
-        let _ = crate::files::file_io::take_saves_failed();
+        let _ = file_io::take_saves_failed();
         let kept = super::start_on(&jobs);
         super::ON_ANOTHER_DEVICE.with_borrow_mut(Vec::clear);
         assert_eq!(
-            std::fs::read_dir(&jobs).unwrap().count(),
+            fs::read_dir(&jobs).unwrap().count(),
             1,
             "the hidden name was taken for free"
         );
         // Its names are not held for the rest of the session.
         assert!(kept.is_empty(), "{kept:?}");
-        assert_eq!(crate::files::file_io::take_saves_failed().len(), 1);
+        assert_eq!(file_io::take_saves_failed().len(), 1);
         // The share is back.
-        std::fs::rename(away.join("share"), &hidden).unwrap();
+        fs::rename(away.join("share"), &hidden).unwrap();
         super::start_on(&jobs);
-        assert_eq!(std::fs::read_dir(&jobs).unwrap().count(), 0);
-        assert_eq!(std::fs::read(renamed.join("a.jpg")).unwrap(), b"a");
-        assert!(crate::files::file_io::is_surely_gone(&hidden));
+        assert_eq!(fs::read_dir(&jobs).unwrap().count(), 0);
+        assert_eq!(fs::read(renamed.join("a.jpg")).unwrap(), b"a");
+        assert!(file_io::is_surely_gone(&hidden));
     }
 
     /// Its stick is not mounted when the user asks to put it right. Risk: each name there is not
@@ -4847,16 +4771,16 @@ mod tests {
         let dir = contract_folder();
         let (stick, jobs, away) = (dir.join("stick"), dir.join("jobs"), dir.join("away"));
         let (a, b) = (stick.join("a.jpg"), stick.join("b.jpg"));
-        std::fs::create_dir_all(&stick).unwrap();
-        std::fs::create_dir(&away).unwrap();
-        std::fs::write(&a, "a").unwrap();
+        fs::create_dir_all(&stick).unwrap();
+        fs::create_dir(&away).unwrap();
+        fs::write(&a, "a").unwrap();
         let moves = vec![(a.clone(), b.clone())];
         let journal = super::start_journal(&jobs, &moves).unwrap();
         let plan = journal.path().clone();
-        std::fs::rename(&a, &b).unwrap();
+        fs::rename(&a, &b).unwrap();
         journal.keep_on_disk();
         // The stick is not mounted: its mount point is an empty folder on another device.
-        std::fs::rename(&b, away.join("b.jpg")).unwrap();
+        fs::rename(&b, away.join("b.jpg")).unwrap();
         super::ON_ANOTHER_DEVICE.with_borrow_mut(|folders| folders.push(stick.clone()));
         let found = super::cut_short_parts(&jobs);
         let repaired = super::repaired(&plan, &found[0].1, found[0].2, false);
@@ -4883,7 +4807,7 @@ mod tests {
     fn fat_card() -> (TempDir, PathBuf, PathBuf) {
         let dir = temp_dir();
         let (card, logs) = (dir.join("card"), dir.join("logs"));
-        std::fs::create_dir_all(&card).unwrap();
+        fs::create_dir_all(&card).unwrap();
         new_names::test_mount(&card, Some("vfat"));
         (dir, card, logs)
     }
@@ -4911,7 +4835,7 @@ mod tests {
             "a hidden sidecar stayed"
         );
         assert!(!xmp::sidecar(a).exists(), "a's sidecar came back");
-        let side = std::fs::read_to_string(xmp::sidecar(b));
+        let side = fs::read_to_string(xmp::sidecar(b));
         assert_eq!(side.ok().as_deref(), Some("hidden"), "b's sidecar went");
     }
 
@@ -4919,7 +4843,7 @@ mod tests {
         card_volume(card, None);
         card_medium(card, None);
         new_names::test_mount(card, None);
-        std::fs::remove_dir_all(dir).unwrap();
+        fs::remove_dir_all(dir).unwrap();
     }
 
     /// Its folder has no lasting inode. The start deletes the hidden sidecar of the photo that went
@@ -4930,7 +4854,7 @@ mod tests {
     fn a_killed_delete_on_a_fat_card_is_told_from_another_card_by_its_volume() {
         let (dir, card, logs) = fat_card();
         let (a, b) = (card.join("a.png"), card.join("b.png"));
-        std::fs::write(&b, "b").unwrap();
+        fs::write(&b, "b").unwrap();
         card_volume(&card, Some("1111-AAAA"));
         let hidden = leave_hidden_sidecars(&logs, &[a.clone(), b.clone()], slice::from_ref(&a));
         for volume in [Some("2222-BBBB"), None] {
@@ -4954,14 +4878,14 @@ mod tests {
     fn a_card_pulled_out_while_a_start_looks_at_its_names_keeps_the_log() {
         let (dir, card, logs) = fat_card();
         let (a, b) = (card.join("a.png"), card.join("b.png"));
-        std::fs::write(&a, "a").unwrap();
-        std::fs::write(&b, "b").unwrap();
+        fs::write(&a, "a").unwrap();
+        fs::write(&b, "b").unwrap();
         card_volume(&card, Some("1111-AAAA"));
         let hidden = leave_hidden_sidecars(&logs, &[a.clone(), b.clone()], &[a.clone(), b.clone()]);
         let pulled = card.clone();
         super::BEFORE_THE_NAMES.set(Some(Box::new(move || {
-            std::fs::remove_file(pulled.join("a.png")).unwrap();
-            std::fs::remove_file(pulled.join("b.png")).unwrap();
+            fs::remove_file(pulled.join("a.png")).unwrap();
+            fs::remove_file(pulled.join("b.png")).unwrap();
             card_volume(&pulled, None);
             super::ON_ANOTHER_DEVICE.with_borrow_mut(|moved| moved.push(pulled));
         })));
@@ -4970,26 +4894,26 @@ mod tests {
         assert!(hidden.iter().all(|h| h.exists()), "a hidden sidecar went");
         assert_eq!(found, 1);
         assert_eq!(logs_in(&logs), 1, "the log was removed");
-        std::fs::remove_dir_all(&logs).unwrap();
+        fs::remove_dir_all(&logs).unwrap();
         // A Rename Folder to another case of its name, killed with the folder at its hidden name on
         // the card, and the card pulled out after the first look at its folder: the hidden name,
         // then not there, is not taken for free.
         let (album, hidden) = (card.join("album"), card.join(".glimt-rename-t-folder"));
-        std::fs::create_dir(&album).unwrap();
+        fs::create_dir(&album).unwrap();
         card_volume(&card, Some("1111-AAAA"));
         drop(super::start_folder_log(&logs, &album, &card.join("Album"), &hidden).unwrap());
-        std::fs::rename(&album, &hidden).unwrap();
+        fs::rename(&album, &hidden).unwrap();
         let (pulled, away) = (card.clone(), dir.join("pulled"));
         super::BEFORE_THE_NAMES.set(Some(Box::new(move || {
-            std::fs::rename(pulled.join(".glimt-rename-t-folder"), away).unwrap();
+            fs::rename(pulled.join(".glimt-rename-t-folder"), away).unwrap();
             card_volume(&pulled, None);
             super::ON_ANOTHER_DEVICE.with_borrow_mut(|moved| moved.push(pulled));
         })));
-        let _ = crate::files::file_io::take_saves_failed();
+        let _ = file_io::take_saves_failed();
         super::start_on(&logs);
         super::ON_ANOTHER_DEVICE.with_borrow_mut(Vec::clear);
         assert_eq!(
-            std::fs::read_dir(&logs).unwrap().count(),
+            fs::read_dir(&logs).unwrap().count(),
             1,
             "the hidden name was taken for free"
         );
@@ -5039,7 +4963,7 @@ mod tests {
             let (dir, card, logs) = fat_card();
             new_names::test_mount(&card, Some(file_system));
             let (a, b) = (card.join("a.png"), card.join("b.png"));
-            std::fs::write(&b, "b").unwrap();
+            fs::write(&b, "b").unwrap();
             card_volume(&card, Some("1111-AAAA"));
             let hidden = leave_hidden_sidecars(&logs, &[a.clone(), b.clone()], slice::from_ref(&a));
             card_volume(&card, Some("2222-BBBB"));
@@ -5063,11 +4987,11 @@ mod tests {
     fn a_folder_gone_from_a_fat_card_is_told_from_another_card_by_its_volume() {
         let (dir, card, logs) = fat_card();
         let sub = card.join("sub");
-        std::fs::create_dir(&sub).unwrap();
+        fs::create_dir(&sub).unwrap();
         let a = sub.join("a.png");
         card_volume(&card, Some("1111-AAAA"));
         leave_hidden_sidecars(&logs, slice::from_ref(&a), slice::from_ref(&a));
-        std::fs::remove_dir_all(&sub).unwrap();
+        fs::remove_dir_all(&sub).unwrap();
         card_volume(&card, Some("2222-BBBB"));
         assert_eq!(start_counting(&logs), 1);
         assert_eq!(
@@ -5092,9 +5016,9 @@ mod tests {
         let hidden =
             leave_hidden_sidecars(&logs, slice::from_ref(&deleted), slice::from_ref(&deleted));
         card_volume(&card, None);
-        std::fs::write(&deleted, "another card's").unwrap();
+        fs::write(&deleted, "another card's").unwrap();
         assert_eq!(start_counting(&logs), 1);
-        std::fs::remove_file(&deleted).unwrap();
+        fs::remove_file(&deleted).unwrap();
         card_volume(&card, Some("1111-AAAA"));
         let found = start_counting(&logs);
         assert!(
@@ -5113,20 +5037,20 @@ mod tests {
         let (dir, card, logs) = fat_card();
         let (album, renamed) = (card.join("album"), card.join("Album"));
         let (hidden, away) = (card.join(".glimt-rename-t-folder"), dir.join("other-card"));
-        std::fs::create_dir(&album).unwrap();
+        fs::create_dir(&album).unwrap();
         card_volume(&card, Some("1111-AAAA"));
         drop(super::start_folder_log(&logs, &album, &renamed, &hidden).unwrap());
-        std::fs::rename(&album, &hidden).unwrap();
-        std::fs::rename(&hidden, &away).unwrap();
+        fs::rename(&album, &hidden).unwrap();
+        fs::rename(&hidden, &away).unwrap();
         card_volume(&card, Some("2222-BBBB"));
-        let _ = crate::files::file_io::take_saves_failed();
+        let _ = file_io::take_saves_failed();
         super::start_on(&logs);
-        assert_eq!(std::fs::read_dir(&logs).unwrap().count(), 1);
-        std::fs::rename(&away, &hidden).unwrap();
+        assert_eq!(fs::read_dir(&logs).unwrap().count(), 1);
+        fs::rename(&away, &hidden).unwrap();
         card_volume(&card, Some("1111-AAAA"));
         super::start_on(&logs);
-        assert_eq!(std::fs::read_dir(&logs).unwrap().count(), 0);
-        assert!(renamed.is_dir() && crate::files::file_io::is_surely_gone(&hidden));
+        assert_eq!(fs::read_dir(&logs).unwrap().count(), 0);
+        assert!(renamed.is_dir() && file_io::is_surely_gone(&hidden));
         remove_fat_card(&dir, &card);
     }
 
@@ -5138,15 +5062,15 @@ mod tests {
     fn a_block_device_number_alone_tells_no_card_from_another() {
         let (dir, card, logs) = fat_card();
         let (sub, b) = (card.join("sub"), card.join("b.png"));
-        std::fs::create_dir(&sub).unwrap();
-        std::fs::write(&b, "b").unwrap();
+        fs::create_dir(&sub).unwrap();
+        fs::write(&b, "b").unwrap();
         let (a, c) = (card.join("a.png"), sub.join("c.png"));
         let hidden = leave_hidden_sidecars(
             &logs,
             &[a.clone(), b.clone(), c.clone()],
             &[a.clone(), b.clone(), c.clone()],
         );
-        std::fs::remove_dir_all(&sub).unwrap();
+        fs::remove_dir_all(&sub).unwrap();
         super::ON_A_BLOCK_DEVICE.with_borrow_mut(|on| on.push(card.clone()));
         let found = start_counting(&logs);
         super::ON_A_BLOCK_DEVICE.with_borrow_mut(Vec::clear);
@@ -5163,7 +5087,7 @@ mod tests {
         );
         let side = xmp::sidecar(&b);
         assert_eq!(
-            std::fs::read_to_string(side).unwrap(),
+            fs::read_to_string(side).unwrap(),
             "hidden",
             "b.png's sidecar"
         );
@@ -5182,15 +5106,15 @@ mod tests {
         card_medium(&card, Some("b007:7"));
         let (sub, album) = (card.join("sub"), card.join("album"));
         for folder in [&sub, &album] {
-            std::fs::create_dir(folder).unwrap();
+            fs::create_dir(folder).unwrap();
         }
         let (b, c) = (card.join("b.png"), sub.join("c.png"));
         let sidecars =
             leave_hidden_sidecars(&logs, &[b.clone(), c.clone()], &[b.clone(), c.clone()]);
         let (renamed, hidden) = (card.join("Album"), card.join(".glimt-rename-t-folder"));
         drop(super::start_folder_log(&logs, &album, &renamed, &hidden).unwrap());
-        std::fs::remove_dir_all(&sub).unwrap();
-        std::fs::rename(&album, &renamed).unwrap();
+        fs::remove_dir_all(&sub).unwrap();
+        fs::rename(&album, &renamed).unwrap();
         super::ON_A_BLOCK_DEVICE.with_borrow_mut(|on| on.push(card.clone()));
         super::VOLUMES_UNREADABLE.set(true);
         let deletes = start_counting(&logs);
@@ -5201,7 +5125,7 @@ mod tests {
             "a hidden sidecar stayed"
         );
         assert_eq!(deletes, 2);
-        assert_eq!(std::fs::read_dir(&logs).unwrap().count(), 0, "a log stayed");
+        assert_eq!(fs::read_dir(&logs).unwrap().count(), 0, "a log stayed");
         remove_fat_card(&dir, &card);
     }
 
@@ -5213,7 +5137,7 @@ mod tests {
     fn a_killed_delete_on_a_fat_card_is_told_by_its_medium_where_no_volume_can_be_read() {
         let (dir, card, logs) = fat_card();
         let (a, b) = (card.join("a.png"), card.join("b.png"));
-        std::fs::write(&b, "b").unwrap();
+        fs::write(&b, "b").unwrap();
         super::ON_A_BLOCK_DEVICE.with_borrow_mut(|on| on.push(card.clone()));
         for volume_at_the_job in [None, Some("1111-AAAA")] {
             card_volume(&card, volume_at_the_job);
@@ -5245,7 +5169,7 @@ mod tests {
     fn a_killed_delete_on_a_fat_card_read_in_a_new_boot_is_told_by_its_device() {
         let (dir, card, logs) = fat_card();
         let (a, b) = (card.join("a.png"), card.join("b.png"));
-        std::fs::write(&b, "b").unwrap();
+        fs::write(&b, "b").unwrap();
         super::ON_A_BLOCK_DEVICE.with_borrow_mut(|on| on.push(card.clone()));
         for (volume_at_the_job, medium_at_the_job, medium_now) in [
             (None, Some("0ld-b007:1"), Some("b007:1")),
@@ -5284,7 +5208,7 @@ mod tests {
         for _ in 0..2 {
             leave_hidden_sidecars(&logs, &[a.clone(), c.clone()], &[a.clone(), c.clone()]);
         }
-        crate::files::file_io::take_saves_failed();
+        file_io::take_saves_failed();
         super::ON_A_BLOCK_DEVICE.with_borrow_mut(|on| on.push(card.clone()));
         let mut held = Vec::new();
         let (_, kept) = super::jobs_cut_short_holding_their_names(
@@ -5295,14 +5219,14 @@ mod tests {
         assert_eq!(logs_in(&logs), 2);
         assert!(held.is_empty(), "held while the start looked: {held:?}");
         assert!(kept.is_empty(), "held after the start: {kept:?}");
-        let told = crate::files::file_io::take_saves_failed();
+        let told = file_io::take_saves_failed();
         assert_eq!(told.len(), 1, "{told:?}");
         assert!(told[0].contains("could not finish"), "{told:?}");
         let (_, kept) =
             super::jobs_cut_short_holding_their_names(&super::JobsFolder::in_a_test(&logs), |_| {});
         assert!(kept.is_empty());
         assert_eq!(logs_in(&logs), 0);
-        let told = crate::files::file_io::take_saves_failed();
+        let told = file_io::take_saves_failed();
         assert!(told.is_empty(), "{told:?}");
         remove_fat_card(&dir, &card);
     }
@@ -5314,7 +5238,7 @@ mod tests {
     fn a_card_swapped_during_a_start_is_not_taken_for_the_one_noted() {
         use std::os::unix::fs::MetadataExt;
         let (dir, card, _) = fat_card();
-        let device = std::fs::metadata(&card).unwrap().dev();
+        let device = fs::metadata(&card).unwrap().dev();
         let records = [
             super::Record::Folder {
                 path: card.clone(),
@@ -5358,7 +5282,7 @@ mod tests {
     fn another_medium_in_the_same_boot_is_not_taken_for_the_one_noted() {
         let (dir, card, logs) = fat_card();
         let (a, b) = (card.join("a.png"), card.join("b.png"));
-        std::fs::write(&b, "b").unwrap();
+        fs::write(&b, "b").unwrap();
         super::ON_A_BLOCK_DEVICE.with_borrow_mut(|on| on.push(card.clone()));
         for (kind, volume) in [("vfat", Some("1111-AAAA")), ("ext4", None)] {
             new_names::test_mount(&card, Some(kind));
@@ -5389,7 +5313,7 @@ mod tests {
         let dir = temp_dir();
         let (bind, logs) = (dir.join("photos"), dir.join("logs"));
         let folder = bind.join("2024");
-        std::fs::create_dir_all(&folder).unwrap();
+        fs::create_dir_all(&folder).unwrap();
         let a = folder.join("a.png");
         let showing = |shows: &str| {
             super::TEST_MOUNTS_SHOWING.with_borrow_mut(|mounts| {
@@ -5400,7 +5324,7 @@ mod tests {
         };
         showing("/srv/photos");
         leave_hidden_sidecars(&logs, slice::from_ref(&a), slice::from_ref(&a));
-        std::fs::remove_dir_all(&folder).unwrap();
+        fs::remove_dir_all(&folder).unwrap();
         // The bind is not mounted: its mount point shows itself on the disk above.
         showing("/home/u/photos");
         assert_eq!(start_counting(&logs), 1);
@@ -5422,7 +5346,7 @@ mod tests {
         let dir = temp_dir();
         let (a, b, c, d) = (dir.join("a"), dir.join("b"), dir.join("c"), dir.join("d"));
         for name in [&a, &c, &d] {
-            std::fs::write(name, "x").unwrap();
+            fs::write(name, "x").unwrap();
         }
         // a → b is done, c → d is refused (d is taken), and the look at b fails after a's step, so
         // the undo of a → b is stuck.
@@ -5463,8 +5387,8 @@ mod tests {
         let dir = temp_dir();
         let photo = dir.join("a.png");
         let side = xmp::sidecar(&photo);
-        let hidden = crate::files::file_io::tmp_path(&side);
-        std::fs::write(&hidden, "x").unwrap();
+        let hidden = file_io::tmp_path(&side);
+        fs::write(&hidden, "x").unwrap();
         let share = SimulatedShare::over(&dir);
         share.fails(&hidden, libc::EIO);
         let noted = [[photo.clone(), side, hidden]];
@@ -5481,22 +5405,22 @@ mod tests {
         let dir = temp_dir();
         let photo = dir.join("a.png");
         let side = xmp::sidecar(&photo);
-        let hidden = crate::files::file_io::tmp_path(&side);
-        std::fs::write(&hidden, "hidden").unwrap();
-        std::fs::write(&side, "another").unwrap();
-        let _ = crate::files::file_io::take_save_error();
+        let hidden = file_io::tmp_path(&side);
+        fs::write(&hidden, "hidden").unwrap();
+        fs::write(&side, "another").unwrap();
+        let _ = file_io::take_save_error();
         assert!(!super::give_back_from_hiding(&photo, &side, &hidden));
-        let told = crate::files::file_io::take_save_error().map(|f| f.text());
+        let told = file_io::take_save_error().map(|f| f.text());
         assert!(
             told.as_deref().is_some_and(|t| t.contains("taken")),
             "{told:?}"
         );
-        std::fs::remove_file(&side).unwrap();
+        fs::remove_file(&side).unwrap();
         let share = SimulatedShare::over(&dir);
         share.fails(&hidden, libc::EIO);
         super::give_back_from_hiding(&photo, &side, &hidden);
         drop(share);
-        let told = crate::files::file_io::take_save_error().map(|f| f.text());
+        let told = file_io::take_save_error().map(|f| f.text());
         assert!(
             told.as_deref().is_some_and(|t| t.contains("hidden name")),
             "{told:?}"
@@ -5512,15 +5436,15 @@ mod tests {
     fn a_sidecar_at_a_photos_old_name_follows_it_after_a_finish() {
         let dir = temp_dir();
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
-        std::fs::write(&b, "photo").unwrap();
+        fs::write(&b, "photo").unwrap();
         let (at_a, at_b) = (xmp::sidecar(&a), xmp::sidecar(&b));
-        std::fs::write(&at_a, "keywords").unwrap();
+        fs::write(&at_a, "keywords").unwrap();
         let moves = [(a, b.clone())];
         // Not while the photo is not at its new name: the sidecar then has no photo to follow.
-        std::fs::rename(&b, dir.join("away.png")).unwrap();
+        fs::rename(&b, dir.join("away.png")).unwrap();
         super::unplanned_sidecars_follow_their_photos(&moves, |file| file.last().copied());
         assert!(at_a.exists() && !at_b.exists());
-        std::fs::rename(dir.join("away.png"), &b).unwrap();
+        fs::rename(dir.join("away.png"), &b).unwrap();
         super::unplanned_sidecars_follow_their_photos(&moves, |file| file.last().copied());
         assert!(!at_a.exists() && at_b.exists());
     }
@@ -5531,7 +5455,7 @@ mod tests {
     fn a_plan_without_fingerprints_is_put_right_by_its_names() {
         let dir = temp_dir();
         let (jobs, a, b) = (dir.join("jobs"), dir.join("a.png"), dir.join("b.png"));
-        std::fs::write(&b, "photo").unwrap();
+        fs::write(&b, "photo").unwrap();
         let records = [super::Record::Step {
             number: 0,
             from: a.clone(),
@@ -5551,10 +5475,10 @@ mod tests {
     fn a_sidecar_that_cannot_follow_is_told() {
         let dir = temp_dir();
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
-        std::fs::write(&b, "photo").unwrap();
+        fs::write(&b, "photo").unwrap();
         let (at_a, at_b) = (xmp::sidecar(&a), xmp::sidecar(&b));
-        std::fs::write(&at_a, "keywords").unwrap();
-        std::fs::write(&at_b, "another").unwrap();
+        fs::write(&at_a, "keywords").unwrap();
+        fs::write(&at_b, "another").unwrap();
         let mut names = xmp::AdobeNames::default();
         let followed = super::unplanned_sidecar_follows(&a, &b, &mut names);
         assert!(followed.is_err(), "{followed:?}");
@@ -5569,7 +5493,7 @@ mod tests {
         let p = |name: &str| dir.join(name);
         let hidden = p(&format!("{}0", super::HIDDEN_NAME));
         let moves = vec![(p("a.jpg"), hidden.clone()), (hidden, p("A.jpg"))];
-        std::fs::write(p(if there { "A.jpg" } else { "a.jpg" }), "a").unwrap();
+        fs::write(p(if there { "A.jpg" } else { "a.jpg" }), "a").unwrap();
         let share = SimulatedShare::over(dir);
         share.folds_case();
         (moves, share)

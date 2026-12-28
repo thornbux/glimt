@@ -993,6 +993,20 @@ pub struct Types {
 }
 
 impl Types {
+    #[cfg(test)]
+    pub(crate) const EVERY: Types = Types {
+        images: true,
+        raw: true,
+        videos: true,
+        hidden: false,
+    };
+
+    #[cfg(test)]
+    pub(crate) const IMAGES: Types = Types {
+        images: true,
+        ..Types::NONE
+    };
+
     /// For reading only the folders.
     pub const NONE: Types = Types {
         images: false,
@@ -2281,10 +2295,12 @@ fn folder_of(name: &[u8]) -> &[u8] {
 
 #[cfg(test)]
 mod tests {
+    use crate::files::new_names;
     use crate::images::save;
     use crate::support::test_support::temp_dir;
     use crate::support::threads;
     use std::ffi::{OsStr, OsString};
+    use std::fs;
     use std::io;
     use std::path::PathBuf;
     use std::thread;
@@ -2415,17 +2431,12 @@ mod tests {
         assert!(!is_starting(Some(now), now + PROGRAM_STARTS_FOR));
         let dir = temp_dir();
         for sub in ["a", "b"] {
-            std::fs::create_dir_all(dir.join(sub)).unwrap();
-            std::fs::write(dir.join(sub).join("1.jpg"), "x").unwrap();
+            fs::create_dir_all(dir.join(sub)).unwrap();
+            fs::write(dir.join(sub).join("1.jpg"), "x").unwrap();
         }
         let list = || {
             let began = Instant::now();
-            let types = super::Types {
-                images: true,
-                raw: false,
-                videos: false,
-                hidden: false,
-            };
+            let types = super::Types::IMAGES;
             super::list_tree(
                 &dir,
                 types,
@@ -2441,18 +2452,18 @@ mod tests {
         let started = Instant::now().checked_sub(PROGRAM_STARTS_FOR - Duration::from_millis(400));
         *threads::lock_even_if_poisoned(&super::PROGRAM_STARTED_AT) = started;
         assert!(list() < Duration::from_millis(300), "a disk of its own");
-        crate::files::new_names::test_mount(&dir, Some("fuse.gvfsd-fuse"));
+        new_names::test_mount(&dir, Some("fuse.gvfsd-fuse"));
         assert!(list() >= Duration::from_millis(200), "a share");
-        crate::files::new_names::test_mount(&dir, None);
+        new_names::test_mount(&dir, None);
         // A share mounted in a folder of a tree on a disk of its own, such as ~/Pictures/nas.
         let started = Instant::now().checked_sub(PROGRAM_STARTS_FOR - Duration::from_millis(400));
         *threads::lock_even_if_poisoned(&super::PROGRAM_STARTED_AT) = started;
-        crate::files::new_names::test_mount(&dir.join("b"), Some("cifs"));
+        new_names::test_mount(&dir.join("b"), Some("cifs"));
         assert!(
             list() >= Duration::from_millis(200),
             "a share inside the tree"
         );
-        crate::files::new_names::test_mount(&dir.join("b"), None);
+        new_names::test_mount(&dir.join("b"), None);
     }
 
     /// An image awaited for `IMAGE_AWAITED_FOR` no longer holds the walk, so a share that stopped
@@ -2474,17 +2485,12 @@ mod tests {
         assert!(!awaited.holds_the_walk_at(Instant::now(), None));
         let dir = temp_dir();
         for sub in ["a", "b"] {
-            std::fs::create_dir_all(dir.join(sub)).unwrap();
-            std::fs::write(dir.join(sub).join("1.jpg"), "x").unwrap();
+            fs::create_dir_all(dir.join(sub)).unwrap();
+            fs::write(dir.join(sub).join("1.jpg"), "x").unwrap();
         }
         let list = |awaited: &ImagesAwaited| {
             let began = Instant::now();
-            let types = super::Types {
-                images: true,
-                raw: false,
-                videos: false,
-                hidden: false,
-            };
+            let types = super::Types::IMAGES;
             let stop = AtomicBool::new(false);
             super::list_tree(&dir, types, &stop, awaited, |_| {}, |_| {}).unwrap();
             began.elapsed()
@@ -2494,7 +2500,7 @@ mod tests {
             list(&awaited) < Duration::from_millis(300),
             "a disk of its own"
         );
-        crate::files::new_names::test_mount(&dir, Some("cifs"));
+        new_names::test_mount(&dir, Some("cifs"));
         let decoded = awaited.clone();
         let decoded = threads::spawn_in_a_test(move || {
             thread::sleep(Duration::from_millis(400));
@@ -2502,7 +2508,7 @@ mod tests {
         });
         let took = list(&awaited);
         decoded.join().unwrap();
-        crate::files::new_names::test_mount(&dir, None);
+        new_names::test_mount(&dir, None);
         assert!(took >= Duration::from_millis(300), "a share: {took:?}");
         assert!(
             took < Duration::from_secs(3),
@@ -2518,10 +2524,10 @@ mod tests {
         use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
         use std::time::{Duration, Instant};
         let dir = temp_dir();
-        std::fs::create_dir_all(dir.join("sub")).unwrap();
-        std::fs::write(dir.join("1.jpg"), "x").unwrap();
-        std::fs::write(dir.join("sub").join("2.jpg"), "x").unwrap();
-        crate::files::new_names::test_mount(&dir, Some("cifs"));
+        fs::create_dir_all(dir.join("sub")).unwrap();
+        fs::write(dir.join("1.jpg"), "x").unwrap();
+        fs::write(dir.join("sub").join("2.jpg"), "x").unwrap();
+        new_names::test_mount(&dir, Some("cifs"));
         let (awaited, walked) = (
             ImagesAwaited::default(),
             std::sync::Arc::new(AtomicBool::new(false)),
@@ -2541,12 +2547,7 @@ mod tests {
                 }
             })
         };
-        let types = super::Types {
-            images: true,
-            raw: false,
-            videos: false,
-            hidden: false,
-        };
+        let types = super::Types::IMAGES;
         let began = Instant::now();
         let (_, files, _, _) = super::list_tree(
             &dir,
@@ -2560,8 +2561,8 @@ mod tests {
         let took = began.elapsed();
         walked.store(true, Relaxed);
         decodes.join().unwrap();
-        crate::files::new_names::test_mount(&dir, None);
-        std::fs::remove_dir_all(&dir).unwrap();
+        new_names::test_mount(&dir, None);
+        fs::remove_dir_all(&dir).unwrap();
         assert_eq!(files.len(), 2);
         assert!(took >= Duration::from_millis(1500), "it waited: {took:?}");
         assert!(took < Duration::from_secs(4), "it read on: {took:?}");
@@ -2571,7 +2572,7 @@ mod tests {
     /// summed.
     #[test]
     fn a_local_fuse_folder_is_not_a_share() {
-        use crate::files::new_names::test_mount;
+        use new_names::test_mount;
         let dir = temp_dir();
         for (kind, is_share) in [
             ("fuse.gocryptfs", false),
@@ -2610,15 +2611,10 @@ mod tests {
             ("b", "3.jpg"),
             ("c", "4.jpg"),
         ] {
-            std::fs::create_dir_all(dir.join(sub)).unwrap();
-            std::fs::write(dir.join(sub).join(name), "x").unwrap();
+            fs::create_dir_all(dir.join(sub)).unwrap();
+            fs::write(dir.join(sub).join(name), "x").unwrap();
         }
-        let types = super::Types {
-            images: true,
-            raw: true,
-            videos: true,
-            hidden: false,
-        };
+        let types = super::Types::EVERY;
         let mut parts: Vec<Vec<OsString>> = Vec::new();
         let (_, all, _, _) = super::list_tree(
             &dir,
@@ -2646,27 +2642,22 @@ mod tests {
         use std::os::unix::fs::symlink;
         let base = temp_dir();
         let tree = base.join("tree");
-        std::fs::create_dir_all(tree.join("sub")).unwrap();
-        std::fs::create_dir_all(tree.join(".inner")).unwrap();
-        std::fs::create_dir_all(base.join("beside")).unwrap();
+        fs::create_dir_all(tree.join("sub")).unwrap();
+        fs::create_dir_all(tree.join(".inner")).unwrap();
+        fs::create_dir_all(base.join("beside")).unwrap();
         for f in [
             "outside.jpg",
             "tree/a.jpg",
             "beside/b.jpg",
             "tree/.inner/c.jpg",
         ] {
-            std::fs::write(base.join(f), "x").unwrap();
+            fs::write(base.join(f), "x").unwrap();
         }
         symlink("../..", tree.join("sub/up")).unwrap();
         symlink("../../beside", tree.join("sub/beside")).unwrap();
         symlink(base.join("beside"), tree.join("sub/far")).unwrap();
         symlink("../.inner", tree.join("sub/in")).unwrap();
-        let types = super::Types {
-            images: true,
-            raw: true,
-            videos: true,
-            hidden: false,
-        };
+        let types = super::Types::EVERY;
         let stop = std::sync::atomic::AtomicBool::new(false);
         // Also when the tree is named through a link, as its real path is what counts.
         symlink(&tree, base.join("named")).unwrap();
@@ -2688,14 +2679,9 @@ mod tests {
         let fails = dir.join("x".repeat(300));
         let walked: Vec<_> = super::walk_by(
             &dir,
-            super::Types {
-                images: true,
-                raw: true,
-                videos: true,
-                hidden: false,
-            },
+            super::Types::EVERY,
             save::disk_identity,
-            |p: &std::path::Path| std::fs::canonicalize(p),
+            |p: &std::path::Path| fs::canonicalize(p),
             |_, _| Ok((vec![fails.clone()], Vec::new())),
         )
         .collect();
@@ -2714,8 +2700,8 @@ mod tests {
         let start = std::time::Instant::now();
         // The clock of the change times goes in ticks, so the change is made until one has passed.
         loop {
-            std::fs::write(dir.join("a.jpg"), "x").unwrap();
-            let folder = std::fs::File::open(&*dir).unwrap();
+            fs::write(dir.join("a.jpg"), "x").unwrap();
+            let folder = fs::File::open(&*dir).unwrap();
             folder.set_modified(was.modified.unwrap()).unwrap();
             let now = super::FolderState::of(&dir, look_through);
             assert_eq!(now.modified, was.modified);
@@ -2743,21 +2729,16 @@ mod tests {
         use std::os::unix::fs::symlink;
         let dir = temp_dir();
         for sub in ["s1/deep", "s2"] {
-            std::fs::create_dir_all(dir.join(sub)).unwrap();
+            fs::create_dir_all(dir.join(sub)).unwrap();
         }
         for f in ["a.jpg", "s1/b.jpg", "s1/deep/c.jpg", "s2/d.jpg"] {
-            std::fs::write(dir.join(f), "x").unwrap();
+            fs::write(dir.join(f), "x").unwrap();
         }
         symlink("..", dir.join("s1/up")).unwrap();
         symlink("../s2", dir.join("s1/side")).unwrap();
         symlink("deep", dir.join("s1/inner")).unwrap();
-        let types = super::Types {
-            images: true,
-            raw: true,
-            videos: true,
-            hidden: false,
-        };
-        let real = |p: &std::path::Path| std::fs::canonicalize(p);
+        let types = super::Types::EVERY;
+        let real = |p: &std::path::Path| fs::canonicalize(p);
         let mut led_to = Vec::new();
         let walked = super::walk_by_from(
             (&dir, Some(&["s1".into()])),
@@ -2783,22 +2764,17 @@ mod tests {
     fn a_link_to_a_folder_left_out_leads_to_a_folder_tried_again() {
         let dir = temp_dir();
         for sub in ["s1", "s2/locked"] {
-            std::fs::create_dir_all(dir.join(sub)).unwrap();
+            fs::create_dir_all(dir.join(sub)).unwrap();
         }
         // Not told: an earlier run may have left the link.
         let _ = std::os::unix::fs::symlink("../s2/locked", dir.join("s1/in"));
-        let types = super::Types {
-            images: true,
-            raw: true,
-            videos: true,
-            hidden: false,
-        };
+        let types = super::Types::EVERY;
         let mut passed_over = Vec::new();
         let walked: Vec<_> = super::walk_by_from(
             (&dir, Some(&["s1".into(), "s2/locked".into()])),
             types,
             (save::disk_identity, |p: &std::path::Path| {
-                std::fs::canonicalize(p)
+                fs::canonicalize(p)
             }),
             |p, types| match p.ends_with("locked") || p.ends_with("in") {
                 true => Err(io::ErrorKind::PermissionDenied.into()),
@@ -2820,14 +2796,9 @@ mod tests {
     fn a_folder_with_a_second_name_is_told() {
         let dir = temp_dir();
         for sub in ["s1/twin", "s2/twin"] {
-            std::fs::create_dir_all(dir.join(sub)).unwrap();
+            fs::create_dir_all(dir.join(sub)).unwrap();
         }
-        let types = super::Types {
-            images: true,
-            raw: true,
-            videos: true,
-            hidden: false,
-        };
+        let types = super::Types::EVERY;
         let identity = |p: &std::path::Path| match p.ends_with("twin") {
             true => Some(Ok((0, 0))),
             false => save::disk_identity(p),
@@ -2836,7 +2807,7 @@ mod tests {
         let walked = super::walk_by_from(
             (&dir, Some(&["s1".into(), "s2".into()])),
             types,
-            (identity, |p: &std::path::Path| std::fs::canonicalize(p)),
+            (identity, |p: &std::path::Path| fs::canonicalize(p)),
             super::list_folder,
             |_| false,
             |passed| second_names += usize::from(matches!(passed, super::PassedOver::SecondName)),
@@ -2850,16 +2821,11 @@ mod tests {
     #[test]
     fn a_file_through_a_link_in_the_tree_has_its_real_name() {
         let dir = temp_dir();
-        std::fs::create_dir_all(dir.join("real")).unwrap();
-        std::fs::write(dir.join("real/x.jpg"), "x").unwrap();
+        fs::create_dir_all(dir.join("real")).unwrap();
+        fs::write(dir.join("real/x.jpg"), "x").unwrap();
         // Before "real" in name order, so the walk reaches the folder through the link first.
         std::os::unix::fs::symlink("real", dir.join("a-link")).unwrap();
-        let types = super::Types {
-            images: true,
-            raw: true,
-            videos: true,
-            hidden: false,
-        };
+        let types = super::Types::EVERY;
         let stop = std::sync::atomic::AtomicBool::new(false);
         let (_, files, _, _) =
             super::list_tree(&dir, types, &stop, &Default::default(), |_| {}, |_| {}).unwrap();
@@ -2872,21 +2838,16 @@ mod tests {
     #[test]
     fn a_folder_of_the_tree_that_cannot_be_read_is_left_out_and_not_watched() {
         let dir = temp_dir();
-        std::fs::create_dir_all(dir.join("locked")).unwrap();
-        std::fs::write(dir.join("1.jpg"), "x").unwrap();
-        let types = super::Types {
-            images: true,
-            raw: true,
-            videos: true,
-            hidden: false,
-        };
+        fs::create_dir_all(dir.join("locked")).unwrap();
+        fs::write(dir.join("1.jpg"), "x").unwrap();
+        let types = super::Types::EVERY;
         let stop = std::sync::atomic::AtomicBool::new(false);
         // Once the top folder is read, "locked" becomes a file, which no one, also root, can read
         // as a folder.
         let locked = dir.join("locked");
         let lock = |_: &[PathBuf]| {
-            std::fs::remove_dir(&locked).unwrap();
-            std::fs::write(&locked, "").unwrap();
+            fs::remove_dir(&locked).unwrap();
+            fs::write(&locked, "").unwrap();
         };
         let (_, files, read, left_out) =
             super::list_tree(&dir, types, &stop, &Default::default(), lock, |_| {}).unwrap();
@@ -2902,19 +2863,14 @@ mod tests {
     #[test]
     fn a_tree_without_unique_inodes_is_listed_whole() {
         let dir = temp_dir();
-        std::fs::create_dir_all(dir.join("a/deep")).unwrap();
+        fs::create_dir_all(dir.join("a/deep")).unwrap();
         for f in ["1.jpg", "a/2.jpg", "a/deep/3.jpg"] {
-            std::fs::write(dir.join(f), "x").unwrap();
+            fs::write(dir.join(f), "x").unwrap();
         }
         std::os::unix::fs::symlink("..", dir.join("a/again")).unwrap();
-        let types = super::Types {
-            images: true,
-            raw: true,
-            videos: true,
-            hidden: false,
-        };
+        let types = super::Types::EVERY;
         let disk_identity = |p: &std::path::Path| Some(save::disk_identity_from_inode(p, (1, 0)));
-        let real = |p: &std::path::Path| std::fs::canonicalize(p);
+        let real = |p: &std::path::Path| fs::canonicalize(p);
         let mut files: Vec<PathBuf> =
             super::walk_by(&dir, types, disk_identity, real, super::list_folder)
                 .map(Result::unwrap)
@@ -2933,16 +2889,11 @@ mod tests {
     fn only_the_top_folder_that_cannot_be_read_fails_the_walk() {
         let dir = temp_dir();
         for sub in ["a", "b", "c"] {
-            std::fs::create_dir_all(dir.join(sub)).unwrap();
-            std::fs::write(dir.join(sub).join("1.jpg"), "x").unwrap();
+            fs::create_dir_all(dir.join(sub)).unwrap();
+            fs::write(dir.join(sub).join("1.jpg"), "x").unwrap();
         }
-        let types = super::Types {
-            images: true,
-            raw: false,
-            videos: false,
-            hidden: false,
-        };
-        let real = |p: &std::path::Path| std::fs::canonicalize(p);
+        let types = super::Types::IMAGES;
+        let real = |p: &std::path::Path| fs::canonicalize(p);
         let walked = |failing: PathBuf, kind: io::ErrorKind| {
             let list = move |folder: &std::path::Path, types| match folder == failing {
                 true => Err(io::Error::from(kind)),
@@ -2982,18 +2933,13 @@ mod tests {
     fn a_listing_counts_only_the_folders_and_images_it_read() {
         let dir = temp_dir();
         for (sub, images) in [("a", 2), ("b", 1), ("c", 1)] {
-            std::fs::create_dir_all(dir.join(sub)).unwrap();
+            fs::create_dir_all(dir.join(sub)).unwrap();
             for i in 0..images {
-                std::fs::write(dir.join(sub).join(format!("{i}.jpg")), "x").unwrap();
+                fs::write(dir.join(sub).join(format!("{i}.jpg")), "x").unwrap();
             }
         }
-        std::fs::write(dir.join("c/notes.txt"), "x").unwrap();
-        let types = super::Types {
-            images: true,
-            raw: false,
-            videos: false,
-            hidden: false,
-        };
+        fs::write(dir.join("c/notes.txt"), "x").unwrap();
+        let types = super::Types::IMAGES;
         let (counted, progress) = super::ListingCounter::new();
         // A file is no folder, and cannot be read as one.
         let not_a_folder = dir.join("a/0.jpg");
@@ -3005,7 +2951,7 @@ mod tests {
             true => Err(io::Error::from(io::ErrorKind::PermissionDenied)),
             false => super::list_folder_counted(folder, types, &counted),
         };
-        let real = |p: &std::path::Path| std::fs::canonicalize(p);
+        let real = |p: &std::path::Path| fs::canonicalize(p);
         let walked = super::walk_by(&dir, types, save::disk_identity, real, list);
         assert_eq!(walked.count(), 4);
         assert_eq!(progress.folders_and_images(), (3, 3));
@@ -3032,19 +2978,14 @@ mod tests {
         assert_eq!(super::inside(Ok("/home/a".into()), top), None);
         let dir = temp_dir();
         // The folder is hidden, so it is reached only through the link.
-        std::fs::create_dir_all(dir.join(".in")).unwrap();
-        std::fs::write(dir.join(".in/b.jpg"), "x").unwrap();
-        std::fs::write(dir.join("a.jpg"), "x").unwrap();
+        fs::create_dir_all(dir.join(".in")).unwrap();
+        fs::write(dir.join(".in/b.jpg"), "x").unwrap();
+        fs::write(dir.join("a.jpg"), "x").unwrap();
         std::os::unix::fs::symlink(".in", dir.join("long")).unwrap();
-        let types = super::Types {
-            images: true,
-            raw: true,
-            videos: true,
-            hidden: false,
-        };
+        let types = super::Types::EVERY;
         let real = |p: &std::path::Path| match p.ends_with("long") {
             true => Err(io::Error::from_raw_os_error(36)),
-            false => std::fs::canonicalize(p),
+            false => fs::canonicalize(p),
         };
         let files: Vec<PathBuf> =
             super::walk_by(&dir, types, save::disk_identity, real, super::list_folder)
@@ -3057,7 +2998,7 @@ mod tests {
     #[test]
     fn real_path_follows_the_folder_not_the_file() {
         let dir = temp_dir();
-        std::fs::create_dir_all(dir.join("real")).unwrap();
+        fs::create_dir_all(dir.join("real")).unwrap();
         std::os::unix::fs::symlink(dir.join("real"), dir.join("link")).unwrap();
         std::os::unix::fs::symlink(dir.join("real/a.jpg"), dir.join("real/b.jpg")).unwrap();
         let real = dir.canonicalize().unwrap().join("real");
@@ -3085,30 +3026,22 @@ mod tests {
     #[test]
     fn a_folder_is_timed_before_it_is_read() {
         let dir = temp_dir();
-        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        fs::create_dir_all(dir.join("sub")).unwrap();
         // The folder's own changes are left a clock tick behind, so the file made below is the only
         // change in its tick.
         thread::sleep(std::time::Duration::from_millis(50));
-        let types = super::Types {
-            images: true,
-            raw: true,
-            videos: true,
-            hidden: false,
-        };
+        let types = super::Types::EVERY;
         let list = |folder: &std::path::Path, types| {
             let listed = super::list_folder(folder, types);
-            std::fs::write(folder.join("late.jpg"), "x").unwrap();
+            fs::write(folder.join("late.jpg"), "x").unwrap();
             listed
         };
-        let real = |p: &std::path::Path| std::fs::canonicalize(p);
+        let real = |p: &std::path::Path| fs::canonicalize(p);
         for (rel, _, files, state) in
             super::walk_by(&dir, types, save::disk_identity, real, list).map(Result::unwrap)
         {
             assert!(files.is_empty());
-            let now = std::fs::metadata(dir.join(&rel))
-                .unwrap()
-                .modified()
-                .unwrap();
+            let now = fs::metadata(dir.join(&rel)).unwrap().modified().unwrap();
             assert_ne!(state.modified, Some(now), "{rel:?}");
         }
     }
@@ -3117,14 +3050,9 @@ mod tests {
     fn tree_listing_stops() {
         use std::sync::atomic::AtomicBool;
         let dir = temp_dir();
-        std::fs::create_dir_all(dir.join("sub")).unwrap();
-        std::fs::write(dir.join("sub/a.jpg"), "x").unwrap();
-        let types = super::Types {
-            images: true,
-            raw: true,
-            videos: true,
-            hidden: false,
-        };
+        fs::create_dir_all(dir.join("sub")).unwrap();
+        fs::write(dir.join("sub/a.jpg"), "x").unwrap();
+        let types = super::Types::EVERY;
         assert_eq!(
             super::list_tree(
                 &dir,
@@ -3175,8 +3103,8 @@ mod tests {
     fn lists_only_files_as_images() {
         use std::os::unix::fs::symlink;
         let dir = temp_dir();
-        std::fs::create_dir_all(dir.join("2019.jpg")).unwrap();
-        std::fs::write(dir.join("a.jpg"), "").unwrap();
+        fs::create_dir_all(dir.join("2019.jpg")).unwrap();
+        fs::write(dir.join("a.jpg"), "").unwrap();
         symlink(dir.join("a.jpg"), dir.join("b.jpg")).unwrap();
         symlink("/dev/zero", dir.join("zero.jpg")).unwrap();
         symlink(dir.join("gone"), dir.join("broken.jpg")).unwrap();
@@ -3184,12 +3112,7 @@ mod tests {
             .arg(dir.join("pipe.jpg"))
             .status();
         assert!(fifo.is_ok_and(|s| s.success()));
-        let types = super::Types {
-            images: true,
-            raw: false,
-            videos: false,
-            hidden: false,
-        };
+        let types = super::Types::IMAGES;
         let (dirs, images) = super::list_folder(&dir, types).unwrap();
         let images: Vec<_> = images.into_iter().map(|f| f.0).collect();
         assert_eq!(images, ["a.jpg", "b.jpg"]);
@@ -3546,10 +3469,10 @@ mod tests {
             "z.gif",
         ];
         for (k, name) in names.iter().enumerate() {
-            std::fs::write(dir.join(name), vec![0; (k * 7) % 4]).unwrap();
+            fs::write(dir.join(name), vec![0; (k * 7) % 4]).unwrap();
             let when =
                 std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000 + (k as u64 * 5) % 3);
-            let file = std::fs::File::options()
+            let file = fs::File::options()
                 .write(true)
                 .open(dir.join(name))
                 .unwrap();
@@ -3791,7 +3714,7 @@ mod tests {
     #[test]
     fn each_share_has_a_turn_of_its_own() {
         use super::{ReadsFirst, TurnHolder};
-        use crate::files::new_names::test_mount;
+        use new_names::test_mount;
         use std::sync::mpsc;
         use std::time::{Duration, Instant};
         static TURN: TurnHolder = TurnHolder::new();
@@ -3840,7 +3763,7 @@ mod tests {
         use std::sync::atomic::{AtomicBool, Ordering};
         let dir = temp_dir();
         let file = dir.join("a.jpg");
-        std::fs::write(&file, [0u8; 7]).unwrap();
+        fs::write(&file, [0u8; 7]).unwrap();
         let stop = Arc::new(AtomicBool::new(false));
         let mut gate =
             ReadsFirst::for_files_anywhere(&ImagesAwaited::default()).ended_by(stop.clone());

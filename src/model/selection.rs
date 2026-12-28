@@ -511,8 +511,7 @@ fn position_of(row: Option<usize>, total: usize, separator: &'static str) -> Sho
 #[cfg(test)]
 mod tests {
     use crate::files::file_ops;
-    use crate::support::test_support::app_on;
-    use crate::support::test_support::{contract_folder, open_now, temp_dir, wait_until};
+    use crate::support::test_support::{app_on, contract_folder, open_now, temp_dir, wait_until};
     use crate::ui::actions;
     use std::fs;
 

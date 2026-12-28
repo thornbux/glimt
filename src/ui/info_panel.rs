@@ -1039,17 +1039,16 @@ mod tests {
     use crate::files::jobs;
     use crate::model::listing;
     use crate::support::test_support::{
-        SimulatedShare, assert_panel_slides, contract_folder, draw_until_answered, open_now,
-        saved_lists_held, temp_dir, unlisted, unlisted_with,
+        SimulatedShare, app_on, assert_panel_slides, contract_folder, draw_until_answered,
+        open_now, run_background_until, save_images, saved_lists_held, temp_dir, unlisted,
+        unlisted_with, wait_until,
     };
-    use crate::support::test_support::{app_on, run_background_until, wait_until};
     use std::fs;
     use std::path::Path;
     use std::slice;
     use std::sync::mpsc;
     use std::thread;
-    use std::time::Duration;
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
 
     /// Written to the tree's file meanwhile.
     #[test]
@@ -1082,7 +1081,7 @@ mod tests {
     #[test]
     fn added_keywords_show_in_the_panel_at_once() {
         let dir = temp_dir();
-        image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
+        save_images(&dir, 4, &["a.png"]);
         let (mut app, ctx) = app_on(&dir);
         // The panel asks in each frame it is drawn, and takes the answer then.
         for _ in 0..500 {
@@ -1110,9 +1109,7 @@ mod tests {
     fn keywords_added_to_the_selected_keep_a_keyword_with_a_comma_whole() {
         use crate::metadata::xmp;
         let dir = temp_dir();
-        for name in ["a.png", "b.png", "c.png"] {
-            image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
-        }
+        save_images(&dir, 4, &["a.png", "b.png", "c.png"]);
         let name = vec!["Smith, John".to_owned()];
         let change = xmp::KeywordChange::between(&[], &name);
         xmp::write_changed(&dir.join("a.png"), Some(change), None).unwrap();
@@ -1150,7 +1147,7 @@ mod tests {
     fn a_large_keyword_tree_is_laid_out_only_where_it_is_seen() {
         use eframe::egui;
         let dir = temp_dir();
-        image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
+        save_images(&dir, 4, &["a.png"]);
         let (mut app, ctx) = app_on(&dir);
         read_panel(&mut app, &ctx);
         let tree: Vec<String> = (0..10_000).map(|i| format!("Keyword {i:05}")).collect();
@@ -1171,9 +1168,7 @@ mod tests {
     #[test]
     fn an_answer_for_another_file_is_dropped() {
         let dir = temp_dir();
-        for name in ["a.png", "b.png"] {
-            image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
-        }
+        save_images(&dir, 4, &["a.png", "b.png"]);
         let (mut app, ctx) = app_on(&dir);
         read_panel(&mut app, &ctx);
         let a = dir.join("a.png");
@@ -1244,9 +1239,7 @@ mod tests {
     #[test]
     fn a_read_that_does_not_answer_keeps_the_rows_before_a_moment() {
         let dir = temp_dir();
-        for name in ["a.png", "b.png"] {
-            image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
-        }
+        save_images(&dir, 4, &["a.png", "b.png"]);
         let (mut app, ctx) = app_on(&dir);
         read_panel(&mut app, &ctx);
         // A stand-in for a reader that does not answer.
@@ -1271,9 +1264,7 @@ mod tests {
     #[test]
     fn the_rows_and_whether_they_are_kept_are_decided_at_one_moment() {
         let dir = temp_dir();
-        for name in ["a.png", "b.png"] {
-            image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
-        }
+        save_images(&dir, 4, &["a.png", "b.png"]);
         let (mut app, ctx) = app_on(&dir);
         read_panel(&mut app, &ctx);
         // A stand-in for a reader that does not answer.
@@ -1296,9 +1287,7 @@ mod tests {
     #[test]
     fn the_rows_kept_of_the_image_before_are_disabled() {
         let dir = temp_dir();
-        for name in ["a.png", "b.png"] {
-            image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
-        }
+        save_images(&dir, 4, &["a.png", "b.png"]);
         let (mut app, ctx) = app_on(&dir);
         read_panel(&mut app, &ctx);
         // A stand-in for a reader that does not answer.
@@ -1330,9 +1319,7 @@ mod tests {
     #[test]
     fn the_exif_windows_fields_kept_of_the_image_before_are_disabled() {
         let dir = temp_dir();
-        for name in ["a.png", "b.png"] {
-            image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
-        }
+        save_images(&dir, 4, &["a.png", "b.png"]);
         let (mut app, ctx) = app_on(&dir);
         read_panel(&mut app, &ctx);
         // A stand-in for a reader that does not answer.
@@ -1366,7 +1353,7 @@ mod tests {
     #[test]
     fn the_info_panel_slides_and_then_rests() {
         let dir = temp_dir();
-        image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
+        save_images(&dir, 4, &["a.png"]);
         let (mut app, ctx) = app_on(&dir);
         // The image and its EXIF are in first.
         draw_until_answered(
@@ -1531,10 +1518,8 @@ mod tests {
             let _ = fs::remove_dir_all(d);
             fs::create_dir_all(d).unwrap();
         }
-        image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
-        image::RgbImage::new(4, 4)
-            .save(other.join("c.png"))
-            .unwrap();
+        save_images(&dir, 4, &["a.png"]);
+        save_images(&other, 4, &["c.png"]);
         let (mut app, ctx) = app_on(&dir);
         let dir = listing::real_dir(&dir);
         let other = listing::real_dir(&other);
@@ -1598,7 +1583,7 @@ mod tests {
     #[test]
     fn an_edit_whose_look_failed_takes_the_lists_identity() {
         let dir = temp_dir();
-        image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
+        save_images(&dir, 4, &["a.png"]);
         let (mut app, ctx) = app_on(&dir);
         // The folder is read again only for a refusal (`ListIsOld`), not for the change.
         app.config.auto_refresh = false;
@@ -1630,7 +1615,7 @@ mod tests {
     #[test]
     fn an_edit_of_a_file_glimt_wrote_anew_keeps_the_identity_read() {
         let dir = temp_dir();
-        image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
+        save_images(&dir, 4, &["a.png"]);
         let (mut app, ctx) = app_on(&dir);
         // The folder is read again only for a refusal (`ListIsOld`), not for the changes.
         app.config.auto_refresh = false;
@@ -1640,9 +1625,7 @@ mod tests {
             "the listing gave no identity"
         );
         // Glimt writes the file anew under another inode, as a turn saved does.
-        image::RgbImage::new(3, 3)
-            .save(dir.join("new.png"))
-            .unwrap();
+        save_images(&dir, 3, &["new.png"]);
         fs::rename(dir.join("new.png"), &a).unwrap();
         app.files_changed(&ctx, slice::from_ref(&a));
         read_panel(&mut app, &ctx);
@@ -1665,7 +1648,7 @@ mod tests {
             let _ = fs::remove_dir_all(d);
             fs::create_dir_all(d).unwrap();
         }
-        image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
+        save_images(&dir, 4, &["a.png"]);
         let (mut app, ctx) = app_on(&start);
         // The folder is read again only for a refusal (`ListIsOld`), not for the change.
         app.config.auto_refresh = false;
@@ -1699,7 +1682,7 @@ mod tests {
             let _ = fs::remove_dir_all(d);
             fs::create_dir_all(d).unwrap();
         }
-        image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
+        save_images(&dir, 4, &["a.png"]);
         let (mut app, ctx) = app_on(&start);
         app.config.auto_refresh = false;
         let a = listing::real_dir(&dir).join("a.png");
@@ -1773,7 +1756,7 @@ mod tests {
         let dir = temp_dir();
         let file = dir.join("a.png");
         image::RgbImage::new(4, 4).save(&file).unwrap();
-        image::RgbImage::new(4, 4).save(dir.join("b.png")).unwrap();
+        save_images(&dir, 4, &["b.png"]);
         let (mut app, ctx) = app_on(&dir);
         crate::support::test_support::wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         app.show_file(&ctx, 0);

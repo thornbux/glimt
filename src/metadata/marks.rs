@@ -1209,16 +1209,19 @@ pub fn text((bits, stars): (u8, u8)) -> ShownText {
 #[cfg(test)]
 mod tests {
     use crate::files::config;
+    use crate::files::file_io;
     use crate::files::trash;
     use crate::model::list;
     use crate::support::test_support::{SimulatedShare, app_on, broken, temp_dir, unlisted};
-    use crate::support::threads::lock_even_if_poisoned;
+    use crate::support::threads;
     use crate::ui::actions;
     use std::collections::HashMap;
+    use std::fs;
     use std::path::Path;
     use std::slice;
     use std::sync::mpsc;
     use std::time::Duration;
+    use threads::lock_even_if_poisoned;
 
     /// As text.
     fn set_rating(xmp: &str, stars: u8) -> Option<String> {
@@ -1267,51 +1270,48 @@ mod tests {
         let dir = temp_dir();
         let old = config::OwnPath::in_a_test(&dir.join("state/marks"));
         let new = dir.join("data/glimt/marks");
-        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        fs::create_dir_all(old.parent().unwrap()).unwrap();
         let line = "1\t3\t/photos/a.jpg\n";
         // Only the old one, on one disk and to another.
         for crosses_devices in [false, true] {
-            std::fs::write(&old, line).unwrap();
+            fs::write(&old, line).unwrap();
             let share = SimulatedShare::over(&dir);
             if crosses_devices {
                 share.moves_cross_devices();
             }
             assert_eq!(move_marks_file(&old, &new), MarksMove::Done);
             drop(share);
-            assert_eq!(std::fs::read_to_string(&new).unwrap(), line);
-            assert_eq!(std::fs::read_link(&old).unwrap(), new);
-            std::fs::remove_file(&old).unwrap();
-            std::fs::remove_file(&new).unwrap();
+            assert_eq!(fs::read_to_string(&new).unwrap(), line);
+            assert_eq!(fs::read_link(&old).unwrap(), new);
+            fs::remove_file(&old).unwrap();
+            fs::remove_file(&new).unwrap();
         }
         // Both: neither is changed, and the notice names the old one.
-        std::fs::write(&old, line).unwrap();
-        std::fs::write(&new, "2\t0\t/photos/b.jpg\n").unwrap();
+        fs::write(&old, line).unwrap();
+        fs::write(&new, "2\t0\t/photos/b.jpg\n").unwrap();
         let MarksMove::BothKept(text) = move_marks_file(&old, &new) else {
             panic!("not both kept");
         };
         assert!(text.contains(&old.display().to_string()), "{text}");
-        assert_eq!(std::fs::read_to_string(&old).unwrap(), line);
-        assert_eq!(
-            std::fs::read_to_string(&new).unwrap(),
-            "2\t0\t/photos/b.jpg\n"
-        );
+        assert_eq!(fs::read_to_string(&old).unwrap(), line);
+        assert_eq!(fs::read_to_string(&new).unwrap(), "2\t0\t/photos/b.jpg\n");
         // --check-config tells the same while both are there, and moves nothing.
         assert_eq!(super::old_file_left_beside(&old, &new), Some(text));
         assert!(old.exists() && new.exists());
         // Neither.
-        std::fs::remove_file(&old).unwrap();
+        fs::remove_file(&old).unwrap();
         assert_eq!(super::old_file_left_beside(&old, &new), None);
-        std::fs::remove_file(&new).unwrap();
+        fs::remove_file(&new).unwrap();
         assert_eq!(move_marks_file(&old, &new), MarksMove::Done);
         assert!(!old.exists() && !new.exists());
         // A move that fails, here as the new folder's place is a file.
-        std::fs::write(&old, line).unwrap();
-        std::fs::write(dir.join("blocked"), "").unwrap();
+        fs::write(&old, line).unwrap();
+        fs::write(dir.join("blocked"), "").unwrap();
         let blocked = dir.join("blocked/glimt/marks");
-        crate::files::file_io::take_saves_failed();
+        file_io::take_saves_failed();
         assert_eq!(move_marks_file(&old, &blocked), MarksMove::Failed);
-        assert_eq!(std::fs::read_to_string(&old).unwrap(), line);
-        let told = crate::files::file_io::take_saves_failed();
+        assert_eq!(fs::read_to_string(&old).unwrap(), line);
+        let told = file_io::take_saves_failed();
         assert!(
             told.len() == 1 && told[0].starts_with("Could not move the marks file"),
             "{told:?}"
@@ -1326,27 +1326,24 @@ mod tests {
         let dir = temp_dir();
         let old = config::OwnPath::in_a_test(&dir.join("state/marks"));
         let new = dir.join("data/glimt/marks");
-        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
-        std::fs::write(&old, "1\t3\t/photos/a.jpg\n2\t0\t/photos/b.jpg\n").unwrap();
+        fs::create_dir_all(old.parent().unwrap()).unwrap();
+        fs::write(&old, "1\t3\t/photos/a.jpg\n2\t0\t/photos/b.jpg\n").unwrap();
         assert_eq!(move_marks_file(&old, &new), MarksMove::Done);
-        assert_eq!(std::fs::read_link(&old).unwrap(), new);
+        assert_eq!(fs::read_link(&old).unwrap(), new);
         // A delete in the 0.95 window, which makes no file where none is, lands in the file.
         super::write(&old, vec![Edit::Forget(vec!["/photos/a.jpg".into()], None)]);
-        assert_eq!(
-            std::fs::read_to_string(&new).unwrap(),
-            "2\t0\t/photos/b.jpg\n"
-        );
-        assert_eq!(std::fs::read_link(&old).unwrap(), new);
+        assert_eq!(fs::read_to_string(&new).unwrap(), "2\t0\t/photos/b.jpg\n");
+        assert_eq!(fs::read_link(&old).unwrap(), new);
         // A later start, also with no file at the new name.
         assert_eq!(move_marks_file(&old, &new), MarksMove::Done);
-        std::fs::remove_file(&new).unwrap();
+        fs::remove_file(&new).unwrap();
         assert_eq!(move_marks_file(&old, &new), MarksMove::Done);
-        assert_eq!(std::fs::read_link(&old).unwrap(), new);
-        assert!(crate::files::file_io::is_surely_gone(&new));
+        assert_eq!(fs::read_link(&old).unwrap(), new);
+        assert!(file_io::is_surely_gone(&new));
         // The same marks under both names, as a backup copied back leaves them.
-        std::fs::write(&new, "2\t0\t/photos/b.jpg\n").unwrap();
+        fs::write(&new, "2\t0\t/photos/b.jpg\n").unwrap();
         assert_eq!(move_marks_file(&old, &new), MarksMove::Done);
-        assert_eq!(std::fs::read_link(&old).unwrap(), new);
+        assert_eq!(fs::read_link(&old).unwrap(), new);
     }
 
     /// When $XDG_STATE_HOME and $XDG_DATA_HOME are one folder, or one is a link to the other, the
@@ -1356,14 +1353,14 @@ mod tests {
         use super::{MarksMove, move_marks_file};
         let dir = temp_dir();
         let data = dir.join("data/glimt");
-        std::fs::create_dir_all(&data).unwrap();
+        fs::create_dir_all(&data).unwrap();
         std::os::unix::fs::symlink(&data, dir.join("state")).unwrap();
         let line = "1\t3\t/photos/a.jpg\n";
         let file = data.join("marks");
-        std::fs::write(&file, line).unwrap();
+        fs::write(&file, line).unwrap();
         for old in [file.clone(), dir.join("state/marks")].map(|p| config::OwnPath::in_a_test(&p)) {
             assert_eq!(move_marks_file(&old, &file), MarksMove::Done);
-            assert_eq!(std::fs::read_to_string(&file).unwrap(), line);
+            assert_eq!(fs::read_to_string(&file).unwrap(), line);
         }
     }
 
@@ -1375,20 +1372,20 @@ mod tests {
         let dir = temp_dir();
         let old = config::OwnPath::in_a_test(&dir.join("state/marks"));
         let new = dir.join("data/glimt/marks");
-        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
-        std::fs::create_dir_all(new.parent().unwrap()).unwrap();
+        fs::create_dir_all(old.parent().unwrap()).unwrap();
+        fs::create_dir_all(new.parent().unwrap()).unwrap();
         let line = "1\t3\t/photos/a.jpg\n";
-        std::fs::write(&old, line).unwrap();
-        std::fs::write(&new, line).unwrap();
-        crate::files::file_io::take_saves_failed();
+        fs::write(&old, line).unwrap();
+        fs::write(&new, line).unwrap();
+        file_io::take_saves_failed();
         let failing = |file: &Path| match file.starts_with(dir.join("state")) {
             true => Err("the share did not answer".into()),
             false => Ok(Ok((1, 2))),
         };
         assert_eq!(move_marks_file_by(&old, &new, failing), MarksMove::Failed);
-        assert_eq!(std::fs::read_to_string(&old).unwrap(), line);
-        assert_eq!(std::fs::read_to_string(&new).unwrap(), line);
-        let told = crate::files::file_io::take_saves_failed();
+        assert_eq!(fs::read_to_string(&old).unwrap(), line);
+        assert_eq!(fs::read_to_string(&new).unwrap(), line);
+        let told = file_io::take_saves_failed();
         assert!(
             told.len() == 1 && told[0].contains("the share did not answer"),
             "{told:?}"
@@ -1402,7 +1399,7 @@ mod tests {
     fn a_marks_file_that_cannot_be_looked_at_does_not_hang_the_move() {
         let dir = temp_dir();
         let data = dir.join("data/glimt");
-        std::fs::create_dir_all(&data).unwrap();
+        fs::create_dir_all(&data).unwrap();
         std::os::unix::fs::symlink(&data, dir.join("state")).unwrap();
         let file = data.join("marks");
         std::os::unix::fs::symlink("marks", &file).unwrap();
@@ -1411,12 +1408,10 @@ mod tests {
             file.clone(),
         );
         let (sender, receiver) = mpsc::channel();
-        crate::support::threads::spawn_in_a_test(move || {
-            sender.send(super::move_marks_file(&old, &new)).unwrap()
-        });
+        threads::spawn_in_a_test(move || sender.send(super::move_marks_file(&old, &new)).unwrap());
         let moved = receiver.recv_timeout(Duration::from_secs(10));
         assert!(moved.is_ok(), "the move waits for its own lock");
-        assert_eq!(std::fs::read_link(&file).unwrap(), Path::new("marks"));
+        assert_eq!(fs::read_link(&file).unwrap(), Path::new("marks"));
     }
 
     /// By the file its name leads to. A window whose move failed writes it by its old name, and
@@ -1428,13 +1423,13 @@ mod tests {
         let dir = temp_dir();
         let old = config::OwnPath::in_a_test(&dir.join("state/marks"));
         let new = dir.join("data/glimt/marks");
-        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
-        std::fs::create_dir_all(new.parent().unwrap()).unwrap();
-        std::fs::write(&old, "2\t0\t/photos/b.jpg\n").unwrap();
+        fs::create_dir_all(old.parent().unwrap()).unwrap();
+        fs::create_dir_all(new.parent().unwrap()).unwrap();
+        fs::write(&old, "2\t0\t/photos/b.jpg\n").unwrap();
         let old_lock = open_and_lock(&lock_beside(&old).unwrap()).unwrap();
         let (sender, receiver) = mpsc::channel();
         let written = old.clone();
-        crate::support::threads::spawn_in_a_test(move || {
+        threads::spawn_in_a_test(move || {
             super::write(
                 &written,
                 vec![super::Edit::Forget(vec!["/photos/b.jpg".into()], None)],
@@ -1447,7 +1442,7 @@ mod tests {
             "written under no lock"
         );
         // Another window moves the file while the write waits, and writes the new name.
-        std::fs::rename(&old, &new).unwrap();
+        fs::rename(&old, &new).unwrap();
         std::os::unix::fs::symlink(&new, &old).unwrap();
         let new_lock = open_and_lock(&lock_beside(&new).unwrap()).unwrap();
         drop(old_lock);
@@ -1457,8 +1452,8 @@ mod tests {
         );
         drop(new_lock);
         assert!(receiver.recv_timeout(Duration::from_secs(10)).is_ok());
-        assert_eq!(std::fs::read_to_string(&new).unwrap(), "");
-        assert_eq!(std::fs::read_link(&old).unwrap(), new);
+        assert_eq!(fs::read_to_string(&new).unwrap(), "");
+        assert_eq!(fs::read_link(&old).unwrap(), new);
     }
 
     /// As the window does at its next frames.
@@ -1470,7 +1465,7 @@ mod tests {
     /// Until no read runs.
     fn settled(marks: &mut super::Marks) {
         for _ in 0..10 {
-            crate::files::file_io::wait_for_queued_writes();
+            file_io::wait_for_queued_writes();
             marks.receive();
             if marks.read_again.is_none() {
                 break;
@@ -1488,13 +1483,13 @@ mod tests {
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
         let mut marks = super::read_marks();
         // Another window rates b.png.
-        crate::files::file_io::edit_shared(&file, |_| {
+        file_io::edit_shared(&file, |_| {
             (format!("0\t3\t{}\n", b.display()).into_bytes(), ())
         })
         .unwrap();
         // The rating is written after that read, as the writer's thread does them in that order.
         marks.refresh();
-        crate::files::file_io::wait_for_queued_writes();
+        file_io::wait_for_queued_writes();
         marks.rate(&unlisted(slice::from_ref(&a)), 4);
         super::write(&file, super::SENT.with(|sent| sent.take()));
         marks.receive();
@@ -1518,22 +1513,22 @@ mod tests {
         let file = dir.join("marks");
         let a = dir.join("a.png");
         let line = format!("0\t3\t{}\n", a.display());
-        std::fs::write(&file, &line).unwrap();
+        fs::write(&file, &line).unwrap();
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(file.clone()));
         let mut marks = super::read_marks();
         assert_eq!(marks.get(&a), (0, 3));
         // A folder in the file's place cannot be read, as a share's EIO cannot. The file is kept
         // under another name, so that the folder cannot take its inode and look unchanged.
-        std::fs::rename(&file, dir.join("marks-before")).unwrap();
-        std::fs::create_dir(&file).unwrap();
-        crate::files::file_io::take_saves_failed();
+        fs::rename(&file, dir.join("marks-before")).unwrap();
+        fs::create_dir(&file).unwrap();
+        file_io::take_saves_failed();
         refreshed(&mut marks);
-        let told = crate::files::file_io::take_saves_failed();
+        let told = file_io::take_saves_failed();
         assert_eq!(marks.get(&a), (0, 3), "the window lost its marks");
         assert_eq!(told.len(), 1, "the failed read is not told: {told:?}");
         // Readable again, the file is read at the next refresh.
-        std::fs::rename(&file, dir.join("folder-before")).unwrap();
-        std::fs::write(&file, line.replace("0\t3", "0\t5")).unwrap();
+        fs::rename(&file, dir.join("folder-before")).unwrap();
+        fs::write(&file, line.replace("0\t3", "0\t5")).unwrap();
         refreshed(&mut marks);
         assert_eq!(marks.get(&a), (0, 5), "the file is not read again");
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
@@ -1546,7 +1541,7 @@ mod tests {
         let dir = temp_dir();
         let file = dir.join("marks");
         let a = dir.join("a.png");
-        std::fs::write(&file, format!("0\t3\t{}\n", a.display())).unwrap();
+        fs::write(&file, format!("0\t3\t{}\n", a.display())).unwrap();
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(file.clone()));
         let mut marks = super::read_marks();
         // As `rate` makes it, without the read back it queues after the write, as the test writes
@@ -1557,10 +1552,10 @@ mod tests {
         // is put back. The file keeps its inode and time.
         let share = SimulatedShare::over(&dir);
         share.opens_fail(&file, libc::EIO);
-        crate::files::file_io::take_saves_failed();
+        file_io::take_saves_failed();
         marks.read_again();
         settled(&mut marks);
-        crate::files::file_io::take_saves_failed();
+        file_io::take_saves_failed();
         assert_eq!(marks.get(&a), (0, 3));
         // The share answers again, and the file holds the rating.
         drop(share);
@@ -1584,7 +1579,7 @@ mod tests {
             e.display(),
             f.display()
         );
-        std::fs::write(&file, text).unwrap();
+        fs::write(&file, text).unwrap();
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(file.clone()));
         let mut marks = super::read_marks();
         let unlisted = unlisted;
@@ -1617,10 +1612,10 @@ mod tests {
         settled(&mut marks);
         let share = SimulatedShare::over(&dir);
         share.opens_fail(&file, libc::EIO);
-        crate::files::file_io::take_saves_failed();
+        file_io::take_saves_failed();
         marks.read_again();
         settled(&mut marks);
-        crate::files::file_io::take_saves_failed();
+        file_io::take_saves_failed();
         drop(share);
         let shown = [&a, &c, &d, &f].map(|p| marks.get(p));
         assert_eq!(
@@ -1639,18 +1634,18 @@ mod tests {
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(file.clone()));
         let (mut app, ctx) = app_on(&dir);
         // Another window marks b.jpg after this one read the marks.
-        std::fs::write(&file, format!("1\t0\t{}\n", dir.join("b.jpg").display())).unwrap();
+        fs::write(&file, format!("1\t0\t{}\n", dir.join("b.jpg").display())).unwrap();
         app.list
             .set_files(["a.jpg", "b.jpg"].iter().map(Into::into).collect());
         app.run(&ctx, actions::Action::SelectMark1);
-        crate::files::file_io::wait_for_queued_writes();
+        file_io::wait_for_queued_writes();
         app.receive_answers(&ctx);
         assert_eq!(app.list.selected(), &[1].into());
         // A selection the user changed before the read came back is left as it is.
-        std::fs::write(&file, format!("1\t0\t{}\n", dir.join("a.jpg").display())).unwrap();
+        fs::write(&file, format!("1\t0\t{}\n", dir.join("a.jpg").display())).unwrap();
         app.run(&ctx, actions::Action::SelectMark1);
         app.list.select([0, 1].into());
-        crate::files::file_io::wait_for_queued_writes();
+        file_io::wait_for_queued_writes();
         app.receive_answers(&ctx);
         assert_eq!(app.list.selected(), &[0, 1].into());
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
@@ -1668,7 +1663,7 @@ mod tests {
         ctx.set_request_repaint_callback(move |_| set.store(true, Ordering::Relaxed));
         let mut marks = super::read_marks().repainting(&ctx);
         marks.refresh();
-        crate::files::file_io::wait_for_queued_writes();
+        file_io::wait_for_queued_writes();
         assert!(asked.load(Ordering::Relaxed), "no frame asked for");
         settled(&mut marks);
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
@@ -1701,7 +1696,7 @@ mod tests {
         );
         let mut marks = super::Marks::default();
         marks.rate(&unlisted(&[a.clone(), b.clone()]), 3);
-        crate::files::file_io::take_saves_failed();
+        file_io::take_saves_failed();
         marks.rate(&unlisted(&[odd.join("c.png")]), 2);
         marks.follow_files(
             vec![(a.clone(), odd.join("a.png"))],
@@ -1717,7 +1712,7 @@ mod tests {
             &odd.join("b.png"),
         ];
         assert!(lost.iter().all(|p| marks.get(p) == (0, 0)));
-        let told = crate::files::file_io::take_saves_failed();
+        let told = file_io::take_saves_failed();
         assert_eq!(told.len(), 3, "{told:?}");
         // The file's own writer leaves such a name out too.
         let kept = HashMap::from([(odd.join("d.png"), (0, 3)), (a.clone(), (0, 1))]);
@@ -1741,7 +1736,7 @@ mod tests {
         // This window read the marks before the other one wrote these.
         let mut marks = super::Marks::default();
         let text = format!("0\t3\t{}\n0\t2\t{}\n", a.display(), b.display());
-        std::fs::write(&file, text).unwrap();
+        fs::write(&file, text).unwrap();
         marks.follow_files(
             vec![(a.clone(), c.clone())],
             super::Transfer::Move,
@@ -1769,7 +1764,7 @@ mod tests {
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
         // This window read the marks before the other one set mark 1 on a.png.
         let mut marks = super::read_marks();
-        std::fs::write(&file, format!("1\t0\t{}\n", a.display())).unwrap();
+        fs::write(&file, format!("1\t0\t{}\n", a.display())).unwrap();
         marks.toggle(&unlisted(slice::from_ref(&a)), 1);
         super::write(&file, super::SENT.with(|sent| sent.take()));
         assert_eq!(
@@ -1794,10 +1789,10 @@ mod tests {
         let file = dir.join("marks");
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(file.clone()));
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
-        std::fs::write(&file, format!("1\t0\t{}\n", a.display())).unwrap();
+        fs::write(&file, format!("1\t0\t{}\n", a.display())).unwrap();
         let mut marks = super::read_marks();
-        let t = std::fs::metadata(&file).unwrap().modified().unwrap();
-        let f = std::fs::OpenOptions::new()
+        let t = fs::metadata(&file).unwrap().modified().unwrap();
+        let f = fs::OpenOptions::new()
             .write(true)
             .truncate(true)
             .open(&file)
@@ -1822,7 +1817,7 @@ mod tests {
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(file.clone()));
         let (a, b, c) = (dir.join("a.png"), dir.join("b.png"), dir.join("c.png"));
         let text = format!("0\t3\t{}\n0\t2\t{}\n", a.display(), b.display());
-        std::fs::write(&file, text).unwrap();
+        fs::write(&file, text).unwrap();
         // The window takes the file as known, as when its refresh is skipped.
         super::known_stamps().insert(file.clone(), super::file_stamp(&file));
         let mut marks = super::Marks::default();
@@ -1835,7 +1830,7 @@ mod tests {
         marks.forget(slice::from_ref(&b), None);
         let sent: Vec<super::Edit> = super::SENT.with(|sent| sent.take());
         super::write(&file, sent);
-        let now = super::parse(&std::fs::read(&file).unwrap());
+        let now = super::parse(&fs::read(&file).unwrap());
         assert_eq!(now, HashMap::from([(c.clone(), (0, 3))]));
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
     }
@@ -1848,13 +1843,13 @@ mod tests {
         let file = dir.join("marks");
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(file.clone()));
         let (a, b, c) = (dir.join("a.png"), dir.join("b.png"), dir.join("c.png"));
-        std::fs::write(&file, format!("1\t0\t{}\n", c.display())).unwrap();
+        fs::write(&file, format!("1\t0\t{}\n", c.display())).unwrap();
         let mut marks = super::read_marks();
         marks.rate(&unlisted(slice::from_ref(&a)), 4);
         // Another window marked b.png while this window's stars of a.png were still queued.
-        let mut text = std::fs::read(&file).unwrap();
+        let mut text = fs::read(&file).unwrap();
         text.extend(format!("0\t2\t{}\n", b.display()).as_bytes());
-        std::fs::write(&file, text).unwrap();
+        fs::write(&file, text).unwrap();
         super::TEST_WRITES_QUEUED.with(|q| q.set(true));
         // The user clears c.png's only mark, and then deletes the three files.
         marks.toggle(&unlisted(slice::from_ref(&c)), 1);
@@ -1866,7 +1861,7 @@ mod tests {
         let mut was = lock_even_if_poisoned(&for_undo).clone();
         was.sort();
         assert_eq!(was, [(a, (0, 4)), (b, (0, 2))]);
-        assert!(super::parse(&std::fs::read(&file).unwrap()).is_empty());
+        assert!(super::parse(&fs::read(&file).unwrap()).is_empty());
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
     }
 
@@ -1883,8 +1878,8 @@ mod tests {
         super::write(&file, vec![stars(&a, 4)]);
         // The file's bytes gone but the file and its time kept: read again, it would have no
         // stars.
-        let t = std::fs::metadata(&file).unwrap().modified().unwrap();
-        let f = std::fs::OpenOptions::new()
+        let t = fs::metadata(&file).unwrap().modified().unwrap();
+        let f = fs::OpenOptions::new()
             .write(true)
             .truncate(true)
             .open(&file)
@@ -1894,7 +1889,7 @@ mod tests {
         assert_eq!(marks.get(&a), (0, 4));
         // Another window's write just after, maybe in the same tick of the clock: read.
         super::write(&file, vec![stars(&a, 4)]);
-        crate::files::file_io::edit_shared(&file, |old| {
+        file_io::edit_shared(&file, |old| {
             let mut text = old.to_vec();
             text.extend(format!("0\t2\t{}\n", b.display()).as_bytes());
             (text, ())
@@ -1913,11 +1908,11 @@ mod tests {
         let file = dir.join("marks");
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(file.clone()));
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
-        std::fs::write(&a, "a").unwrap();
-        std::fs::write(&b, "b").unwrap();
+        fs::write(&a, "a").unwrap();
+        fs::write(&b, "b").unwrap();
         let listed = |p: &Path| {
-            let identity = crate::files::file_io::identity_of(p);
-            crate::files::file_io::ListedFile::new(
+            let identity = file_io::identity_of(p);
+            file_io::ListedFile::new(
                 list::ListedIdentity::in_a_test(p.to_path_buf(), identity),
                 &Default::default(),
             )
@@ -1925,12 +1920,12 @@ mod tests {
         let (listed_a, listed_b) = (listed(&a), listed(&b));
         // Another file takes a.png's name, made before the old one goes, so it has another
         // inode.
-        std::fs::write(dir.join("new"), "new").unwrap();
-        std::fs::rename(dir.join("new"), &a).unwrap();
+        fs::write(dir.join("new"), "new").unwrap();
+        fs::rename(dir.join("new"), &a).unwrap();
         let mut marks = super::read_marks();
         marks.rate(&[listed_a, listed_b], 3);
         super::write(&file, super::SENT.with(|sent| sent.take()));
-        let now = super::parse(&std::fs::read(&file).unwrap());
+        let now = super::parse(&fs::read(&file).unwrap());
         assert_eq!((now.get(&a), now.get(&b)), (None, Some(&(0, 3))));
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
     }
@@ -1944,8 +1939,8 @@ mod tests {
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(file.clone()));
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
         // A file with a mark already, so the refused write leaves it as it is.
-        std::fs::write(&file, format!("0\t2\t{}\n", b.display())).unwrap();
-        let entry = [crate::files::file_io::ListedFile::unchecked_entry(
+        fs::write(&file, format!("0\t2\t{}\n", b.display())).unwrap();
+        let entry = [file_io::ListedFile::unchecked_entry(
             a.clone(),
             &Default::default(),
         )];
@@ -1955,9 +1950,9 @@ mod tests {
         marks.change(&entry, super::Change::Stars(3));
         marks.change(&entry, super::Change::Toggle(1));
         assert_eq!(marks.get(&a), (1, 3));
-        crate::files::file_io::take_saves_failed();
+        file_io::take_saves_failed();
         super::write(&file, super::SENT.with(|sent| sent.take()));
-        assert_eq!(crate::files::file_io::take_saves_failed().len(), 1);
+        assert_eq!(file_io::take_saves_failed().len(), 1);
         refreshed(&mut marks);
         assert_eq!((marks.get(&a), marks.get(&b)), ((0, 0), (0, 2)));
         marks.rate(&entry, 3);
@@ -1975,23 +1970,23 @@ mod tests {
         let file = dir.join("marks");
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(file.clone()));
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
-        std::fs::write(&a, "a").unwrap();
-        std::fs::write(&b, "b").unwrap();
-        let identity = crate::files::file_io::identity_of(&a);
-        let listed = crate::files::file_io::ListedFile::new(
+        fs::write(&a, "a").unwrap();
+        fs::write(&b, "b").unwrap();
+        let identity = file_io::identity_of(&a);
+        let listed = file_io::ListedFile::new(
             list::ListedIdentity::in_a_test(a.clone(), identity),
             &Default::default(),
         );
         let (held, lock_held) = mpsc::channel();
-        let other = crate::support::threads::spawn_in_a_test({
+        let other = threads::spawn_in_a_test({
             let (file, a, b) = (file.clone(), a.clone(), b.clone());
             move || {
-                crate::files::file_io::edit_shared(&file, |old| {
+                file_io::edit_shared(&file, |old| {
                     held.send(()).unwrap();
                     std::thread::sleep(Duration::from_millis(300));
-                    std::fs::rename(&a, a.with_extension("between")).unwrap();
-                    std::fs::rename(&b, &a).unwrap();
-                    std::fs::rename(a.with_extension("between"), &b).unwrap();
+                    fs::rename(&a, a.with_extension("between")).unwrap();
+                    fs::rename(&b, &a).unwrap();
+                    fs::rename(a.with_extension("between"), &b).unwrap();
                     (old.to_vec(), ())
                 })
                 .unwrap();
@@ -2001,7 +1996,7 @@ mod tests {
         super::read_marks().rate(&[listed], 3);
         super::write(&file, super::SENT.with(|sent| sent.take()));
         other.join().unwrap();
-        let now = super::parse(&std::fs::read(&file).unwrap_or_default());
+        let now = super::parse(&fs::read(&file).unwrap_or_default());
         assert_eq!((now.get(&a), now.get(&b)), (None, None));
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
     }
@@ -2012,7 +2007,7 @@ mod tests {
         let dir = temp_dir();
         // A folder where the marks file would be: it cannot be read or written over.
         let file = dir.join("marks");
-        std::fs::create_dir_all(&file).unwrap();
+        fs::create_dir_all(&file).unwrap();
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(file.clone()));
         let a = dir.join("a.png");
         let mut marks = super::read_marks();
@@ -2031,12 +2026,12 @@ mod tests {
         let dir = temp_dir();
         // A folder where the marks file would be: it cannot be written.
         let file = dir.join("marks");
-        std::fs::create_dir_all(&file).unwrap();
+        fs::create_dir_all(&file).unwrap();
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(file.clone()));
         let (a, b) = (dir.join("a.jpg"), dir.join("b.jpg"));
         // The photos are there, as marks follow only to a name where a file is.
-        std::fs::write(&a, "a").unwrap();
-        std::fs::write(&b, "b").unwrap();
+        fs::write(&a, "a").unwrap();
+        fs::write(&b, "b").unwrap();
         let swap = vec![(a.clone(), b.clone()), (b.clone(), a.clone())];
         super::write(
             &file,
@@ -2048,9 +2043,9 @@ mod tests {
             )],
         );
         // The file as it was before, readable again.
-        std::fs::remove_dir(&file).unwrap();
+        fs::remove_dir(&file).unwrap();
         let text = format!("0\t1\t{}\n0\t2\t{}\n", a.display(), b.display());
-        std::fs::write(&file, text).unwrap();
+        fs::write(&file, text).unwrap();
         let mut marks = super::read_marks();
         assert_eq!((marks.get(&a), marks.get(&b)), ((0, 2), (0, 1)));
         let c = dir.join("c.jpg");
@@ -2062,7 +2057,7 @@ mod tests {
             )],
         );
         refreshed(&mut marks);
-        let written = super::parse(&std::fs::read(&file).unwrap());
+        let written = super::parse(&fs::read(&file).unwrap());
         for map in [&marks.by_path, &written] {
             assert_eq!((map.get(&a), map.get(&b)), (Some(&(0, 2)), Some(&(0, 1))));
         }
@@ -2079,7 +2074,7 @@ mod tests {
         let file = dir.join("marks");
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(file.clone()));
         let newer = "192\t3\t/a.jpg\nrejected\t1\t/b.jpg\ngarbage\nx\ty\tz\n\t\t/d.jpg\n";
-        std::fs::write(&file, newer).unwrap();
+        fs::write(&file, newer).unwrap();
         let a = std::path::PathBuf::from("/a.jpg");
         let mut marks = super::read_marks();
         assert_eq!(marks.get(&a), (192, 3));
@@ -2088,7 +2083,7 @@ mod tests {
         let mark = super::Edit::Change(unlisted(vec![a.clone()]), super::Change::Mark(1, true));
         let stars = super::Edit::Change(unlisted(["/c.jpg"]), super::Change::Stars(2));
         super::write(&file, vec![mark, stars]);
-        let text = std::fs::read_to_string(&file).unwrap();
+        let text = fs::read_to_string(&file).unwrap();
         for line in [
             "193\t3\t/a.jpg\n",
             "rejected\t1\t/b.jpg\n",
@@ -2112,7 +2107,7 @@ mod tests {
         let change = |change| {
             let files = unlisted(["/a.jpg"]);
             super::write(&file, vec![super::Edit::Change(files, change)]);
-            std::fs::read_to_string(&file).unwrap()
+            fs::read_to_string(&file).unwrap()
         };
         assert_eq!(change(super::Change::NoStars), "128\t0\t/a.jpg\n");
         assert_eq!(change(super::Change::Stars(0)), "128\t0\t/a.jpg\n");
@@ -2129,7 +2124,7 @@ mod tests {
         let dir = temp_dir();
         let file = dir.join("marks");
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(file.clone()));
-        std::fs::write(&file, "0\t7\t/a.jpg\n2\t9\t/b.jpg\n").unwrap();
+        fs::write(&file, "0\t7\t/a.jpg\n2\t9\t/b.jpg\n").unwrap();
         let (a, b) = (
             std::path::PathBuf::from("/a.jpg"),
             std::path::PathBuf::from("/b.jpg"),
@@ -2141,7 +2136,7 @@ mod tests {
         let mark = super::Edit::Change(unlisted(vec![b.clone()]), super::Change::Mark(1, true));
         let stars = super::Edit::Change(unlisted(["/c.jpg"]), super::Change::Stars(2));
         super::write(&file, vec![mark, stars]);
-        let text = std::fs::read_to_string(&file).unwrap();
+        let text = fs::read_to_string(&file).unwrap();
         for line in ["0\t7\t/a.jpg\n", "3\t9\t/b.jpg\n", "0\t2\t/c.jpg\n"] {
             assert!(text.contains(line), "{line:?} not in {text:?}");
         }
@@ -2151,10 +2146,10 @@ mod tests {
     /// When neither $HOME nor $XDG_DATA_HOME is set.
     #[test]
     fn marks_without_a_marks_file_are_told() {
-        crate::files::file_io::take_saves_failed();
+        file_io::take_saves_failed();
         let stars = super::Edit::Change(unlisted(["/c.jpg"]), super::Change::Stars(2));
         super::write_to(None, vec![stars]);
-        let told = crate::files::file_io::take_saves_failed();
+        let told = file_io::take_saves_failed();
         assert!(told.iter().any(|e| e.contains("marks")), "{told:?}");
     }
 
@@ -2164,10 +2159,10 @@ mod tests {
     fn an_edit_that_changes_nothing_writes_nothing() {
         let dir = temp_dir();
         let file = dir.join("marks");
-        std::fs::write(&file, "1\t0\t/a.jpg\n").unwrap();
+        fs::write(&file, "1\t0\t/a.jpg\n").unwrap();
         let stamp = || {
             use std::os::unix::fs::MetadataExt;
-            let meta = std::fs::metadata(&file).unwrap();
+            let meta = fs::metadata(&file).unwrap();
             (meta.ino(), meta.mtime_nsec())
         };
         let before = stamp();
@@ -2188,7 +2183,7 @@ mod tests {
             vec![super::Edit::Forget(vec!["/d.jpg".into()], None)],
         );
         assert_eq!(stamp(), before);
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), "1\t0\t/a.jpg\n");
+        assert_eq!(fs::read_to_string(&file).unwrap(), "1\t0\t/a.jpg\n");
     }
 
     /// A later file of an empty name would get them. They stay on the old name. A file that went on
@@ -2198,11 +2193,11 @@ mod tests {
         let dir = temp_dir();
         let file = dir.join("marks");
         let p = |n: &str| dir.join(n);
-        std::fs::write(p("there.jpg"), "a").unwrap();
-        std::fs::write(p("last.jpg"), "c").unwrap();
+        fs::write(p("there.jpg"), "a").unwrap();
+        fs::write(p("last.jpg"), "c").unwrap();
         // It was there when the record was made, so the marks follow the file there, and that is
         // told.
-        std::fs::write(p("unanswered.jpg"), "d").unwrap();
+        fs::write(p("unanswered.jpg"), "d").unwrap();
         let share = SimulatedShare::over(&dir);
         share.fails(&p("unanswered.jpg"), libc::EIO);
         let line = |stars: u8, n: &str| format!("0\t{stars}\t{}\n", p(n).display());
@@ -2213,7 +2208,7 @@ mod tests {
             line(4, "d.jpg"),
             line(5, "e.jpg"),
         ];
-        std::fs::write(&file, text.concat()).unwrap();
+        fs::write(&file, text.concat()).unwrap();
         let moves = vec![
             (p("a.jpg"), p("there.jpg")),
             (p("b.jpg"), p("gone.jpg")),
@@ -2244,7 +2239,7 @@ mod tests {
             ),
         ];
         super::write(&file, edits);
-        let written = super::parse(&std::fs::read(&file).unwrap());
+        let written = super::parse(&fs::read(&file).unwrap());
         assert_eq!(written.get(&p("there.jpg")), Some(&(0, 1)));
         assert_eq!(written.get(&p("b.jpg")), Some(&(0, 2)));
         assert_eq!(written.get(&p("gone.jpg")), None);
@@ -2253,7 +2248,7 @@ mod tests {
         assert_eq!(written.get(&p("unanswered.jpg")), Some(&(0, 4)));
         assert_eq!(written.get(&p("made.jpg")), Some(&(0, 5)));
         drop(share);
-        let told = crate::files::file_io::take_saves_failed();
+        let told = file_io::take_saves_failed();
         assert!(
             told.iter().any(|t| t.contains("unanswered.jpg")),
             "{told:?}"
@@ -2266,10 +2261,10 @@ mod tests {
     fn a_swap_with_a_failed_look_keeps_both_photos_marks() {
         let dir = temp_dir();
         let (file, p) = (dir.join("marks"), |n: &str| dir.join(n));
-        std::fs::write(p("a.jpg"), "b").unwrap();
-        std::fs::write(p("b.jpg"), "a").unwrap();
+        fs::write(p("a.jpg"), "b").unwrap();
+        fs::write(p("b.jpg"), "a").unwrap();
         let line = |stars: u8, n: &str| format!("0\t{stars}\t{}\n", p(n).display());
-        std::fs::write(&file, line(1, "a.jpg") + &line(2, "b.jpg")).unwrap();
+        fs::write(&file, line(1, "a.jpg") + &line(2, "b.jpg")).unwrap();
         let share = SimulatedShare::over(&dir);
         share.fails(&p("b.jpg"), libc::EIO);
         let swap = vec![(p("a.jpg"), p("b.jpg")), (p("b.jpg"), p("a.jpg"))];
@@ -2283,10 +2278,10 @@ mod tests {
             )],
         );
         drop(share);
-        let written = super::parse(&std::fs::read(&file).unwrap());
+        let written = super::parse(&fs::read(&file).unwrap());
         assert_eq!(written.get(&p("a.jpg")), Some(&(0, 2)));
         assert_eq!(written.get(&p("b.jpg")), Some(&(0, 1)));
-        let _ = crate::files::file_io::take_saves_failed();
+        let _ = file_io::take_saves_failed();
     }
 
     /// With no look at its new name at the next write. Risk: after a failed write of a Move of
@@ -2296,7 +2291,7 @@ mod tests {
     fn a_jobs_move_not_written_stays_a_jobs_move() {
         let dir = temp_dir();
         let (file, p) = (dir.join("marks"), |n: &str| dir.join(n));
-        std::fs::write(&file, format!("0\t3\t{}\n", p("a.jpg").display())).unwrap();
+        fs::write(&file, format!("0\t3\t{}\n", p("a.jpg").display())).unwrap();
         let moved = vec![(p("a.jpg"), p("b.jpg"))];
         super::keep_unwritten(
             &file,
@@ -2308,7 +2303,7 @@ mod tests {
             )],
         );
         super::write(&file, Vec::new());
-        let written = super::parse(&std::fs::read(&file).unwrap());
+        let written = super::parse(&fs::read(&file).unwrap());
         assert_eq!(written.get(&p("b.jpg")), Some(&(0, 3)));
     }
 
@@ -2567,14 +2562,14 @@ mod tests {
             let theirs = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF><rdf:Description \
                           rdf:about=\"\" xmlns:darktable=\"http://darktable.sf.net/\" \
                           darktable:history_end=\"7\"/></rdf:RDF></x:xmpmeta>";
-            std::fs::write(&side, theirs).unwrap();
+            fs::write(&side, theirs).unwrap();
             let mut order: Vec<_> = writers.iter().collect();
             if reversed {
                 order.reverse();
             }
             for (done, (name, write, _)) in order.iter().enumerate() {
                 write(&image).unwrap();
-                let text = std::fs::read_to_string(&side).unwrap();
+                let text = fs::read_to_string(&side).unwrap();
                 for (kept, _, mark) in &order[..=done] {
                     assert!(text.contains(mark), "{kept} lost after {name}: {text}");
                 }
@@ -2602,7 +2597,7 @@ mod tests {
         let edits = super::take_queued_edits();
         assert_eq!((writes_asked, edits.len()), (1, 100));
         super::write(&file, edits);
-        let now = super::parse(&std::fs::read(&file).unwrap());
+        let now = super::parse(&fs::read(&file).unwrap());
         let expected: HashMap<_, _> = paths.into_iter().map(|p| (p, (0, 3))).collect();
         assert_eq!(now, expected);
     }

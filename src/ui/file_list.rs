@@ -2624,11 +2624,14 @@ fn fade_scrolled_edges<R>(ui: &egui::Ui, scrolled: &egui::scroll_area::ScrollAre
 #[cfg(test)]
 mod tests {
     use super::Panel;
+    use crate::files::config;
     use crate::files::file_io;
     use crate::model::listing;
     use crate::support::test_support::{
-        TempDir, assert_panel_slides, draw_until_answered, temp_dir, test_config,
+        TempDir, assert_panel_slides, draw_until_answered, run_background_until, save_images,
+        temp_dir, test_config,
     };
+    use crate::ui::actions;
     use std::ffi::OsStr;
     use std::fs;
     use std::path::Path;
@@ -2639,9 +2642,7 @@ mod tests {
     fn small_tree() -> TempDir {
         let d = temp_dir();
         fs::create_dir_all(d.join("sub")).unwrap();
-        for file in ["a.png", "sub/b.png"] {
-            image::RgbImage::new(2, 2).save(d.join(file)).unwrap();
-        }
+        save_images(&d, 2, &["a.png", "sub/b.png"]);
         d
     }
 
@@ -2657,7 +2658,7 @@ mod tests {
         let d = small_tree();
         let (mut app, ctx) = app_on(&d);
         assert!(!app.folder.subfolders_this_session());
-        app.run(&ctx, crate::ui::actions::Action::Subfolders);
+        app.run(&ctx, actions::Action::Subfolders);
         wait_until(&mut app, &ctx, lists_both);
         assert!(app.folder.subfolders_this_session() && !app.config.include_subfolders);
         app.remote_command(&ctx, "subfolders off").unwrap();
@@ -2674,7 +2675,7 @@ mod tests {
         app.set_subfolders_at_start(&ctx, true);
         assert!(app.config.include_subfolders && app.folder.subfolders_this_session());
         wait_until(&mut app, &ctx, lists_both);
-        let config = crate::files::config::Config {
+        let config = config::Config {
             include_subfolders: true,
             ..test_config()
         };
@@ -2867,7 +2868,7 @@ mod tests {
     #[test]
     fn the_side_panel_slides_and_then_rests() {
         let dir = temp_dir();
-        image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
+        save_images(&dir, 4, &["a.png"]);
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
         let ctx_for_panel = ctx.clone();
         // The image, its thumbnail, the sizes and dates asked for and the folder's size are in
@@ -2960,7 +2961,7 @@ mod tests {
         let dir = temp_dir();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
         let (other, mine) = (dir.join("other"), dir.join("mine"));
-        let file = crate::files::config::sort_folders_path().unwrap();
+        let file = config::sort_folders_path().unwrap();
         let change = |add: Option<&Path>, remove: Option<&Path>| {
             let edit = |old: &[u8]| {
                 let dirs = sort_folders_changed(sort_folders_from(old), add, remove);
@@ -2974,7 +2975,7 @@ mod tests {
             let shown = a.folder.sort_folders();
             shown.contains(&other) && shown.contains(&mine)
         };
-        let shown = crate::support::test_support::run_background_until(&mut app, &ctx, has_both);
+        let shown = run_background_until(&mut app, &ctx, has_both);
         file_io::wait_for_queued_writes();
         change(None, Some(&other));
         change(None, Some(&mine));
@@ -3023,7 +3024,7 @@ mod tests {
     fn the_image_area_grid_opens_and_goes_back() {
         let dir = temp_dir();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
-        use crate::ui::actions::Action::{ImageAreaGrid, LeaveFullScreen};
+        use actions::Action::{ImageAreaGrid, LeaveFullScreen};
         app.run(&ctx, LeaveFullScreen);
         assert!(!app.panel.is_area_grid_on());
         app.run(&ctx, ImageAreaGrid);
@@ -3043,9 +3044,7 @@ mod tests {
     #[test]
     fn the_status_bar_tells_about_the_shown_image_under_the_grid() {
         let dir = temp_dir();
-        for name in ["a.png", "b.png", "c.png", "d.png"] {
-            image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
-        }
+        save_images(&dir, 4, &["a.png", "b.png", "c.png", "d.png"]);
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
         let listed = |a: &crate::App| a.list.files().len() == 4;
         crate::support::test_support::wait_until(&mut app, &ctx, listed);
@@ -3060,7 +3059,7 @@ mod tests {
             "the image area drew no panes"
         );
         assert_eq!(app.image_in_status_bar().0, 1);
-        app.run(&ctx, crate::ui::actions::Action::ImageAreaGrid);
+        app.run(&ctx, actions::Action::ImageAreaGrid);
         assert!(app.panel.is_area_grid_shown());
         app.show_file(&ctx, 3);
         frame(&mut app);
@@ -3077,9 +3076,7 @@ mod tests {
     #[test]
     fn the_status_bar_tells_about_the_shown_image_after_a_file_left_the_list() {
         let dir = temp_dir();
-        for name in ["a.png", "b.png", "c.png", "d.png"] {
-            image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
-        }
+        save_images(&dir, 4, &["a.png", "b.png", "c.png", "d.png"]);
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
         let listed = |a: &crate::App| a.list.files().len() == 4;
         crate::support::test_support::wait_until(&mut app, &ctx, listed);
@@ -3111,9 +3108,7 @@ mod tests {
     fn unticking_every_shown_type_leaves_the_files_out_once_the_bar_is_drawn() {
         use crate::support::test_support::{click_at, middle_of, texts_drawn};
         let dir = temp_dir();
-        for name in ["a.png", "b.png", "c.png", "d.png"] {
-            image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
-        }
+        save_images(&dir, 4, &["a.png", "b.png", "c.png", "d.png"]);
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
         let listed = |a: &crate::App| a.list.files().len() == 4;
         crate::support::test_support::wait_until(&mut app, &ctx, listed);
@@ -3200,12 +3195,12 @@ mod tests {
         let dir = temp_dir();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
         let named = app.cell();
-        app.run(&ctx, crate::ui::actions::Action::GridNames);
+        app.run(&ctx, actions::Action::GridNames);
         let bare = app.cell();
         assert_eq!(bare.x, named.x);
         assert_eq!(bare.y, app.thumb().y + 8.0);
         assert!(bare.y < named.y);
-        app.run(&ctx, crate::ui::actions::Action::GridNames);
+        app.run(&ctx, actions::Action::GridNames);
         assert_eq!(app.cell(), named);
     }
 
@@ -3214,7 +3209,7 @@ mod tests {
     fn a_slideshow_from_the_grid_shows_the_images() {
         let dir = temp_dir();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
-        use crate::ui::actions::Action::{ImageAreaGrid, LeaveFullScreen, Slideshow};
+        use actions::Action::{ImageAreaGrid, LeaveFullScreen, Slideshow};
         app.run(&ctx, ImageAreaGrid);
         app.run(&ctx, Slideshow);
         assert!(app.panel.is_area_grid_on() && !app.panel.is_area_grid_shown());
@@ -3309,7 +3304,7 @@ mod tests {
     fn sizes_and_dates_come_from_the_background() {
         use crate::support::test_support::{app_on, wait_until};
         let dir = temp_dir();
-        image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
+        save_images(&dir, 4, &["a.png"]);
         let size = fs::metadata(dir.join("a.png")).unwrap().len();
         let (mut app, ctx) = app_on(&dir);
         assert_eq!(app.file_details(0), None);

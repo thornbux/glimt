@@ -140,8 +140,7 @@ pub(crate) fn stars_held(path: &Path) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use crate::metadata::marks;
-    use crate::support::test_support::{app_on, wait_until};
-    use crate::support::test_support::{temp_dir, unlisted};
+    use crate::support::test_support::{app_on, save_images, temp_dir, unlisted, wait_until};
     use crate::ui::actions::Action;
     use std::fs;
 
@@ -152,9 +151,7 @@ mod tests {
     #[test]
     fn stars_in_sidecars_show_and_are_found_with_the_setting() {
         let dir = temp_dir();
-        for name in ["a.png", "b.png", "c.png"] {
-            image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
-        }
+        save_images(&dir, 2, &["a.png", "b.png", "c.png"]);
         let (mut app, ctx) = app_on(&dir);
         let paths: Vec<_> = (0..3).map(|i| app.path(i)).collect();
         for (path, stars) in paths.iter().zip([4, 5]) {

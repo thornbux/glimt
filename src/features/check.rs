@@ -285,7 +285,7 @@ fn summary(
 
 #[cfg(test)]
 mod tests {
-    use crate::support::test_support::{SimulatedShare, app_on, temp_dir};
+    use crate::support::test_support::{SimulatedShare, app_on, save_images, temp_dir};
     use std::ffi::OsStr;
     use std::fs;
     use std::thread;
@@ -296,9 +296,7 @@ mod tests {
     #[test]
     fn a_file_that_could_not_be_read_is_not_called_broken() {
         let dir = temp_dir();
-        image::RgbImage::new(4, 4)
-            .save(dir.join("away.png"))
-            .unwrap();
+        save_images(&dir, 4, &["away.png"]);
         fs::write(dir.join("text.png"), b"not a picture").unwrap();
         let (mut app, ctx) = app_on(&dir);
         let names: Vec<_> = app.list.files().to_vec();

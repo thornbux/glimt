@@ -733,10 +733,11 @@ pub(crate) fn start_screen_wait() {
 #[cfg(test)]
 mod tests {
     use crate::support::test_support::{broken, change_shared_settings, temp_dir};
-    use crate::support::threads::lock_even_if_poisoned;
+    use crate::support::threads;
     use std::fs;
     use std::thread;
     use std::time::{Duration, Instant};
+    use threads::lock_even_if_poisoned;
 
     /// A file that is no profile is refused with the reason. The answer comes with the busy
     /// pointer.
@@ -886,7 +887,7 @@ mod tests {
         assert_eq!(shown(), on_p3);
         super::set_screen(&srgb).unwrap();
         assert!(
-            crate::support::threads::read_even_if_poisoned(&super::COLOUR)
+            threads::read_even_if_poisoned(&super::COLOUR)
                 .screen
                 .is_none()
         );
@@ -923,7 +924,7 @@ mod tests {
             own_srgb.as_slice().hash(&mut h);
             h.finish().max(2)
         };
-        let c = crate::support::threads::read_even_if_poisoned(&super::COLOUR);
+        let c = threads::read_even_if_poisoned(&super::COLOUR);
         assert!(matches!(
             lock_even_if_poisoned(&c.transforms).get(&(key, false, super::Form::of(&grey()))),
             Some(None)
@@ -935,7 +936,7 @@ mod tests {
             dated[30] = day;
             super::to_display(grey(), Some(&dated));
         }
-        let c = crate::support::threads::read_even_if_poisoned(&super::COLOUR);
+        let c = threads::read_even_if_poisoned(&super::COLOUR);
         assert!(lock_even_if_poisoned(&c.transforms).len() <= 64);
         drop(c);
         super::set_screen("").unwrap();

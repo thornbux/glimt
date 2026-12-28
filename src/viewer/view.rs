@@ -2619,11 +2619,13 @@ fn notice_layout(messages: &[NoticeMessage], width: f32) -> egui::text::LayoutJo
 
 #[cfg(test)]
 mod tests {
+    use crate::files::new_names;
     use crate::images::decode;
     use crate::model::listing;
-    use crate::support::test_support::app_on;
-    use crate::support::test_support::{temp_dir, wait_until};
+    use crate::support::test_support::{app_on, save_images, temp_dir, wait_until};
     use crate::support::threads;
+    use crate::ui::actions;
+    use eframe::egui;
     use std::fs;
     use std::thread;
 
@@ -2749,9 +2751,7 @@ mod tests {
     #[test]
     fn another_image_starts_afresh() {
         let dir = temp_dir();
-        for name in ["a.png", "b.png"] {
-            image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
-        }
+        save_images(&dir, 4, &["a.png", "b.png"]);
         let (mut app, ctx) = app_on(&dir);
         app.config.save_orientation = false;
         app.viewing.turn = (1, true);
@@ -2770,9 +2770,7 @@ mod tests {
     fn a_decode_again_keeps_the_sharp_image_of_the_same_file() {
         use eframe::egui::{Color32, ColorImage};
         let dir = temp_dir();
-        for name in ["a.png", "b.png"] {
-            image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
-        }
+        save_images(&dir, 4, &["a.png", "b.png"]);
         let (mut app, ctx) = app_on(&dir);
         let texture = |name| {
             ctx.load_texture(
@@ -2801,13 +2799,11 @@ mod tests {
     #[test]
     fn an_image_left_lets_go_of_its_zoomed_part() {
         let dir = temp_dir();
-        for name in ["a.png", "b.png"] {
-            image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
-        }
+        save_images(&dir, 4, &["a.png", "b.png"]);
         let (mut app, ctx) = app_on(&dir);
         let shown = app.list.shown();
         let path = app.path(shown);
-        let part = super::ZoomedPart::new(path.clone(), eframe::egui::TextureId::Managed(1));
+        let part = super::ZoomedPart::new(path.clone(), egui::TextureId::Managed(1));
         let wanted = part.wanted();
         app.decoding.zoomed_part = Some(part);
         app.decoding.part_failed =
@@ -2823,9 +2819,11 @@ mod tests {
     #[test]
     fn an_image_read_ahead_is_awaited_once_it_is_the_next_one() {
         let dir = temp_dir();
-        for name in ["a.png", "b.png", "c.png", "d.png", "e.png", "f.png"] {
-            image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
-        }
+        save_images(
+            &dir,
+            2,
+            &["a.png", "b.png", "c.png", "d.png", "e.png", "f.png"],
+        );
         let (mut app, ctx) = app_on(&dir);
         assert_eq!(app.decoding.preload.load(super::Ordering::Relaxed), 2);
         app.show_file(&ctx, 2);
@@ -2847,16 +2845,11 @@ mod tests {
         let tree = dir.join("tree");
         fs::create_dir_all(tree.join("sub")).unwrap();
         fs::write(tree.join("sub").join("1.jpg"), "x").unwrap();
-        crate::files::new_names::test_mount(&tree, Some("cifs"));
+        new_names::test_mount(&tree, Some("cifs"));
         let walk = {
             let (tree, awaited) = (tree.clone(), app.decoding.images_awaited().clone());
             threads::spawn_in_a_test(move || {
-                let types = listing::Types {
-                    images: true,
-                    raw: false,
-                    videos: false,
-                    hidden: false,
-                };
+                let types = listing::Types::IMAGES;
                 let stop = std::sync::atomic::AtomicBool::new(false);
                 listing::list_tree(&tree, types, &stop, &awaited, |_| {}, |_| {}).is_ok()
             })
@@ -2868,7 +2861,7 @@ mod tests {
             app.receive_decoded(&ctx);
         }
         let walked = walk.join().unwrap();
-        crate::files::new_names::test_mount(&tree, None);
+        new_names::test_mount(&tree, None);
         assert!(waited, "the walk waits for the next image");
         assert!(walked);
         assert!(app.list.loaded_images().contains_key(&4), "decoded");
@@ -2913,9 +2906,7 @@ mod tests {
     #[test]
     fn a_failed_full_resolution_decode_leaves_the_size_shown() {
         let dir = temp_dir();
-        for name in ["a.png", "b.png"] {
-            image::RgbImage::new(8, 8).save(dir.join(name)).unwrap();
-        }
+        save_images(&dir, 8, &["a.png", "b.png"]);
         let (mut app, ctx) = app_on(&dir);
         let loaded = |a: &crate::App| a.list.loaded_images().contains_key(&0);
         wait_until(&mut app, &ctx, loaded);
@@ -2935,11 +2926,9 @@ mod tests {
     /// Alt+arrow does nothing where the layout has no pane that way.
     #[test]
     fn a_pane_key_follows_the_grid() {
-        use crate::ui::actions::Action;
+        use actions::Action;
         let dir = temp_dir();
-        for name in ["a.png", "b.png", "c.png"] {
-            image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
-        }
+        save_images(&dir, 4, &["a.png", "b.png", "c.png"]);
         let (mut app, ctx) = app_on(&dir);
         app.config.save_orientation = false;
         for (layout, dead, live) in [
@@ -2960,11 +2949,9 @@ mod tests {
     /// the list.
     #[test]
     fn a_pane_key_in_compare_shows_the_compared_image() {
-        use crate::ui::actions::Action;
+        use actions::Action;
         let dir = temp_dir();
-        for name in ["a.png", "b.png", "c.png", "d.png", "e.png"] {
-            image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
-        }
+        save_images(&dir, 4, &["a.png", "b.png", "c.png", "d.png", "e.png"]);
         let (mut app, ctx) = app_on(&dir);
         app.config.save_orientation = false;
         app.show_file(&ctx, 0);
@@ -2991,7 +2978,7 @@ mod tests {
     /// A 4:3 image in a 2:1 view.
     #[test]
     fn fits_in_each_mode() {
-        let view = eframe::egui::vec2(200.0, 100.0);
+        let view = egui::vec2(200.0, 100.0);
         let fits = [0, 1, 2, 3].map(|m| super::fit_scale(view, [400.0, 300.0], m));
         assert_eq!(fits, [1.0 / 3.0, 0.5, 1.0 / 3.0, 0.5]);
     }
@@ -3101,7 +3088,7 @@ mod tests {
     /// also while it waits at the gate for the image awaited.
     #[test]
     fn an_image_read_ahead_that_was_passed_leaves_the_decoders_at_once() {
-        use crate::files::new_names::test_mount;
+        use new_names::test_mount;
         use std::sync::atomic::{AtomicBool, AtomicUsize};
         use std::sync::{Arc, Mutex};
         use std::time::{Duration, Instant};
@@ -3114,7 +3101,7 @@ mod tests {
         awaited.set(vec![dir.join("shown.jpg")]);
         // Two decoders, as the last one does not wait at the gate.
         let (jobs, done) = super::spawn_decoders(
-            &eframe::egui::Context::default(),
+            &egui::Context::default(),
             2,
             (&kept, &awaited),
             &Arc::new(AtomicUsize::new(1)),
@@ -3155,7 +3142,7 @@ mod tests {
     /// With more images read ahead than decoders, one is still left for the image awaited (#295).
     #[test]
     fn a_decoder_is_left_for_the_image_awaited() {
-        use crate::files::new_names::test_mount;
+        use new_names::test_mount;
         use std::sync::atomic::{AtomicBool, AtomicUsize};
         use std::sync::{Arc, Mutex};
         use std::time::{Duration, Instant};
@@ -3168,7 +3155,7 @@ mod tests {
         );
         awaited.set(vec![dir.join("shown.jpg")]);
         let (jobs, done) = super::spawn_decoders(
-            &eframe::egui::Context::default(),
+            &egui::Context::default(),
             2,
             (&kept, &awaited),
             &Arc::new(AtomicUsize::new(1)),

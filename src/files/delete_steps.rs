@@ -296,23 +296,19 @@ fn still_picked<'a>(
 }
 
 /// With the RAW files leaving with the delete counted over the chunk alone, for a test of one
-/// chunk.
+/// chunk. Returns the files gone, and the errors.
 #[cfg(test)]
 pub(super) fn delete_chunk_alone(
     chunk: &[PathBuf],
     picked: &PickedFingerprints,
     how: (Removal, Option<&mut journal::DeleteLog>),
-    errors: &mut Vec<ShownText>,
-) -> (
-    Vec<PathBuf>,
-    Vec<TrashedSidecar>,
-    Vec<(PathBuf, NotDeleted)>,
-) {
+) -> (Vec<PathBuf>, Vec<ShownText>) {
     let mut leaving = Leaving::new(chunk, Transfer::Move);
     let mut names = xmp::AdobeNames::leaving(chunk);
     let job_so_far = (&mut leaving, &mut names, &mut Vec::new());
-    let deleted = delete_chunk(chunk, picked, how, job_so_far, errors);
-    (deleted.gone, deleted.sides, deleted.not_deleted)
+    let mut errors = Vec::new();
+    let deleted = delete_chunk(chunk, picked, how, job_so_far, &mut errors);
+    (deleted.gone, errors)
 }
 
 /// In the delete's `log`, when there is one.

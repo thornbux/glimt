@@ -2743,13 +2743,19 @@ pub(crate) fn read_sort_folders() -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use crate::files::file_io;
+    use crate::files::jobs;
+    use crate::files::new_names;
+    use crate::model::listing;
+    use crate::support::format;
     use crate::support::test_support::{
-        TempDir, app_starting_on, exif_with_every_row, open_now, saved_lists_held, temp_dir,
-        test_config,
+        TempDir, app_on, app_starting_on, contract_folder, exif_with_every_row, open_now,
+        run_background_until, save_images, saved_lists_held, temp_dir, test_config, wait_until,
     };
-    use crate::support::test_support::{app_on, contract_folder, run_background_until, wait_until};
+    use crate::support::threads;
+    use crate::ui::actions;
     use eframe::egui;
     use std::ffi::OsStr;
+    use std::fs;
     use std::io;
     use std::path::Path;
     use std::slice;
@@ -2764,11 +2770,11 @@ mod tests {
     fn a_name_another_file_took_is_read_again() {
         let dir = temp_dir();
         for name in ["a.png", "b.png", "c.png"] {
-            std::fs::write(dir.join(name), name).unwrap();
+            fs::write(dir.join(name), name).unwrap();
         }
         let (mut app, ctx) = app_on(&dir);
         wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
-        let listing = |names: &[&str]| -> Vec<crate::model::listing::ListedName> {
+        let listing = |names: &[&str]| -> Vec<listing::ListedName> {
             let id = |n: &str| file_io::identity_of(&dir.join(n));
             names.iter().map(|n| (n.into(), id(n))).collect()
         };
@@ -2776,9 +2782,9 @@ mod tests {
         let index = [("a.png", "canon"), ("b.png", "nikon"), ("c.png", "pentax")];
         (app.search).set_exif_index(index.map(|(n, t)| (n.into(), t.into())).into());
         // Another window swaps a.png and c.png, and the listing comes in another order.
-        std::fs::rename(dir.join("a.png"), dir.join("t.png")).unwrap();
-        std::fs::rename(dir.join("c.png"), dir.join("a.png")).unwrap();
-        std::fs::rename(dir.join("t.png"), dir.join("c.png")).unwrap();
+        fs::rename(dir.join("a.png"), dir.join("t.png")).unwrap();
+        fs::rename(dir.join("c.png"), dir.join("a.png")).unwrap();
+        fs::rename(dir.join("t.png"), dir.join("c.png")).unwrap();
         app.replace_files(&ctx, listing(&["a.png", "c.png", "b.png"]), None);
         assert!(app.search.reads_exif_again("a.png") && app.search.reads_exif_again("c.png"));
         assert!(!app.search.reads_exif_again("b.png"));
@@ -2790,11 +2796,11 @@ mod tests {
     fn a_name_another_file_took_is_not_selected_again() {
         let dir = temp_dir();
         for name in ["a.png", "b.png", "c.png", "d.png"] {
-            std::fs::write(dir.join(name), name).unwrap();
+            fs::write(dir.join(name), name).unwrap();
         }
         let (mut app, ctx) = app_on(&dir);
         wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
-        let listing = |names: &[&str]| -> Vec<crate::model::listing::ListedName> {
+        let listing = |names: &[&str]| -> Vec<listing::ListedName> {
             let id = |n: &str| file_io::identity_of(&dir.join(n));
             names.iter().map(|n| (n.into(), id(n))).collect()
         };
@@ -2805,7 +2811,7 @@ mod tests {
         assert_eq!(app.list.hidden_selected(), &[3].into());
         // Another window gives a.png's name to c.png, c.png's to d.png and d.png's to a.png.
         for (from, to) in [("a", "t"), ("c", "a"), ("d", "c"), ("t", "d")] {
-            std::fs::rename(
+            fs::rename(
                 dir.join(format!("{from}.png")),
                 dir.join(format!("{to}.png")),
             )
@@ -2864,7 +2870,7 @@ mod tests {
     fn a_whole_list_like_its_last_part_keeps_the_sizes_read() {
         let dir = temp_dir();
         for name in ["a.png", "b.png"] {
-            std::fs::write(dir.join(name), name).unwrap();
+            fs::write(dir.join(name), name).unwrap();
         }
         let (mut app, ctx) = app_on(&dir);
         wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
@@ -2905,7 +2911,7 @@ mod tests {
         thread::sleep(std::time::Duration::from_millis(100));
         // Another window moves a.png to c.png, and its writer follows it in the collection.
         let (a, c) = (dir.join("a.png"), dir.join("c.png"));
-        std::fs::rename(&a, &c).unwrap();
+        fs::rename(&a, &c).unwrap();
         let follow = |all: &mut Vec<std::path::PathBuf>| {
             for p in all.iter_mut().filter(|p| p.ends_with("a.png")) {
                 *p = c.clone();
@@ -2928,8 +2934,8 @@ mod tests {
         let dir = temp_dir();
         let (x, y, z) = (dir.join("x"), dir.join("y"), dir.join("z"));
         for d in [&x, &y, &z] {
-            std::fs::create_dir_all(d).unwrap();
-            image::RgbImage::new(2, 2).save(d.join("a.png")).unwrap();
+            fs::create_dir_all(d).unwrap();
+            save_images(d, 2, &["a.png"]);
         }
         let (mut app, ctx) = app_on(&x);
         app.open_folders(&ctx, vec![x.clone(), y.clone()]);
@@ -2940,10 +2946,10 @@ mod tests {
         wait_until(&mut app, &ctx, count(2));
         // The watcher reads the folders' times when it starts, which is to be before the change.
         thread::sleep(std::time::Duration::from_millis(100));
-        image::RgbImage::new(2, 2).save(y.join("b.png")).unwrap();
+        save_images(&y, 2, &["b.png"]);
         wait_until(&mut app, &ctx, count(3));
         let listings_before = app.folder.last_listed();
-        image::RgbImage::new(2, 2).save(z.join("b.png")).unwrap();
+        save_images(&z, 2, &["b.png"]);
         // The watcher looks once a second.
         thread::sleep(std::time::Duration::from_millis(1500));
         app.poll_background(&ctx);
@@ -2957,10 +2963,10 @@ mod tests {
         let dir = temp_dir();
         let (x, y) = (dir.join("x"), dir.join("y"));
         for d in [&x, &y] {
-            std::fs::create_dir_all(d.join("sub")).unwrap();
-            image::RgbImage::new(2, 2).save(d.join("a.png")).unwrap();
+            fs::create_dir_all(d.join("sub")).unwrap();
+            save_images(d, 2, &["a.png"]);
         }
-        let dir = crate::model::listing::real_dir(&dir);
+        let dir = listing::real_dir(&dir);
         let (x, y, z) = (dir.join("x"), dir.join("y"), dir.join("z"));
         let (mut app, ctx) = app_on(&x);
         app.open_folders(&ctx, vec![x.clone(), y.clone()]);
@@ -2974,7 +2980,7 @@ mod tests {
         }
         let collection = dir.join("c.gqv");
         let entry = format!("#GQview collection\n\"{}\"\n", x.join("a.png").display());
-        std::fs::write(&collection, entry).unwrap();
+        fs::write(&collection, entry).unwrap();
         open_now(&mut app, &ctx, collection);
         assert!(app.folder.collection().is_some());
         app.folder.include_subfolders(true);
@@ -2987,10 +2993,10 @@ mod tests {
         let dir = temp_dir();
         let (x, y) = (dir.join("x"), dir.join("y"));
         for d in [&x, &y] {
-            std::fs::create_dir_all(d).unwrap();
+            fs::create_dir_all(d).unwrap();
         }
         let typo = dir.join("typo");
-        let real = |p: &Path| crate::model::listing::real_dir(p);
+        let real = |p: &Path| listing::real_dir(p);
         let found = super::look_up(&[x.clone(), typo.clone(), y.clone()]);
         assert!(matches!(found, super::Found::Folders(f) if f == [real(&x), real(&y)]));
         // With one left, it opens alone.
@@ -3017,7 +3023,7 @@ mod tests {
         ));
         // Among the several paths of a file manager, it is kept too.
         let other = dir.join("other");
-        std::fs::create_dir_all(&other).unwrap();
+        fs::create_dir_all(&other).unwrap();
         let found = super::look_up(&[unseen, other]);
         assert!(matches!(found, super::Found::Folders(f) if f.len() == 2));
     }
@@ -3027,7 +3033,7 @@ mod tests {
     fn a_folder_that_cannot_be_read_is_told_and_the_list_stays() {
         let dir = temp_dir();
         for name in ["a.png", "b.png"] {
-            std::fs::write(dir.join(name), name).unwrap();
+            fs::write(dir.join(name), name).unwrap();
         }
         let (mut app, ctx) = app_on(&dir);
         // A link to itself cannot be read through, also by root.
@@ -3072,7 +3078,7 @@ mod tests {
     #[test]
     fn a_failed_listing_tells_the_edits_that_waited_for_it() {
         let dir = contract_folder();
-        std::fs::write(dir.join("show.m3u"), "a.png\n").unwrap();
+        fs::write(dir.join("show.m3u"), "a.png\n").unwrap();
         let (mut app, ctx) = app_on(&dir);
         open_now(&mut app, &ctx, dir.join("show.m3u"));
         assert!(app.list.has_unchecked_entries());
@@ -3129,7 +3135,7 @@ mod tests {
     fn a_part_that_cannot_be_read_is_left_out_and_told_once() {
         let dir = temp_dir();
         for sub in ["a", "b"] {
-            std::fs::create_dir_all(dir.join(sub)).unwrap();
+            fs::create_dir_all(dir.join(sub)).unwrap();
             image::RgbImage::new(2, 2)
                 .save(dir.join(sub).join("1.png"))
                 .unwrap();
@@ -3137,7 +3143,7 @@ mod tests {
         // A link to itself cannot be read through, also by root.
         std::os::unix::fs::symlink(dir.join("loop"), dir.join("loop")).unwrap();
         let (mut app, ctx) = app_on(&dir);
-        let real = crate::model::listing::real_dir(&dir);
+        let real = listing::real_dir(&dir);
         let folders = ["a", "b", "loop"].map(|f| real.join(f)).to_vec();
         app.open_folders_found(&ctx, folders);
         let listed = |app: &mut crate::App| {
@@ -3160,7 +3166,7 @@ mod tests {
         // An entry that names a path through a file is left out as gone, without a word, and the
         // collection's files can be worked on.
         let list = dir.join("show.m3u");
-        std::fs::write(&list, "a/1.png\na/1.png/x.png\n").unwrap();
+        fs::write(&list, "a/1.png\na/1.png/x.png\n").unwrap();
         app.notice.clear();
         open_now(&mut app, &ctx, list);
         listed(&mut app);
@@ -3174,13 +3180,11 @@ mod tests {
     #[test]
     fn a_subfolder_that_cannot_be_read_again_keeps_the_tree_as_listed() {
         let dir = temp_dir();
-        std::fs::create_dir_all(dir.join("sub")).unwrap();
-        image::RgbImage::new(2, 2).save(dir.join("a.png")).unwrap();
-        image::RgbImage::new(2, 2)
-            .save(dir.join("sub/b.png"))
-            .unwrap();
+        fs::create_dir_all(dir.join("sub")).unwrap();
+        save_images(&dir, 2, &["a.png"]);
+        save_images(&dir, 2, &["sub/b.png"]);
         let (mut app, ctx) = app_on(&dir);
-        let dir = crate::model::listing::real_dir(&dir);
+        let dir = listing::real_dir(&dir);
         app.folder.subfolders_this_session = true;
         open_now(&mut app, &ctx, dir.clone());
         wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
@@ -3194,13 +3198,13 @@ mod tests {
         // The watcher saw sub change, which is gone by now: the folder above it is read, with no
         // notice, and the gone name is no longer watched.
         silence_the_watcher(&app);
-        std::fs::rename(dir.join("sub"), dir.join("sub2")).unwrap();
+        fs::rename(dir.join("sub"), dir.join("sub2")).unwrap();
         read_changes(&mut app, &ctx, vec![dir.join("sub")]);
         assert_eq!(app.notice.text(), None);
         assert_eq!(app.list.files(), ["a.png", "sub2/b.png"]);
         let watched: Vec<_> = app.folder.watched.iter().map(|(p, _)| p.clone()).collect();
         assert!(!watched.contains(&dir.join("sub")) && watched.contains(&dir.join("sub2")));
-        std::fs::rename(dir.join("sub2"), dir.join("sub")).unwrap();
+        fs::rename(dir.join("sub2"), dir.join("sub")).unwrap();
         app.start_listing(&ctx);
         wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         assert_eq!(app.list.files(), ["a.png", "sub/b.png"]);
@@ -3214,7 +3218,7 @@ mod tests {
         let failed = super::Listed {
             dirs: Vec::new(),
             files: Ok(super::ListedRows::InParts(super::FoldersReadAgain {
-                folders: crate::model::listing::ReadAlone {
+                folders: listing::ReadAlone {
                     read: ["sub".into()].into(),
                     ..Default::default()
                 },
@@ -3246,14 +3250,14 @@ mod tests {
     #[test]
     fn a_part_left_out_keeps_its_shown_files_and_the_rest_is_listed() {
         let dir = temp_dir();
-        std::fs::create_dir_all(dir.join("sub")).unwrap();
-        image::RgbImage::new(2, 2).save(dir.join("a.png")).unwrap();
+        fs::create_dir_all(dir.join("sub")).unwrap();
+        save_images(&dir, 2, &["a.png"]);
         // Larger than a.png, so that an order by size tells the two apart.
         let noise = |x: u32, y: u32| image::Rgb([(x * 7 + y * 13) as u8, (x * y) as u8, 9]);
         let larger = image::RgbImage::from_fn(64, 64, noise);
         larger.save(dir.join("sub/b.png")).unwrap();
         let (mut app, ctx) = app_on(&dir);
-        let dir = crate::model::listing::real_dir(&dir);
+        let dir = listing::real_dir(&dir);
         app.folder.subfolders_this_session = true;
         open_now(&mut app, &ctx, dir.clone());
         wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
@@ -3296,21 +3300,20 @@ mod tests {
             let (rows, none) = (app.list.rows(), super::SortKey::Name);
             let order = rows.order().unwrap();
             let row = |i: usize| (rows.key(i).unwrap_or(&none), &rows.files()[i]);
-            (1..rows.len())
-                .all(|i| crate::model::listing::in_order(row(i - 1), row(i), order).is_lt())
+            (1..rows.len()).all(|i| listing::in_order(row(i - 1), row(i), order).is_lt())
         };
-        let by_name = (crate::model::listing::Sort::Name, true, true);
+        let by_name = (listing::Sort::Name, true, true);
         let rows = super::Rows::sorted(a_and_c(), by_name, |_, _| super::SortKey::Name);
         send_rows(&mut app, "sub", rows);
         assert_eq!(app.list.files(), ["a.png", "c.png", "sub/b.png"]);
         assert!(is_in_its_order(&app));
         // By size, the file kept keeps its own size, and goes between a.png and c.png.
-        app.config.sort = crate::model::listing::Sort::Size;
+        app.config.sort = listing::Sort::Size;
         app.start_listing(&ctx);
         wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         assert_eq!(app.list.files(), ["a.png", "sub/b.png"]);
         let b_key = app.list.rows().key(1).cloned();
-        let a_size = std::fs::metadata(dir.join("a.png")).unwrap().len();
+        let a_size = fs::metadata(dir.join("a.png")).unwrap().len();
         let by_size = app.list.rows().order().unwrap();
         let rows = super::Rows::sorted(a_and_c(), by_size, |i, _| {
             super::SortKey::Size(Some(a_size + i as u64))
@@ -3321,7 +3324,7 @@ mod tests {
         assert!(is_in_its_order(&app));
         // In EXIF date order a listing with no new name keeps the order shown, and the file kept is
         // in it too.
-        app.config.sort = crate::model::listing::Sort::ExifOriginal;
+        app.config.sort = listing::Sort::ExifOriginal;
         app.start_listing(&ctx);
         wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         assert_eq!(app.list.files(), ["a.png", "sub/b.png"]);
@@ -3343,11 +3346,9 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let _lists = saved_lists_held();
         let dir = temp_dir();
-        for name in ["a.png", "b.png"] {
-            image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
-        }
+        save_images(&dir, 2, &["a.png", "b.png"]);
         let (mut app, ctx) = app_on(&dir);
-        let dir = crate::model::listing::real_dir(&dir);
+        let dir = listing::real_dir(&dir);
         let listed = |app: &mut crate::App| {
             wait_until(app, &ctx, |a| !a.folder.is_listing());
         };
@@ -3371,12 +3372,12 @@ mod tests {
             })
         };
         assert!(saved_as(&["a.png", "b.png"]));
-        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(&file), 0o600);
         assert_eq!(mode(file.parent().unwrap()), 0o700);
         // The folder changes, and is opened again.
-        std::fs::remove_file(dir.join("a.png")).unwrap();
-        image::RgbImage::new(2, 2).save(dir.join("c.png")).unwrap();
+        fs::remove_file(dir.join("a.png")).unwrap();
+        save_images(&dir, 2, &["c.png"]);
         open_now(&mut app, &ctx, dir.clone());
         let waited = app.folder.saved_rx.wait(std::time::Duration::from_secs(5));
         let super::Took::Answer(rows) = waited else {
@@ -3395,8 +3396,8 @@ mod tests {
         assert!(saved_as(&["b.png", "c.png"]));
         // At the start, the folder emptied since: whatever the short wait before the first frame
         // took, the list ends as the folder is, and checked.
-        std::fs::remove_file(dir.join("b.png")).unwrap();
-        std::fs::remove_file(dir.join("c.png")).unwrap();
+        fs::remove_file(dir.join("b.png")).unwrap();
+        fs::remove_file(dir.join("c.png")).unwrap();
         let config = crate::files::config::Config {
             remember_file_lists: true,
             ..test_config()
@@ -3443,7 +3444,7 @@ mod tests {
         let dir = temp_dir();
         let (x, y) = (dir.join("x"), dir.join("y"));
         for d in [&x, &y] {
-            std::fs::create_dir_all(d).unwrap();
+            fs::create_dir_all(d).unwrap();
         }
         let kept = Some(std::path::PathBuf::from("/kept"));
         let not_opened = super::Folder::new(kept.clone(), Vec::new(), Vec::new());
@@ -3451,7 +3452,7 @@ mod tests {
         let nothing_kept = super::Folder::new(None, Vec::new(), Vec::new());
         assert_eq!(nothing_kept.place_to_remember(), None);
         let (mut app, ctx) = app_on(&x);
-        let x = crate::model::listing::real_dir(&x);
+        let x = listing::real_dir(&x);
         assert_eq!(app.folder.place_to_remember(), Some(x.as_path()));
         app.open_folders(&ctx, vec![x.clone(), y.clone()]);
         app.receive_looked_up(&ctx, std::time::Duration::from_secs(5));
@@ -3465,9 +3466,9 @@ mod tests {
         let base = temp_dir();
         let (top, sub, outside) = (base.join("top"), base.join("top/sub"), base.join("outside"));
         for d in [&sub, &outside] {
-            std::fs::create_dir_all(d).unwrap();
+            fs::create_dir_all(d).unwrap();
         }
-        image::RgbImage::new(2, 2).save(sub.join("a.png")).unwrap();
+        save_images(&sub, 2, &["a.png"]);
         let (mut app, ctx) = app_on(&top);
         app.folder.include_subfolders(true);
         app.start_listing(&ctx);
@@ -3477,12 +3478,10 @@ mod tests {
         wait_until(&mut app, &ctx, count(1));
         // The folders' times are read with the listing, which is to be before the change.
         thread::sleep(std::time::Duration::from_millis(100));
-        image::RgbImage::new(2, 2).save(sub.join("b.png")).unwrap();
+        save_images(&sub, 2, &["b.png"]);
         wait_until(&mut app, &ctx, count(2));
         let listings_before = app.folder.last_listed();
-        image::RgbImage::new(2, 2)
-            .save(outside.join("c.png"))
-            .unwrap();
+        save_images(&outside, 2, &["c.png"]);
         // The watcher looks once a second.
         thread::sleep(std::time::Duration::from_millis(1500));
         app.poll_background(&ctx);
@@ -3494,7 +3493,7 @@ mod tests {
     #[test]
     fn a_burst_of_changes_is_listed_once_after_a_rest() {
         let dir = temp_dir();
-        image::RgbImage::new(2, 2).save(dir.join("a.png")).unwrap();
+        save_images(&dir, 2, &["a.png"]);
         let (mut app, ctx) = app_on(&dir);
         // As after a listing of a large tree that took a quarter of a second.
         app.folder.rest_until = std::time::Instant::now() + std::time::Duration::from_secs(1);
@@ -3521,11 +3520,9 @@ mod tests {
     fn a_change_in_one_subfolder_reads_only_that_subfolder_again() {
         let dir = temp_dir();
         for sub in ["s1", "s2/deep"] {
-            std::fs::create_dir_all(dir.join(sub)).unwrap();
+            fs::create_dir_all(dir.join(sub)).unwrap();
         }
-        for name in ["a.png", "s1/b.png", "s2/c.png", "s2/deep/d.png"] {
-            image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
-        }
+        save_images(&dir, 2, &["a.png", "s1/b.png", "s2/c.png", "s2/deep/d.png"]);
         let (mut app, ctx) = app_on(&dir);
         app.folder.include_subfolders(true);
         app.start_listing(&ctx);
@@ -3544,13 +3541,11 @@ mod tests {
         // changes, would have it read otherwise.
         (app.folder.watcher_generation).fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         // s1 loses its image unseen: only a walk of the whole tree would take it out.
-        std::fs::remove_file(dir.join("s1/b.png")).unwrap();
-        std::fs::remove_file(dir.join("s2/c.png")).unwrap();
-        std::fs::remove_dir_all(dir.join("s2/deep")).unwrap();
-        std::fs::create_dir_all(dir.join("s2/new")).unwrap();
-        for name in ["s2/e.png", "s2/new/f.png"] {
-            image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
-        }
+        fs::remove_file(dir.join("s1/b.png")).unwrap();
+        fs::remove_file(dir.join("s2/c.png")).unwrap();
+        fs::remove_dir_all(dir.join("s2/deep")).unwrap();
+        fs::create_dir_all(dir.join("s2/new")).unwrap();
+        save_images(&dir, 2, &["s2/e.png", "s2/new/f.png"]);
         // The watcher looks every second, so it would have seen s1 change by now.
         thread::sleep(std::time::Duration::from_millis(1500));
         let changed = vec![dir.join("s2"), dir.join("s2/deep")];
@@ -3647,7 +3642,7 @@ mod tests {
     fn tree_shown(files: &[&str], links: &[(&str, &str)]) -> (TempDir, crate::App, egui::Context) {
         let dir = temp_dir();
         for file in files {
-            std::fs::create_dir_all(dir.join(file).parent().unwrap()).unwrap();
+            fs::create_dir_all(dir.join(file).parent().unwrap()).unwrap();
             image::RgbImage::new(2, 2).save(dir.join(file)).unwrap();
         }
         for (link, target) in links {
@@ -3675,12 +3670,10 @@ mod tests {
         ];
         let (dir, mut app, ctx) = tree_shown(&files, &[]);
         for gone in ["s1/b.png", "s2/c.png", "s3/e.png"] {
-            std::fs::remove_file(dir.join(gone)).unwrap();
+            fs::remove_file(dir.join(gone)).unwrap();
         }
-        std::fs::remove_dir_all(dir.join("s2/deep")).unwrap();
-        for new in ["s1/f.png", "s2/g.png"] {
-            image::RgbImage::new(2, 2).save(dir.join(new)).unwrap();
-        }
+        fs::remove_dir_all(dir.join("s2/deep")).unwrap();
+        save_images(&dir, 2, &["s1/f.png", "s2/g.png"]);
         let changed = vec![dir.join("s1"), dir.join("s2/deep/er")];
         assert!(!read_changes(&mut app, &ctx, changed));
         assert_eq!(
@@ -3692,7 +3685,7 @@ mod tests {
         let still_there = ["", "s1", "s2", "s3"].map(|sub| dir.join(sub));
         assert_eq!(watched, still_there);
         // A change in the open folder itself reads it and what is new or changed in it (#423).
-        std::fs::create_dir(dir.join("s4")).unwrap();
+        fs::create_dir(dir.join("s4")).unwrap();
         (image::RgbImage::new(2, 2).save(dir.join("s4/h.png"))).unwrap();
         let changed = vec![dir.join("s1"), dir.clone()];
         assert!(!read_changes(&mut app, &ctx, changed));
@@ -3713,7 +3706,7 @@ mod tests {
                 image::RgbImage::from_fn(size, size, |x, y| image::Rgb([x as u8, y as u8, 7]))
                     .save(dir.join(name))
                     .unwrap();
-                let file = std::fs::File::open(dir.join(name)).unwrap();
+                let file = fs::File::open(dir.join(name)).unwrap();
                 file.set_modified(time(u64::from(size))).unwrap();
             }
             app.config.sort = sort;
@@ -3752,9 +3745,7 @@ mod tests {
     fn a_folder_told_late_that_left_the_tree_stays_out_of_the_list() {
         let files = ["s1/a.png", "s2/b.png", "s2/.hidden/c.png"];
         let (dir, mut app, ctx) = tree_shown(&files, &[]);
-        image::RgbImage::new(2, 2)
-            .save(dir.join("s2/d.png"))
-            .unwrap();
+        save_images(&dir, 2, &["s2/d.png"]);
         let changed = vec![dir.join("s1"), dir.join("s2/.hidden")];
         assert!(!read_changes(&mut app, &ctx, changed));
         assert_eq!(app.list.files(), ["s1/a.png", "s2/b.png", "s2/d.png"]);
@@ -3768,7 +3759,7 @@ mod tests {
         wait_until(&mut app, &ctx, |a| total(a).is_some());
         let mut want = total(&app).unwrap();
         let mut add = |name: &str| {
-            want += std::fs::copy(dir.join("s1/a.png"), dir.join(name)).unwrap();
+            want += fs::copy(dir.join("s1/a.png"), dir.join(name)).unwrap();
             want
         };
         let sum = add("s1/c.png");
@@ -3787,7 +3778,7 @@ mod tests {
     /// its files looked at all the time.
     #[test]
     fn changes_faster_than_a_sum_leave_it_to_end() {
-        let clock = crate::support::threads::TestClock::on_this_thread();
+        let clock = threads::TestClock::on_this_thread();
         let second = std::time::Duration::from_secs(1);
         let (dir, mut app, ctx) = tree_shown(&["s1/a.png", "s2/b.png"], &[]);
         wait_until(&mut app, &ctx, |a| a.status_bar.folder_total().is_some());
@@ -3799,7 +3790,7 @@ mod tests {
             .sum_again(super::Receiving::of(rx));
         let mut change = |app: &mut crate::App, n: usize| {
             let new = dir.join(format!("s1/n{n}.png"));
-            want += std::fs::copy(dir.join("s1/a.png"), new).unwrap();
+            want += fs::copy(dir.join("s1/a.png"), new).unwrap();
             read_changes_once(app, &ctx, vec![dir.join("s1")]);
             app.poll_background(&ctx);
             clock.advance(second);
@@ -3830,7 +3821,7 @@ mod tests {
     #[test]
     fn a_sum_owed_starts_after_the_read_that_runs() {
         // The time stands still, so no sum rests, and only the read holds it back.
-        let _clock = crate::support::threads::TestClock::on_this_thread();
+        let _clock = threads::TestClock::on_this_thread();
         let (dir, mut app, ctx) = tree_shown(&["s1/a.png", "s2/b.png"], &[]);
         app.config.auto_refresh = false;
         wait_until(&mut app, &ctx, |a| {
@@ -3839,7 +3830,7 @@ mod tests {
         let mut want = app.status_bar.folder_total().unwrap();
         for is_summing_already in [false, true] {
             let new = dir.join(format!("s1/{is_summing_already}.png"));
-            want += std::fs::copy(dir.join("s1/a.png"), new).unwrap();
+            want += fs::copy(dir.join("s1/a.png"), new).unwrap();
             let (sums, rx) = mpsc::channel();
             if is_summing_already {
                 app.status_bar
@@ -3870,9 +3861,9 @@ mod tests {
     /// frame sees it.
     #[test]
     fn a_delete_and_its_undo_beside_a_sum_end_with_the_right_size() {
-        use crate::files::jobs::JobWrites;
+        use jobs::JobWrites;
         // The time stands still, so no sum owed rests, and only the delete holds it back.
-        let _clock = crate::support::threads::TestClock::on_this_thread();
+        let _clock = threads::TestClock::on_this_thread();
         let (dir, mut app, ctx) = tree_shown(&["s1/a.png", "s2/b.png"], &[]);
         // Only what the operations ask for is read.
         app.config.auto_refresh = false;
@@ -3882,7 +3873,7 @@ mod tests {
             });
         };
         let (a, away) = (dir.join("s1/a.png"), dir.with_extension("away"));
-        let one = std::fs::metadata(&a).unwrap().len();
+        let one = fs::metadata(&a).unwrap().len();
         ends(&mut app, 2 * one);
         for (counted, is_job_seen) in [(2 * one, true), (one, true), (one, false)] {
             // The delete starts, and tells what it frees, beside a sum of the test's. A short one
@@ -3895,7 +3886,7 @@ mod tests {
                 .then(|| app.start_job_of("Deleting", 1, JobWrites::TheFiles, vec![a.clone()]));
             app.status_bar.freed_sender().send(one).unwrap();
             if job.is_none() {
-                std::fs::rename(&a, &away).unwrap();
+                fs::rename(&a, &away).unwrap();
             }
             app.poll_background(&ctx);
             sums.send(counted).unwrap();
@@ -3906,7 +3897,7 @@ mod tests {
                     assert!(!app.status_bar.is_summing_the_folder(), "summed beside it");
                 }
                 assert_eq!(app.status_bar.folder_total(), Some(counted - one));
-                std::fs::rename(&a, &away).unwrap();
+                fs::rename(&a, &away).unwrap();
             }
             drop(job);
             ends(&mut app, one);
@@ -3915,7 +3906,7 @@ mod tests {
             app.status_bar
                 .folder_size()
                 .sum_again(super::Receiving::of(rx));
-            std::fs::rename(&away, &a).unwrap();
+            fs::rename(&away, &a).unwrap();
             let undone = super::ListingReads::folders_of([&a]);
             assert!(app.folder.read_again(undone).is_some());
             wait_until(&mut app, &ctx, |a| {
@@ -3937,7 +3928,7 @@ mod tests {
         drop(sums);
         app.poll_background(&ctx);
         assert_eq!(app.status_bar.folder_total(), Some(2 * one));
-        std::fs::remove_file(&a).unwrap();
+        fs::remove_file(&a).unwrap();
         drop(job);
         ends(&mut app, one);
     }
@@ -3945,7 +3936,7 @@ mod tests {
     /// Bytes that a delete in the folder before tells late are not taken off the list opened since.
     #[test]
     fn files_gone_leave_the_size_of_every_kind_of_list() {
-        use crate::files::jobs::JobWrites;
+        use jobs::JobWrites;
         let ends = |app: &mut crate::App, ctx: &egui::Context, want: u64| {
             assert!(
                 run_background_until(app, ctx, |a| {
@@ -3958,7 +3949,7 @@ mod tests {
             );
         };
         let (dir, mut app, ctx) = tree_shown(&["s1/a.png", "s2/b.png", "s2/c.png"], &[]);
-        let one = std::fs::metadata(dir.join("s1/a.png")).unwrap().len();
+        let one = fs::metadata(dir.join("s1/a.png")).unwrap().len();
         ends(&mut app, &ctx, 3 * one);
         let away = temp_dir();
         app.transfer(
@@ -3968,7 +3959,7 @@ mod tests {
         );
         ends(&mut app, &ctx, 2 * one);
         wait_until(&mut app, &ctx, |a| !a.working());
-        std::fs::copy(away.join("a.png"), dir.join("s1/a.png")).unwrap();
+        fs::copy(away.join("a.png"), dir.join("s1/a.png")).unwrap();
         let list = dir.join("list.gqv");
         let (a, b) = (dir.join("s1/a.png"), dir.join("s2/b.png"));
         let text = format!(
@@ -3976,7 +3967,7 @@ mod tests {
             a.display(),
             b.display()
         );
-        std::fs::write(&list, text).unwrap();
+        fs::write(&list, text).unwrap();
         for (places, all) in [(vec![dir.join("s1"), dir.join("s2")], 3), (vec![list], 2)] {
             let told_of_before = app.status_bar.freed_sender();
             app.open_folders(&ctx, places);
@@ -3989,7 +3980,7 @@ mod tests {
                 !a.folder.is_listing() && !a.status_bar.is_summing_the_folder()
             });
             // The file goes, and leaves the list, after the read's sum counted it.
-            std::fs::rename(&a, away.join("a.png")).unwrap();
+            fs::rename(&a, away.join("a.png")).unwrap();
             let at = app
                 .list
                 .files()
@@ -3998,7 +3989,7 @@ mod tests {
             app.remove_indices(&ctx, &[at.unwrap()]);
             drop(job);
             ends(&mut app, &ctx, (all - 1) * one);
-            std::fs::rename(away.join("a.png"), &a).unwrap();
+            fs::rename(away.join("a.png"), &a).unwrap();
         }
     }
 
@@ -4007,7 +3998,7 @@ mod tests {
         let _lists = saved_lists_held();
         let (dir, mut app, ctx) = tree_shown(&["s1/a.png", "s2/b.png"], &[]);
         app.set_remember_file_lists(true);
-        std::fs::copy(dir.join("s1/a.png"), dir.join("s1/c.png")).unwrap();
+        fs::copy(dir.join("s1/a.png"), dir.join("s1/c.png")).unwrap();
         assert!(!read_changes(&mut app, &ctx, vec![dir.join("s1")]));
         let c = &app.config;
         let order = (c.sort, c.sort_ascending, c.sort_case_sensitive);
@@ -4035,9 +4026,9 @@ mod tests {
         let (dir, app, _ctx) = tree_shown(&files, &[]);
         let before = app.list.listed_names();
         let (new, taken) = (dir.join("s/d.png"), dir.join("s/new.png"));
-        std::fs::copy(dir.join("s/a.png"), &new).unwrap();
-        std::fs::copy(dir.join("s/a.png"), &taken).unwrap();
-        std::fs::rename(&taken, dir.join("s/b.png")).unwrap();
+        fs::copy(dir.join("s/a.png"), &new).unwrap();
+        fs::copy(dir.join("s/a.png"), &taken).unwrap();
+        fs::rename(&taken, dir.join("s/b.png")).unwrap();
         let mut now = tree_on_disk(&app).0;
         now.sort();
         let unknown = |names: &[super::ListedName]| -> Vec<super::ListedName> {
@@ -4088,7 +4079,7 @@ mod tests {
     fn a_photo_replaced_in_a_subfolder_moves_in_an_exif_order() {
         let files = ["s1/a.jpg", "s1/b.jpg", "s2/c.jpg"];
         let (dir, mut app, ctx) = tree_shown(&files, &[]);
-        app.config.sort = crate::model::listing::Sort::ExifOriginal;
+        app.config.sort = listing::Sort::ExifOriginal;
         app.sort_changed(&ctx);
         wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         assert_eq!(app.list.files(), files);
@@ -4097,9 +4088,9 @@ mod tests {
         jpeg.extend(u16::try_from(exif.len() + 2).unwrap().to_be_bytes());
         jpeg.extend(&exif);
         // The rest of a JPEG, after its start.
-        jpeg.extend(&std::fs::read(dir.join("s1/a.jpg")).unwrap()[2..]);
-        std::fs::write(dir.join("new"), &jpeg).unwrap();
-        std::fs::rename(dir.join("new"), dir.join("s1/b.jpg")).unwrap();
+        jpeg.extend(&fs::read(dir.join("s1/a.jpg")).unwrap()[2..]);
+        fs::write(dir.join("new"), &jpeg).unwrap();
+        fs::rename(dir.join("new"), dir.join("s1/b.jpg")).unwrap();
         // A photo with a date comes before those without one.
         assert!(!read_changes(&mut app, &ctx, vec![dir.join("s1")]));
         assert_eq!(app.list.files(), ["s1/b.jpg", "s1/a.jpg", "s2/c.jpg"]);
@@ -4114,7 +4105,7 @@ mod tests {
         app.folder.hold_listing(rx);
         drop(tx);
         app.receive_listing(&ctx, std::time::Duration::ZERO);
-        std::fs::remove_file(dir.join("s1/a.png")).unwrap();
+        fs::remove_file(dir.join("s1/a.png")).unwrap();
         assert!(read_changes(&mut app, &ctx, vec![dir.join("s2")]));
         assert_list_holds_the_tree(&app, "read whole");
     }
@@ -4134,7 +4125,7 @@ mod tests {
             app.list.files(),
             ["s1/a.png", "s2/.hidden/b.png", "s3/c.png"]
         );
-        std::fs::remove_file(&link).unwrap();
+        fs::remove_file(&link).unwrap();
         assert!(read_changes(&mut app, &ctx, changed()));
         assert_eq!(app.list.files(), ["s1/a.png", "s3/c.png"]);
         // Without such a folder, only the folders that changed are read again.
@@ -4147,7 +4138,7 @@ mod tests {
     fn a_mount_made_below_the_tree_has_it_read_whole_once() {
         let (dir, mut app, ctx) = tree_shown(&["s1/a.png", "s2/b.png"], &[]);
         let mut read = |sub: &str, mounted: Option<&str>| {
-            crate::files::new_names::test_mount(&dir.join(sub), mounted);
+            new_names::test_mount(&dir.join(sub), mounted);
             read_changes(&mut app, &ctx, vec![dir.join("s1")])
         };
         let one = [
@@ -4198,8 +4189,8 @@ mod tests {
     /// the watcher tells it, by the folders whose time changed or that are gone.
     #[test]
     fn the_changed_folders_read_again_give_the_list_of_the_whole_tree() {
-        use crate::model::listing::Sort;
         use crate::support::test_support::Seeded;
+        use listing::Sort;
         for seed in 1..=20 {
             let files = [
                 "a.png",
@@ -4246,11 +4237,7 @@ mod tests {
     }
 
     /// With what each image is sorted by as its file is now.
-    fn assert_keys_of_now(
-        app: &crate::App,
-        order: (crate::model::listing::Sort, bool, bool),
-        at: &str,
-    ) {
+    fn assert_keys_of_now(app: &crate::App, order: (listing::Sort, bool, bool), at: &str) {
         let (dir, rows) = (app.folder.dir(), app.list.rows());
         assert_eq!(rows.order(), Some(order), "{at}");
         let names: Vec<&OsString> = rows.files().iter().collect();
@@ -4270,7 +4257,7 @@ mod tests {
     fn a_link_in_a_folders_place_and_one_that_led_nowhere_give_the_whole_list() {
         use std::os::unix::fs::symlink;
         let (dir, mut app, ctx) = tree_shown(&["s1/d/a.png", "s2/b.png"], &[]);
-        std::fs::rename(dir.join("s1/d"), dir.join("s2/k")).unwrap();
+        fs::rename(dir.join("s1/d"), dir.join("s2/k")).unwrap();
         symlink("../s2/k", dir.join("s1/d")).unwrap();
         // The watcher tells s1 itself first when it comes to it.
         let changed = vec![dir.join("s1/d"), dir.join("s2")];
@@ -4279,7 +4266,7 @@ mod tests {
 
         symlink("../.h", dir.join("s1/to")).unwrap();
         assert!(!read_changes(&mut app, &ctx, vec![dir.join("s1")]));
-        std::fs::create_dir(dir.join(".h")).unwrap();
+        fs::create_dir(dir.join(".h")).unwrap();
         (image::RgbImage::new(2, 2).save(dir.join(".h/c.png"))).unwrap();
         assert!(read_changes(&mut app, &ctx, vec![dir.clone()]));
         assert_eq!(app.list.files(), [".h/c.png", "s2/b.png", "s2/k/a.png"]);
@@ -4287,7 +4274,7 @@ mod tests {
         let (dir, mut app, ctx) = tree_shown(&["s1/a.png", "s2/b.png"], &[]);
         symlink("../.h", dir.join("s2/to")).unwrap();
         read_changes(&mut app, &ctx, vec![dir.join("s2")]);
-        std::fs::rename(dir.join("s1"), dir.join(".h")).unwrap();
+        fs::rename(dir.join("s1"), dir.join(".h")).unwrap();
         read_changes(&mut app, &ctx, vec![dir.join("s1")]);
         assert_eq!(app.list.files(), [".h/a.png", "s2/b.png"]);
 
@@ -4295,7 +4282,7 @@ mod tests {
         symlink("../b.png", dir.join("s1/d.png")).unwrap();
         read_changes(&mut app, &ctx, vec![dir.join("s1")]);
         assert_eq!(app.list.files(), ["a.png", "b.png", "s1/c.png", "s1/d.png"]);
-        std::fs::remove_file(dir.join("b.png")).unwrap();
+        fs::remove_file(dir.join("b.png")).unwrap();
         read_changes(&mut app, &ctx, vec![dir.clone()]);
         assert_eq!(app.list.files(), ["a.png", "s1/c.png"]);
 
@@ -4305,8 +4292,8 @@ mod tests {
         symlink("../.h", dir.join("s1/d/to")).unwrap();
         read_changes(&mut app, &ctx, vec![dir.join("s1/d")]);
         assert_eq!(app.list.files(), ["s1/b.png", "s1/d/c.png", "s1/d/e.png"]);
-        std::fs::remove_file(dir.join("s1/b.png")).unwrap();
-        std::fs::create_dir(dir.join("s1/.h")).unwrap();
+        fs::remove_file(dir.join("s1/b.png")).unwrap();
+        fs::create_dir(dir.join("s1/.h")).unwrap();
         (image::RgbImage::new(2, 2).save(dir.join("s1/.h/f.png"))).unwrap();
         read_changes(&mut app, &ctx, vec![dir.join("s1")]);
         assert_eq!(app.list.files(), ["s1/.h/f.png", "s1/d/c.png"]);
@@ -4324,7 +4311,7 @@ mod tests {
         let mut folders = vec![dir.to_path_buf()];
         let mut todo = vec![dir.to_path_buf()];
         while let Some(folder) = todo.pop() {
-            for entry in std::fs::read_dir(&folder).unwrap().flatten() {
+            for entry in fs::read_dir(&folder).unwrap().flatten() {
                 if entry.file_type().unwrap().is_dir() {
                     todo.push(entry.path());
                     folders.push(entry.path());
@@ -4338,7 +4325,7 @@ mod tests {
         // The open folder itself stays.
         let is_kept = |f: &PathBuf| f == dir;
         let above = |f: &PathBuf| f.parent().unwrap().to_path_buf();
-        let mut names: Vec<PathBuf> = (std::fs::read_dir(&folder).unwrap().flatten())
+        let mut names: Vec<PathBuf> = (fs::read_dir(&folder).unwrap().flatten())
             .filter(|e| !e.file_type().unwrap().is_dir())
             .map(|e| e.path())
             .collect();
@@ -4351,16 +4338,16 @@ mod tests {
             }
             2 => {
                 let sub = folder.join(new("d"));
-                std::fs::create_dir(&sub).unwrap();
-                image::RgbImage::new(2, 2).save(sub.join("n.png")).unwrap();
+                fs::create_dir(&sub).unwrap();
+                save_images(&sub, 2, &["n.png"]);
                 vec![folder]
             }
             3 if !is_kept(&folder) && !other.starts_with(&folder) => {
-                std::fs::rename(&folder, other.join(new("m"))).unwrap();
+                fs::rename(&folder, other.join(new("m"))).unwrap();
                 vec![above(&folder), folder, other]
             }
             4 if !is_kept(&folder) => {
-                std::fs::remove_dir_all(&folder).unwrap();
+                fs::remove_dir_all(&folder).unwrap();
                 vec![above(&folder), folder]
             }
             5 if links => {
@@ -4374,26 +4361,26 @@ mod tests {
                 && !folder.starts_with(&other) =>
             {
                 let aside = dir.join("aside");
-                std::fs::rename(&folder, &aside).unwrap();
-                std::fs::rename(&other, &folder).unwrap();
-                std::fs::rename(&aside, &other).unwrap();
+                fs::rename(&folder, &aside).unwrap();
+                fs::rename(&other, &folder).unwrap();
+                fs::rename(&aside, &other).unwrap();
                 vec![dir.to_path_buf(), above(&folder), above(&other)]
             }
             // Another folder with the same modification time takes its place, as `cp -a` makes.
             9 if !is_kept(&folder) => {
-                let time = std::fs::metadata(&folder).unwrap().modified().unwrap();
-                std::fs::remove_dir_all(&folder).unwrap();
-                std::fs::create_dir(&folder).unwrap();
+                let time = fs::metadata(&folder).unwrap().modified().unwrap();
+                fs::remove_dir_all(&folder).unwrap();
+                fs::create_dir(&folder).unwrap();
                 let image = folder.join(new("c") + ".png");
                 image::RgbImage::new(2, 2).save(image).unwrap();
-                let made = std::fs::File::open(&folder).unwrap();
+                let made = fs::File::open(&folder).unwrap();
                 made.set_modified(time).unwrap();
                 vec![above(&folder)]
             }
             // It moves, and a link at its old name leads to the new one.
             10 if links && !is_kept(&folder) && !other.starts_with(&folder) => {
                 let to = other.join(new("k"));
-                std::fs::rename(&folder, &to).unwrap();
+                fs::rename(&folder, &to).unwrap();
                 std::os::unix::fs::symlink(&to, &folder).unwrap();
                 vec![above(&folder), other]
             }
@@ -4411,14 +4398,14 @@ mod tests {
                 image::RgbImage::new(size, size)
                     .save_with_format(&written, image::ImageFormat::Png)
                     .unwrap();
-                std::fs::rename(&written, image).unwrap();
+                fs::rename(&written, image).unwrap();
                 vec![folder]
             }
             _ => {
                 let Some(first) = names.first() else {
                     return Vec::new();
                 };
-                std::fs::remove_file(first).unwrap();
+                fs::remove_file(first).unwrap();
                 vec![folder]
             }
         }
@@ -4429,13 +4416,9 @@ mod tests {
     #[test]
     fn a_subfolder_read_again_gives_a_name_its_new_file() {
         let dir = temp_dir();
-        std::fs::create_dir_all(dir.join("s2")).unwrap();
-        image::RgbImage::new(4, 4)
-            .save(dir.join("s2/a.png"))
-            .unwrap();
-        image::RgbImage::new(6, 6)
-            .save(dir.join("s2/b.png"))
-            .unwrap();
+        fs::create_dir_all(dir.join("s2")).unwrap();
+        save_images(&dir, 4, &["s2/a.png"]);
+        save_images(&dir, 6, &["s2/b.png"]);
         let (mut app, ctx) = app_on(&dir);
         app.folder.include_subfolders(true);
         app.start_listing(&ctx);
@@ -4450,7 +4433,7 @@ mod tests {
         let size = |a: &crate::App| a.list.loaded_images().get(&0).map(|s| s.original_size);
         wait_until(&mut app, &ctx, |a| size(a) == Some([4, 4]));
         for (from, to) in [("a.png", "c.png"), ("b.png", "a.png"), ("c.png", "b.png")] {
-            std::fs::rename(dir.join("s2").join(from), dir.join("s2").join(to)).unwrap();
+            fs::rename(dir.join("s2").join(from), dir.join("s2").join(to)).unwrap();
         }
         app.folder.changed_tx.send(vec![dir.join("s2")]).unwrap();
         app.folder.rest_until = std::time::Instant::now();
@@ -4469,18 +4452,14 @@ mod tests {
     #[test]
     fn a_part_sent_while_the_window_waits_for_the_listing_is_taken() {
         let dir = temp_dir();
-        std::fs::create_dir_all(dir.join("s")).unwrap();
-        image::RgbImage::new(2, 2)
-            .save(dir.join("s/a.png"))
-            .unwrap();
+        fs::create_dir_all(dir.join("s")).unwrap();
+        save_images(&dir, 2, &["s/a.png"]);
         let (mut app, ctx) = app_on(&dir);
         app.folder.include_subfolders(true);
         app.start_listing(&ctx);
         wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         (app.folder.watcher_generation).fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        image::RgbImage::new(2, 2)
-            .save(dir.join("s/b.png"))
-            .unwrap();
+        save_images(&dir, 2, &["s/b.png"]);
         app.folder.changed_tx.send(vec![dir.join("s")]).unwrap();
         assert!(app.folder.changed_on_disk());
         app.relist_changes(&ctx);
@@ -4495,15 +4474,15 @@ mod tests {
         let base = temp_dir();
         let (one, other) = (base.join("one"), base.join("other"));
         for dir in [&one, &other] {
-            std::fs::create_dir_all(dir).unwrap();
-            image::RgbImage::new(2, 2).save(dir.join("a.png")).unwrap();
+            fs::create_dir_all(dir).unwrap();
+            save_images(dir, 2, &["a.png"]);
         }
         let (mut first, ctx) = app_on(&one);
         let (mut second, other_ctx) = app_on(&other);
         let listed = first.listed_file(0);
         // Made before the old one goes, so it has another inode.
-        std::fs::write(one.join("new"), "new").unwrap();
-        std::fs::rename(one.join("new"), one.join("a.png")).unwrap();
+        fs::write(one.join("new"), "new").unwrap();
+        fs::rename(one.join("new"), one.join("a.png")).unwrap();
         assert!(listed.check().is_err());
         second.poll_background(&other_ctx);
         assert!(
@@ -4520,7 +4499,7 @@ mod tests {
     #[test]
     fn the_rest_after_a_listing_does_not_count_the_time_the_window_was_not_drawn() {
         let dir = temp_dir();
-        image::RgbImage::new(2, 2).save(dir.join("a.png")).unwrap();
+        save_images(&dir, 2, &["a.png"]);
         let (mut app, ctx) = app_on(&dir);
         let before = app.folder.last_listed();
         use crate::support::threads::{Receiving, TestClock, Took};
@@ -4628,18 +4607,17 @@ mod tests {
     fn the_watcher_takes_a_small_share_of_a_shares_time() {
         use std::time::Duration;
         let look_ms = 20;
-        let read = |n: usize| -> crate::model::listing::FoldersRead {
+        let read = |n: usize| -> listing::FoldersRead {
             (0..n)
                 .map(|k| (format!("/watched-{k}").into(), Default::default()))
                 .collect()
         };
         let look = |_: &Path| {
             let found = Some(std::time::SystemTime::UNIX_EPOCH);
-            let found = crate::model::listing::FolderState::of_time(found);
+            let found = listing::FolderState::of_time(found);
             (found, Duration::from_millis(look_ms))
         };
-        let gate =
-            || crate::model::listing::ReadsFirst::new(Default::default(), Default::default(), true);
+        let gate = || listing::ReadsFirst::new(Default::default(), Default::default(), true);
         let mut on_share = read(2 + 500);
         let (changed, looked) =
             super::look_this_second(&mut on_share, (2, 0), true, (&mut gate(), &|| true), look);
@@ -4681,8 +4659,8 @@ mod tests {
     #[test]
     fn a_name_another_file_has_taken_keeps_nothing_of_the_file_before() {
         let dir = temp_dir();
-        image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
-        image::RgbImage::new(6, 6).save(dir.join("b.png")).unwrap();
+        save_images(&dir, 4, &["a.png"]);
+        save_images(&dir, 6, &["b.png"]);
         let (mut app, ctx) = app_on(&dir);
         let before = app.list.identity(0);
         assert!(before.is_some(), "the listing gave no identity");
@@ -4690,7 +4668,7 @@ mod tests {
         let size = |a: &crate::App| a.list.loaded_images().get(&0).map(|s| s.original_size);
         wait_until(&mut app, &ctx, |a| size(a) == Some([4, 4]));
         for (from, to) in [("a.png", "c.png"), ("b.png", "a.png"), ("c.png", "b.png")] {
-            std::fs::rename(dir.join(from), dir.join(to)).unwrap();
+            fs::rename(dir.join(from), dir.join(to)).unwrap();
         }
         app.start_listing(&ctx);
         wait_until(&mut app, &ctx, |a| a.list.identity(0) != before);
@@ -4701,9 +4679,7 @@ mod tests {
     #[test]
     fn a_new_list_keeps_the_last_slide() {
         let dir = temp_dir();
-        for name in ["a.png", "b.png", "c.png", "d.png", "e.png"] {
-            image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
-        }
+        save_images(&dir, 4, &["a.png", "b.png", "c.png", "d.png", "e.png"]);
         let (mut app, ctx) = app_on(&dir);
         wait_until(&mut app, &ctx, |a| a.list.files().len() == 5);
         app.config.layout = "2x1".into();
@@ -4723,9 +4699,7 @@ mod tests {
     #[test]
     fn a_new_list_keeps_the_selected_files_a_search_hides() {
         let dir = temp_dir();
-        for name in ["a.png", "b.png", "c.png"] {
-            image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
-        }
+        save_images(&dir, 4, &["a.png", "b.png", "c.png"]);
         let (mut app, ctx) = app_on(&dir);
         wait_until(&mut app, &ctx, |a| a.list.files().len() == 3);
         app.set_selection(&ctx, [0, 1].into());
@@ -4775,7 +4749,7 @@ mod tests {
         assert_eq!(next_part_after(ms(90), ms(20)), ms(360));
         assert_eq!(next_part_after(ms(1), ms(1)), ms(250));
         let dir = temp_dir();
-        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        fs::create_dir_all(dir.join("sub")).unwrap();
         (image::RgbImage::new(2, 2))
             .save(dir.join("sub").join("a.png"))
             .unwrap();
@@ -4792,7 +4766,7 @@ mod tests {
     #[test]
     fn a_random_slideshow_takes_its_tree_in_parts() {
         let dir = temp_dir();
-        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        fs::create_dir_all(dir.join("sub")).unwrap();
         for i in 0..6 {
             (image::RgbImage::new(2, 2))
                 .save(dir.join("sub").join(format!("{i}.png")))
@@ -4842,7 +4816,7 @@ mod tests {
         };
         // As the walk sends it: the images new to the list, in name order.
         let part = |app: &crate::App| -> Vec<super::ListedName> {
-            let mut names: Vec<super::ListedName> = (std::fs::read_dir(&dir).unwrap())
+            let mut names: Vec<super::ListedName> = (fs::read_dir(&dir).unwrap())
                 .map(|e| (e.unwrap().file_name(), None))
                 .filter(|(name, _)| !app.list.files().contains(name))
                 .collect();
@@ -4858,7 +4832,7 @@ mod tests {
         let shown = |app: &crate::App| app.list.files()[app.list.shown()].clone();
         let tick = |app: &mut crate::App| {
             decode_all(app, &ctx);
-            app.move_along(&ctx, crate::ui::actions::Action::Next);
+            app.move_along(&ctx, actions::Action::Next);
         };
         let mut seen = vec![shown(&app)];
         for _ in 0..9 {
@@ -4866,13 +4840,13 @@ mod tests {
             seen.push(shown(&app));
         }
         for _ in 0..3 {
-            app.move_along(&ctx, crate::ui::actions::Action::Previous);
+            app.move_along(&ctx, actions::Action::Previous);
         }
         assert_eq!(shown(&app), seen[6]);
         add(0..10, "a");
         app.take_listed_files(&ctx, part(&app), false);
         for _ in 0..3 {
-            app.move_along(&ctx, crate::ui::actions::Action::Next);
+            app.move_along(&ctx, actions::Action::Next);
         }
         assert_eq!(shown(&app), seen[9], "the images shown");
         // The next image is decoded, and a part comes right before its slide.
@@ -4894,7 +4868,7 @@ mod tests {
         let mut sorted = app.list.files().to_vec();
         sorted.sort();
         assert_eq!(app.list.files(), sorted, "the list in its order");
-        app.move_along(&ctx, crate::ui::actions::Action::Next);
+        app.move_along(&ctx, actions::Action::Next);
         assert_eq!(shown(&app), name, "the next slide");
     }
 
@@ -4904,14 +4878,14 @@ mod tests {
     fn the_parts_of_a_slideshows_tree_hold_only_the_new_images() {
         let dir = temp_dir();
         for name in ["top.png", "a/1.png", "b/2.png"] {
-            std::fs::create_dir_all(dir.join(name).parent().unwrap()).unwrap();
+            fs::create_dir_all(dir.join(name).parent().unwrap()).unwrap();
             (image::RgbImage::new(2, 2)).save(dir.join(name)).unwrap();
         }
         let (mut app, ctx) = app_on(&dir);
         assert_eq!(app.list.files(), ["top.png"]);
         // On a share, with an image awaited, the walk waits a second between folders, so each
         // folder comes in a part of its own.
-        crate::files::new_names::test_mount(&dir, Some("cifs"));
+        new_names::test_mount(&dir, Some("cifs"));
         (app.decoding.images_awaited()).set(vec![dir.join("awaited.png")]);
         app.config.slideshow_subfolders = true;
         app.config.slideshow_random = false;
@@ -4926,7 +4900,7 @@ mod tests {
         {
             parts.push(part);
         }
-        crate::files::new_names::test_mount(&dir, None);
+        new_names::test_mount(&dir, None);
         let names_of =
             |part: &[super::ListedName]| part.iter().map(|f| f.0.clone()).collect::<Vec<_>>();
         let parts_names: Vec<Vec<std::ffi::OsString>> = parts.iter().map(|p| names_of(p)).collect();
@@ -4948,9 +4922,7 @@ mod tests {
     #[test]
     fn removing_other_files_keeps_the_shown_image_as_it_is() {
         let dir = temp_dir();
-        for name in ["a.png", "b.png", "c.png"] {
-            image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
-        }
+        save_images(&dir, 4, &["a.png", "b.png", "c.png"]);
         let (mut app, ctx) = app_on(&dir);
         (app.config.save_orientation, app.config.keep_zoom) = (false, false);
         app.show_file(&ctx, 2);
@@ -4992,9 +4964,7 @@ mod tests {
         assert_eq!((app.list.shown(), app.compared_image()), (4, Some(8)));
         assert!(both(&app, 4, 8));
         // A refresh that finds a new file first moves both one place on, and keeps them too.
-        image::RgbImage::new(4, 4)
-            .save(dir.join("00a.png"))
-            .unwrap();
+        save_images(&dir, 4, &["00a.png"]);
         let mut files = app.list.listed_names();
         files.insert(0, ("00a.png".into(), None));
         let shown = app.list.files().get(app.list.shown()).cloned();
@@ -5010,7 +4980,7 @@ mod tests {
         let (a, b) = (dir.join("apple.png"), dir.join("banana.png"));
         image::RgbImage::new(2, 2).save(&a).unwrap();
         let file = dir.join("c.gqv");
-        std::fs::write(&file, format!("#GQview collection\n\"{}\"\n", a.display())).unwrap();
+        fs::write(&file, format!("#GQview collection\n\"{}\"\n", a.display())).unwrap();
         let (mut app, ctx) = app_on(&dir);
         open_now(&mut app, &ctx, file);
         wait_until(&mut app, &ctx, |a| {
@@ -5019,7 +4989,7 @@ mod tests {
         app.search.set_query("apple");
         app.update_search(&ctx);
         assert_eq!(app.list.matches().map(<[usize]>::len), Some(1));
-        std::fs::rename(&a, &b).unwrap();
+        fs::rename(&a, &b).unwrap();
         app.follow_moved_paths(vec![(a, b)], file_io::Transfer::Move);
         assert_eq!(app.list.matches().map(<[usize]>::len), Some(0));
         // The collection follows in the writer thread, which is let finish before the folder goes.
@@ -5029,9 +4999,7 @@ mod tests {
     #[test]
     fn opening_a_file_of_the_folder_shown_keeps_the_list() {
         let dir = temp_dir();
-        for name in ["a.png", "b.png"] {
-            image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
-        }
+        save_images(&dir, 4, &["a.png", "b.png"]);
         let (mut app, ctx) = app_on(&dir);
         wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         let version = app.list.version();
@@ -5051,7 +5019,7 @@ mod tests {
             d.join("a.png").display(),
             d.join("b.png").display()
         );
-        std::fs::write(&txt, text).unwrap();
+        fs::write(&txt, text).unwrap();
         let (mut app, ctx) = app_on(&txt);
         let names = |app: &crate::App| -> Vec<String> {
             (app.list.files().iter())
@@ -5060,7 +5028,7 @@ mod tests {
         };
         assert_eq!(names(&app), ["a.png", "b.png"]);
         app.start_listing(&ctx);
-        app.run(&ctx, crate::ui::actions::Action::MoveLast);
+        app.run(&ctx, actions::Action::MoveLast);
         wait_until(&mut app, &ctx, |app| !app.folder.is_listing());
         assert_eq!(names(&app), ["b.png", "a.png"]);
         app.start_listing(&ctx);
@@ -5075,7 +5043,7 @@ mod tests {
     fn several_folders_through_a_link_are_listed_by_their_real_paths() {
         let dir = temp_dir();
         for sub in ["a", "b"] {
-            std::fs::create_dir_all(dir.join(sub)).unwrap();
+            fs::create_dir_all(dir.join(sub)).unwrap();
             image::RgbImage::new(4, 4)
                 .save(dir.join(sub).join("x.png"))
                 .unwrap();
@@ -5090,7 +5058,7 @@ mod tests {
         let mut got: Vec<std::path::PathBuf> = (0..2).map(|i| app.path(i)).collect();
         got.sort();
         assert_eq!(got, want);
-        let link = crate::model::listing::real_path(&dir.join("link/x.png"));
+        let link = listing::real_path(&dir.join("link/x.png"));
         let missing = app.remote_select(&ctx, &format!("select {}\0", link.display()));
         assert!(missing.is_empty(), "{}", String::from_utf8_lossy(&missing));
         // The same folder named twice, once through the link, is one folder.
@@ -5104,7 +5072,7 @@ mod tests {
     fn several_folders_are_one_list_in_the_order_of_their_parts() {
         let dir = temp_dir();
         for name in ["b/1.png", "b/s/2.png", "a/3.png", "a/s/4.png"] {
-            std::fs::create_dir_all(dir.join(name).parent().unwrap()).unwrap();
+            fs::create_dir_all(dir.join(name).parent().unwrap()).unwrap();
             image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
         }
         let real = dir.canonicalize().unwrap();
@@ -5144,7 +5112,7 @@ mod tests {
         let (mut app, ctx) = app_on(&gqv);
         let (a, c) = (d.join("a.png"), d.join("c.png"));
         // Renamed on disk, the refresh reads, and only then the rename is reported.
-        std::fs::rename(&a, &c).unwrap();
+        fs::rename(&a, &c).unwrap();
         app.start_listing(&ctx);
         wait_until(&mut app, &ctx, |app| app.folder.listing_rx.is_none());
         app.follow_moved_paths(vec![(a, c)], file_io::Transfer::Move);
@@ -5153,22 +5121,20 @@ mod tests {
         wait_until(&mut app, &ctx, |app| {
             app.folder.listing_rx.is_none() && has_c(app)
         });
-        assert!(std::fs::read_to_string(&gqv).unwrap().contains("c.png"));
+        assert!(fs::read_to_string(&gqv).unwrap().contains("c.png"));
     }
 
     /// A date may have been changed by another program under the same name.
     #[test]
     fn refresh_sorts_an_exif_date_order_anew() {
         let dir = temp_dir();
-        for name in ["a.png", "b.png"] {
-            image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
-        }
+        save_images(&dir, 2, &["a.png", "b.png"]);
         let (mut app, ctx) = app_on(&dir);
-        app.config.sort = crate::model::listing::Sort::ExifOriginal;
+        app.config.sort = listing::Sort::ExifOriginal;
         app.start_listing(&ctx);
         wait_until(&mut app, &ctx, |app| app.folder.listing_rx.is_none());
         assert!(app.folder.listed_as.is_some());
-        app.run(&ctx, crate::ui::actions::Action::Refresh);
+        app.run(&ctx, actions::Action::Refresh);
         assert!(app.folder.listed_as.is_none());
     }
 
@@ -5176,13 +5142,13 @@ mod tests {
     #[test]
     fn refresh_decodes_the_shown_image_again() {
         let dir = temp_dir();
-        image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
+        save_images(&dir, 4, &["a.png"]);
         let (mut app, ctx) = app_on(&dir);
         let shown = app.list.shown();
         wait_until(&mut app, &ctx, |a| {
             a.list.loaded_images().contains_key(&shown)
         });
-        app.run(&ctx, crate::ui::actions::Action::Refresh);
+        app.run(&ctx, actions::Action::Refresh);
         wait_until(&mut app, &ctx, |a| a.folder.listing_rx.is_none());
         let asked = |a: &crate::App| {
             a.list.loaded_images().contains_key(&shown)
@@ -5196,9 +5162,7 @@ mod tests {
     fn a_name_order_sorts_the_list_without_reading_the_folder() {
         let _lists = saved_lists_held();
         let dir = temp_dir();
-        for name in ["a.png", "b.png", "c.png"] {
-            image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
-        }
+        save_images(&dir, 2, &["a.png", "b.png", "c.png"]);
         let (mut app, ctx) = app_on(&dir);
         // d.png below must not be read by the folder watcher, after a stall of more than 1 s.
         app.config.auto_refresh = false;
@@ -5207,7 +5171,7 @@ mod tests {
         app.list.select([0, 2].into());
         app.list.set_shown(1);
         let whole = app.folder.last_listed();
-        image::RgbImage::new(2, 2).save(dir.join("d.png")).unwrap();
+        save_images(&dir, 2, &["d.png"]);
         app.config.sort_ascending = false;
         app.sort_changed(&ctx);
         wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
@@ -5217,7 +5181,7 @@ mod tests {
         assert_eq!(app.list.selected(), &[0, 2].into());
         let c = &app.config;
         let order = (c.sort, c.sort_ascending, c.sort_case_sensitive);
-        let real = crate::model::listing::real_dir(&dir);
+        let real = listing::real_dir(&dir);
         let key = crate::model::saved_list::ListKey::of(&real, false, app.shown_types(), order);
         wait_until(&mut app, &ctx, |_| {
             file_io::wait_for_queued_writes();
@@ -5244,7 +5208,7 @@ mod tests {
         app.config.auto_refresh = false;
         wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         let whole = app.folder.last_listed();
-        image::RgbImage::new(2, 2).save(dir.join("d.png")).unwrap();
+        save_images(&dir, 2, &["d.png"]);
         FILES_LOOKED_AT.set(0);
         app.config.sort = Sort::Size;
         app.sort_changed(&ctx);
@@ -5259,15 +5223,13 @@ mod tests {
     #[test]
     fn a_second_order_during_a_sort_does_not_read_the_folder() {
         let dir = temp_dir();
-        for name in ["a.png", "b.png", "c.png"] {
-            image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
-        }
+        save_images(&dir, 2, &["a.png", "b.png", "c.png"]);
         let (mut app, ctx) = app_on(&dir);
         // d.png below must not be read by the folder watcher, after a stall of more than 1 s.
         app.config.auto_refresh = false;
         wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         let whole = app.folder.last_listed();
-        image::RgbImage::new(2, 2).save(dir.join("d.png")).unwrap();
+        save_images(&dir, 2, &["d.png"]);
         app.config.sort_ascending = false;
         app.sort_changed(&ctx);
         app.config.sort_case_sensitive = !app.config.sort_case_sensitive;
@@ -5283,13 +5245,11 @@ mod tests {
     fn a_sort_saves_no_list_of_a_tree_with_a_folder_left_out() {
         use super::ListRead;
         let dir = temp_dir();
-        std::fs::create_dir_all(dir.join("sub")).unwrap();
-        image::RgbImage::new(2, 2).save(dir.join("a.png")).unwrap();
-        image::RgbImage::new(2, 2)
-            .save(dir.join("sub/b.png"))
-            .unwrap();
+        fs::create_dir_all(dir.join("sub")).unwrap();
+        save_images(&dir, 2, &["a.png"]);
+        save_images(&dir, 2, &["sub/b.png"]);
         let (mut app, ctx) = app_on(&dir);
-        let dir = crate::model::listing::real_dir(&dir);
+        let dir = listing::real_dir(&dir);
         app.folder.subfolders_this_session = true;
         open_now(&mut app, &ctx, dir.clone());
         wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
@@ -5326,14 +5286,14 @@ mod tests {
         use super::ListRead;
         let dir = temp_dir();
         for sub in ["x", "y"] {
-            std::fs::create_dir_all(dir.join(sub)).unwrap();
+            fs::create_dir_all(dir.join(sub)).unwrap();
             image::RgbImage::new(2, 2)
                 .save(dir.join(sub).join("a.png"))
                 .unwrap();
         }
         let (mut app, ctx) = app_on(&dir);
         app.config.auto_refresh = false;
-        let dir = crate::model::listing::real_dir(&dir);
+        let dir = listing::real_dir(&dir);
         app.folder.subfolders_this_session = true;
         open_now(&mut app, &ctx, dir.clone());
         wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
@@ -5356,10 +5316,8 @@ mod tests {
         let read = |app: &crate::App| app.folder.listed_as.as_ref().map(|l| l.1);
         assert_eq!(read(&app), Some(ListRead::PartsLeftOut));
         // The watcher saw x change, and x alone is read again (`relist_changes`).
-        image::RgbImage::new(2, 2)
-            .save(dir.join("x/b.png"))
-            .unwrap();
-        std::fs::copy(dir.join("x/b.png"), dir.join("y/c.png")).unwrap();
+        save_images(&dir, 2, &["x/b.png"]);
+        fs::copy(dir.join("x/b.png"), dir.join("y/c.png")).unwrap();
         app.start_listing_of(&ctx, super::ListingReads::Folders([dir.join("x")].into()));
         wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         // y is not watched, so it was tried again with x, and can be read again.
@@ -5376,9 +5334,7 @@ mod tests {
     fn a_file_written_during_a_sort_stays_forgotten() {
         use crate::model::list::IdentityInTheList;
         let dir = temp_dir();
-        for name in ["a.png", "b.png"] {
-            image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
-        }
+        save_images(&dir, 2, &["a.png", "b.png"]);
         let (mut app, ctx) = app_on(&dir);
         wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         app.config.sort_ascending = false;
@@ -5399,9 +5355,9 @@ mod tests {
             gqv.push_str(&format!("\"{}\"\n", dir.join(name).display()));
         }
         let file = dir.join("c.gqv");
-        std::fs::write(&file, gqv).unwrap();
+        fs::write(&file, gqv).unwrap();
         let (mut app, ctx) = app_on(&file);
-        app.config.sort = crate::model::listing::Sort::Name;
+        app.config.sort = listing::Sort::Name;
         app.config.sort_case_sensitive = true;
         app.folder.sort_collection = true;
         app.start_listing(&ctx);
@@ -5436,13 +5392,13 @@ mod tests {
         };
         let first = collection("first.gqv", &["c.png", "a.png"]);
         let second = collection("second.gqv", &["d.png", "b.png"]);
-        let before = std::fs::read_to_string(&second).unwrap();
+        let before = fs::read_to_string(&second).unwrap();
         let (mut app, ctx) = app_on(&first);
-        app.config.sort = crate::model::listing::Sort::Name;
+        app.config.sort = listing::Sort::Name;
         app.sort_changed(&ctx);
         open_now(&mut app, &ctx, second.clone());
         wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
-        assert_eq!(std::fs::read_to_string(&second).unwrap(), before);
+        assert_eq!(fs::read_to_string(&second).unwrap(), before);
         let names: Vec<&OsStr> = (app.list.files().iter())
             .map(|f| Path::new(f).file_name().unwrap())
             .collect();
@@ -5453,23 +5409,23 @@ mod tests {
     #[test]
     fn a_list_opened_by_a_relative_name_is_kept_absolute() {
         let dir = std::path::PathBuf::from(format!("glimt-test-app-list-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
-        std::fs::write(dir.join("show.m3u"), "a.png\n").unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        save_images(&dir, 4, &["a.png"]);
+        fs::write(dir.join("show.m3u"), "a.png\n").unwrap();
         let (app, _ctx) = app_on(&dir.join("show.m3u"));
         let here = std::env::current_dir().unwrap().join(&dir);
         assert_eq!(app.folder.collection, Some(here.join("show.m3u")));
         assert_eq!(app.list.files().len(), 1);
-        std::fs::remove_dir_all(dir).unwrap();
+        fs::remove_dir_all(dir).unwrap();
     }
 
     /// Risk: a folder, `..` or `/` named in the list is deleted as an entry of it.
     #[test]
     fn a_list_keeps_only_files() {
         let dir = temp_dir();
-        std::fs::create_dir_all(dir.join("sub")).unwrap();
-        image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
-        std::fs::write(dir.join("show.m3u"), "sub\n.\n..\n/\na.png\n").unwrap();
+        fs::create_dir_all(dir.join("sub")).unwrap();
+        save_images(&dir, 4, &["a.png"]);
+        fs::write(dir.join("show.m3u"), "sub\n.\n..\n/\na.png\n").unwrap();
         let (app, _ctx) = app_on(&dir.join("show.m3u"));
         let files: Vec<&Path> = (app.list.files().iter()).map(Path::new).collect();
         assert_eq!(files, [dir.join("a.png").strip_prefix("/").unwrap()]);
@@ -5479,11 +5435,9 @@ mod tests {
     #[test]
     fn a_list_shows_only_the_files_a_folder_would() {
         let dir = temp_dir();
-        for name in ["a.png", ".b.png"] {
-            image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
-        }
-        std::fs::write(dir.join("thesis.odt"), "x").unwrap();
-        std::fs::write(dir.join("show.m3u"), "a.png\n.b.png\nthesis.odt\n").unwrap();
+        save_images(&dir, 4, &["a.png", ".b.png"]);
+        fs::write(dir.join("thesis.odt"), "x").unwrap();
+        fs::write(dir.join("show.m3u"), "a.png\n.b.png\nthesis.odt\n").unwrap();
         let (app, _ctx) = app_on(&dir.join("show.m3u"));
         let real = dir.canonicalize().unwrap().join("a.png");
         assert_eq!(app.list.files().len(), 1);
@@ -5494,18 +5448,16 @@ mod tests {
     #[test]
     fn collection_entries_through_a_link_are_listed_by_their_real_paths() {
         let dir = temp_dir();
-        std::fs::create_dir_all(dir.join("real")).unwrap();
-        image::RgbImage::new(4, 4)
-            .save(dir.join("real/a.png"))
-            .unwrap();
+        fs::create_dir_all(dir.join("real")).unwrap();
+        save_images(&dir, 4, &["real/a.png"]);
         std::os::unix::fs::symlink(dir.join("real"), dir.join("link")).unwrap();
         let entry = dir.join("link/a.png");
-        std::fs::write(
+        fs::write(
             dir.join("c.gqv"),
             format!("#GQview collection\n\"{}\"\n", entry.display()),
         )
         .unwrap();
-        std::fs::write(dir.join("show.m3u"), "link/a.png\n").unwrap();
+        fs::write(dir.join("show.m3u"), "link/a.png\n").unwrap();
         let real = dir.canonicalize().unwrap().join("real/a.png");
         for file in ["c.gqv", "show.m3u"] {
             let (mut app, ctx) = app_on(&dir.join(file));
@@ -5521,7 +5473,7 @@ mod tests {
     #[test]
     fn a_collection_through_a_link_keeps_the_image_gone_to_when_listed() {
         let dir = temp_dir();
-        std::fs::create_dir_all(dir.join("real")).unwrap();
+        fs::create_dir_all(dir.join("real")).unwrap();
         for name in ["a.png", "b.png"] {
             image::RgbImage::new(4, 4)
                 .save(dir.join("real").join(name))
@@ -5529,7 +5481,7 @@ mod tests {
         }
         std::os::unix::fs::symlink(dir.join("real"), dir.join("link")).unwrap();
         let link = dir.join("link");
-        std::fs::write(
+        fs::write(
             dir.join("c.gqv"),
             format!(
                 "#GQview collection\n\"{}\"\n\"{}\"\n",
@@ -5551,8 +5503,8 @@ mod tests {
     #[test]
     fn opening_waits_for_its_look_up_in_the_background() {
         let dir = temp_dir();
-        std::fs::create_dir_all(dir.join("a")).unwrap();
-        std::fs::create_dir_all(dir.join("b")).unwrap();
+        fs::create_dir_all(dir.join("a")).unwrap();
+        fs::create_dir_all(dir.join("b")).unwrap();
         std::os::unix::fs::symlink(dir.join("b"), dir.join("link")).unwrap();
         let (mut app, ctx) = app_on(&dir.join("a"));
         let a = dir.join("a").canonicalize().unwrap();
@@ -5567,7 +5519,7 @@ mod tests {
     #[test]
     fn a_look_up_that_takes_long_is_told() {
         let dir = temp_dir();
-        std::fs::create_dir_all(dir.join("share")).unwrap();
+        fs::create_dir_all(dir.join("share")).unwrap();
         let (mut app, ctx) = app_on(&dir);
         let share = dir.join("share");
         app.open(&ctx, share.clone());
@@ -5608,7 +5560,7 @@ mod tests {
     fn back_changes_the_history_at_the_answer() {
         let dir = temp_dir();
         for sub in ["a", "b", "c"] {
-            std::fs::create_dir_all(dir.join(sub)).unwrap();
+            fs::create_dir_all(dir.join(sub)).unwrap();
         }
         let (mut app, ctx) = app_on(&dir.join("a"));
         let real = |sub: &str| dir.join(sub).canonicalize().unwrap();
@@ -5618,13 +5570,13 @@ mod tests {
         };
         visit(&mut app, "b");
         visit(&mut app, "c");
-        app.back_or_forward(&ctx, crate::ui::actions::Action::Back);
-        app.back_or_forward(&ctx, crate::ui::actions::Action::Back);
+        app.back_or_forward(&ctx, actions::Action::Back);
+        app.back_or_forward(&ctx, actions::Action::Back);
         app.receive_looked_up(&ctx, std::time::Duration::from_secs(5));
         assert_eq!(app.folder.dir(), real("b"));
         assert_eq!(app.folder.back, [real("a")]);
         assert_eq!(app.folder.forward, [real("c")]);
-        app.back_or_forward(&ctx, crate::ui::actions::Action::Back);
+        app.back_or_forward(&ctx, actions::Action::Back);
         app.visit(&ctx, dir.join("c"));
         app.receive_looked_up(&ctx, std::time::Duration::from_secs(5));
         assert_eq!(app.folder.dir(), real("c"));
@@ -5648,11 +5600,7 @@ mod tests {
         .unwrap();
         app.folder.recent = vec![gone.clone()];
         app.visit_if_there(&ctx, gone.clone(), |p| {
-            crate::tf!(
-                "{name} is gone",
-                name = crate::support::format::escaped_name(p)
-            )
-            .into()
+            crate::tf!("{name} is gone", name = format::escaped_name(p)).into()
         });
         assert!(app.notice.text().is_none());
         wait_until(&mut app, &ctx, |a| a.notice.text().is_some());
@@ -5661,7 +5609,7 @@ mod tests {
         assert!(app.folder.recent.is_empty() && app.folder.back.is_empty());
         assert_eq!(app.folder.dir(), dir.canonicalize().unwrap());
         file_io::wait_for_queued_writes();
-        let read = config::parse_recent(&std::fs::read(&recent_file).unwrap());
+        let read = config::parse_recent(&fs::read(&recent_file).unwrap());
         assert!(!read.contains(&gone) && read.contains(&kept), "{read:?}");
         // The test's own entry is taken out of the file again.
         file_io::edit_shared(&recent_file, |old| {
@@ -5678,8 +5626,8 @@ mod tests {
         // Larger than any file Glimt reads, so that root cannot read it either. It is sparse, so it
         // takes no room on the disk.
         let unreadable = dir.join("bad.gqv");
-        std::fs::create_dir_all(&dir).unwrap();
-        (std::fs::File::create(&unreadable).unwrap())
+        fs::create_dir_all(&dir).unwrap();
+        (fs::File::create(&unreadable).unwrap())
             .set_len(crate::images::decode::MAX_DECODE_BYTES + 1)
             .unwrap();
         let (mut app, ctx) = app_on(&dir);
@@ -5703,11 +5651,11 @@ mod tests {
     fn a_late_mount_leaves_the_folder_opened_since() {
         let dir = temp_dir();
         let (here, share) = (dir.join("here"), dir.join("share"));
-        std::fs::create_dir_all(&here).unwrap();
-        std::fs::create_dir_all(&share).unwrap();
+        fs::create_dir_all(&here).unwrap();
+        fs::create_dir_all(&share).unwrap();
         let (mut app, ctx) = app_on(&dir);
         let (tx, rx) = mpsc::channel();
-        app.folder.mounting_rx = crate::support::threads::Receiving::of(rx);
+        app.folder.mounting_rx = threads::Receiving::of(rx);
         app.visit(&ctx, here.clone());
         app.receive_looked_up(&ctx, std::time::Duration::from_secs(5));
         let mounted = (Ok(share), crate::files::external::Login::default());
@@ -5723,7 +5671,7 @@ mod tests {
     fn the_same_name_in_another_folder_opens_fitted() {
         let dir = temp_dir();
         for sub in ["a", "b"] {
-            std::fs::create_dir_all(dir.join(sub)).unwrap();
+            fs::create_dir_all(dir.join(sub)).unwrap();
             image::RgbImage::new(4, 4)
                 .save(dir.join(sub).join("x.png"))
                 .unwrap();
@@ -5746,14 +5694,12 @@ mod tests {
     /// Risk: a video player started on the share waits behind 500,000 looks that nobody waits for.
     #[test]
     fn sizes_on_a_share_are_not_summed() {
-        use crate::files::new_names::test_mount;
         use crate::support::format::{NOT_COUNTED_ON_A_SHARE, size_text};
+        use new_names::test_mount;
         let dir = temp_dir();
-        std::fs::create_dir_all(dir.join("sub")).unwrap();
-        for name in ["a.png", "sub/b.png"] {
-            image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
-        }
-        let dir = crate::model::listing::real_dir(&dir);
+        fs::create_dir_all(dir.join("sub")).unwrap();
+        save_images(&dir, 2, &["a.png", "sub/b.png"]);
+        let dir = listing::real_dir(&dir);
         test_mount(&dir, Some("cifs"));
         let (mut app, ctx) = app_on(&dir);
         app.folder.subfolders_this_session = true;
@@ -5764,7 +5710,7 @@ mod tests {
         assert_eq!(app.list.files(), ["a.png", "sub/b.png"]);
         assert_eq!(app.status_bar.folder_total(), Some(NOT_COUNTED_ON_A_SHARE));
         // A delete looks at no file for its size, also while the folder is still read (#433).
-        let (freed_tx, freed) = crate::support::threads::kept_answer_channel(&app.busy);
+        let (freed_tx, freed) = threads::kept_answer_channel(&app.busy);
         let paths = [dir.join("a.png")];
         super::send_bytes_to_free(&freed_tx, (&app.folder.places(), true), &paths);
         assert!(freed.try_recv().is_err(), "looked at for nothing");
@@ -5806,14 +5752,12 @@ mod tests {
     /// Such as a NAS at ~/Pictures/nas. The folder alone, without its subfolders, is summed.
     #[test]
     fn a_share_mounted_inside_the_tree_is_not_summed() {
-        use crate::files::new_names::test_mount;
-        use crate::support::format::NOT_COUNTED_ON_A_SHARE;
+        use format::NOT_COUNTED_ON_A_SHARE;
+        use new_names::test_mount;
         let dir = temp_dir();
-        std::fs::create_dir_all(dir.join("nas")).unwrap();
-        for name in ["a.png", "nas/b.png"] {
-            image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
-        }
-        let dir = crate::model::listing::real_dir(&dir);
+        fs::create_dir_all(dir.join("nas")).unwrap();
+        save_images(&dir, 2, &["a.png", "nas/b.png"]);
+        let dir = listing::real_dir(&dir);
         test_mount(&dir.join("nas"), Some("cifs"));
         let (mut app, ctx) = app_on(&dir);
         app.folder.subfolders_this_session = true;
@@ -5846,14 +5790,14 @@ mod tests {
     /// said to be on a network folder.
     #[test]
     fn a_collection_with_subfolders_on_is_not_taken_for_a_tree() {
-        use crate::files::new_names::test_mount;
+        use new_names::test_mount;
         let dir = temp_dir();
-        std::fs::create_dir_all(dir.join("nas")).unwrap();
-        image::RgbImage::new(2, 2).save(dir.join("a.png")).unwrap();
-        let dir = crate::model::listing::real_dir(&dir);
+        fs::create_dir_all(dir.join("nas")).unwrap();
+        save_images(&dir, 2, &["a.png"]);
+        let dir = listing::real_dir(&dir);
         let collection = dir.join("c.gqv");
         let entry = format!("#GQview collection\n\"{}\"\n", dir.join("a.png").display());
-        std::fs::write(&collection, entry).unwrap();
+        fs::write(&collection, entry).unwrap();
         test_mount(&dir.join("nas"), Some("cifs"));
         let (mut app, ctx) = app_on(&dir);
         open_now(&mut app, &ctx, collection);
@@ -5868,7 +5812,7 @@ mod tests {
             &paths,
             (&Default::default(), &|| true),
         );
-        assert!(total > 0 && total != crate::support::format::NOT_COUNTED_ON_A_SHARE);
+        assert!(total > 0 && total != format::NOT_COUNTED_ON_A_SHARE);
         test_mount(&dir.join("nas"), None);
     }
 
@@ -5876,16 +5820,16 @@ mod tests {
     /// date until the whole tree is read.
     #[test]
     fn the_parts_of_a_tree_go_into_the_list_in_its_order() {
-        use crate::model::listing::Sort;
+        use listing::Sort;
         let dir = temp_dir();
         let names = [
             "c.png", "B.png", "a/1.png", "a/10.png", "a/2.png", "b/x.png", "b/Y.png",
         ];
         for (k, name) in names.iter().enumerate() {
-            std::fs::create_dir_all(dir.join(name).parent().unwrap()).unwrap();
+            fs::create_dir_all(dir.join(name).parent().unwrap()).unwrap();
             image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
             let when = UNIX_EPOCH + std::time::Duration::from_secs(9_000 - k as u64 * 7 % 5);
-            let file = std::fs::File::options().write(true).open(dir.join(name));
+            let file = fs::File::options().write(true).open(dir.join(name));
             file.unwrap().set_modified(when).unwrap();
         }
         let (mut app, ctx) = app_on(&dir);
@@ -5936,10 +5880,10 @@ mod tests {
             .chain((0..12).map(|k| format!("d{}/{k:02}.png", k % 3)))
             .collect();
         for (k, name) in names.iter().enumerate() {
-            std::fs::create_dir_all(dir.join(name).parent().unwrap()).unwrap();
+            fs::create_dir_all(dir.join(name).parent().unwrap()).unwrap();
             image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
             let when = UNIX_EPOCH + std::time::Duration::from_secs(9_000 - k as u64);
-            let file = std::fs::File::options().write(true).open(dir.join(name));
+            let file = fs::File::options().write(true).open(dir.join(name));
             file.unwrap().set_modified(when).unwrap();
         }
         let (mut app, ctx) = app_on(&dir);
@@ -5995,10 +5939,10 @@ mod tests {
     fn images_no_longer_shown_leave_the_list_at_once() {
         let dir = temp_dir();
         for name in ["a.png", ".b.png", ".h/c.png", "s/d.png"] {
-            std::fs::create_dir_all(dir.join(name).parent().unwrap()).unwrap();
+            fs::create_dir_all(dir.join(name).parent().unwrap()).unwrap();
             image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
         }
-        std::fs::write(dir.join("s/e.raf"), "raw").unwrap();
+        fs::write(dir.join("s/e.raf"), "raw").unwrap();
         let (mut app, ctx) = app_on(&dir);
         app.config.show_hidden = true;
         app.config.list_raw = true;
@@ -6028,10 +5972,10 @@ mod tests {
     fn a_parts_looks_wait_for_the_image_awaited() {
         use std::time::{Duration, Instant};
         let dir = temp_dir();
-        std::fs::create_dir_all(dir.join("s")).unwrap();
-        image::RgbImage::new(2, 2).save(dir.join("a.png")).unwrap();
+        fs::create_dir_all(dir.join("s")).unwrap();
+        save_images(&dir, 2, &["a.png"]);
         let (mut app, ctx) = app_on(&dir);
-        app.config.sort = crate::model::listing::Sort::Modified;
+        app.config.sort = listing::Sort::Modified;
         app.folder.include_subfolders(true);
         // The list in Date order, whose parts go in by the files' dates.
         app.start_listing(&ctx);
@@ -6055,14 +5999,14 @@ mod tests {
             took < Duration::from_millis(200),
             "a disk of its own: {took:?}"
         );
-        crate::files::new_names::test_mount(&dir, Some("cifs"));
+        new_names::test_mount(&dir, Some("cifs"));
         app.start_listing(&ctx);
         let mut fed = feed(&mut app);
         // The image became awaited after the walk's wait before the folder, and is decoded while
         // the part looks at its images.
         awaited.set(vec![dir.join("a.png")]);
         let decoded = awaited.clone();
-        let later = crate::support::threads::spawn_in_a_test(move || {
+        let later = threads::spawn_in_a_test(move || {
             thread::sleep(Duration::from_millis(400));
             decoded.set(Vec::new());
         });
@@ -6081,7 +6025,7 @@ mod tests {
             took >= Duration::from_millis(900) && took < Duration::from_millis(2500),
             "a second in all: {took:?}"
         );
-        crate::files::new_names::test_mount(&dir, None);
+        new_names::test_mount(&dir, None);
         awaited.set(Vec::new());
     }
 
@@ -6092,14 +6036,14 @@ mod tests {
     fn every_look_of_a_walk_waits_for_the_image_awaited() {
         use std::time::{Duration, Instant};
         let dir = temp_dir();
-        std::fs::create_dir_all(dir.join("s")).unwrap();
-        image::RgbImage::new(2, 2).save(dir.join("a.png")).unwrap();
+        fs::create_dir_all(dir.join("s")).unwrap();
+        save_images(&dir, 2, &["a.png"]);
         let (mut app, ctx) = app_on(&dir);
-        app.config.sort = crate::model::listing::Sort::Modified;
+        app.config.sort = listing::Sort::Modified;
         app.folder.include_subfolders(true);
         app.start_listing(&ctx);
         wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
-        crate::files::new_names::test_mount(&dir, Some("cifs"));
+        new_names::test_mount(&dir, Some("cifs"));
         let awaited = app.decoding.images_awaited().clone();
         let names = |prefix: &str, n: usize| -> Vec<super::ListedName> {
             (0..n)
@@ -6132,7 +6076,7 @@ mod tests {
             took >= Duration::from_millis(1800) && took < Duration::from_millis(4500),
             "the whole list's sort paused in each hundred looks: {took:?}"
         );
-        crate::files::new_names::test_mount(&dir, None);
+        new_names::test_mount(&dir, None);
         awaited.set(Vec::new());
     }
 
@@ -6141,7 +6085,7 @@ mod tests {
     #[test]
     fn a_rename_asks_again_for_a_decode_on_the_way() {
         let dir = temp_dir();
-        image::RgbImage::new(2, 2).save(dir.join("b.png")).unwrap();
+        save_images(&dir, 2, &["b.png"]);
         let (mut app, ctx) = app_on(&dir);
         app.config.auto_refresh = false;
         wait_until(&mut app, &ctx, |a| !a.working());
@@ -6149,7 +6093,7 @@ mod tests {
         app.list.forget_loaded_image(0);
         let job = (u64::MAX, dir.join("b.png"), [2, 2]);
         app.list.ask_decode((0, false), job);
-        std::fs::rename(dir.join("b.png"), dir.join("c.png")).unwrap();
+        fs::rename(dir.join("b.png"), dir.join("c.png")).unwrap();
         app.rename_in_list(&ctx, vec![(0, "c.png".into())]);
         // A finished rename reads the folder again, as `finish_rename_many` does.
         app.start_listing(&ctx);
@@ -6161,11 +6105,11 @@ mod tests {
     /// Risk: a later part of the tree is placed by a binary search over rows out of order.
     #[test]
     fn a_rename_keeps_the_rows_in_their_order() {
-        use crate::model::listing::Sort;
+        use listing::Sort;
         for order in [(Sort::Name, true, true), (Sort::ExifOriginal, true, true)] {
             let dir = temp_dir();
             for name in ["a.png", "b.png", "c.png", "d.png", "m/1.png", "m/2.png"] {
-                std::fs::create_dir_all(dir.join(name).parent().unwrap()).unwrap();
+                fs::create_dir_all(dir.join(name).parent().unwrap()).unwrap();
                 image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
             }
             let (mut app, ctx) = app_on(&dir);
@@ -6180,7 +6124,7 @@ mod tests {
             assert!(send_part(&mut app, &ctx, &mut fed));
             app.show_file(&ctx, 0);
             app.set_selection(&ctx, [0, 2].into());
-            std::fs::rename(dir.join("a.png"), dir.join("z.png")).unwrap();
+            fs::rename(dir.join("a.png"), dir.join("z.png")).unwrap();
             app.rename_in_list(&ctx, vec![(0, "z.png".into())]);
             let at = format!("after the rename, {order:?}");
             let files: Vec<&OsString> = app.list.files().iter().collect();
@@ -6218,8 +6162,7 @@ mod tests {
     use std::path::PathBuf;
 
     /// A folder at a time.
-    type Walk =
-        Box<dyn Iterator<Item = Result<crate::model::listing::WalkedFolder, super::Unread>>>;
+    type Walk = Box<dyn Iterator<Item = Result<listing::WalkedFolder, super::Unread>>>;
 
     /// The walk of the folder shown as the listing thread makes it, except that a folder named
     /// `locked` cannot be read, as one without permission on a share (the tests run as root, which
@@ -6227,13 +6170,13 @@ mod tests {
     fn walk_of(app: &crate::App) -> Walk {
         let list = |path: &Path, types| match path.file_name() == Some("locked".as_ref()) {
             true => Err(io::Error::from(io::ErrorKind::PermissionDenied)),
-            false => crate::model::listing::list_folder(path, types),
+            false => listing::list_folder(path, types),
         };
-        Box::new(crate::model::listing::walk_by(
+        Box::new(listing::walk_by(
             app.folder.dir(),
             app.shown_types(),
             crate::images::save::disk_identity,
-            |p| std::fs::canonicalize(p),
+            |p| fs::canonicalize(p),
             list,
         ))
     }
@@ -6325,7 +6268,7 @@ mod tests {
             .map(|(name, _)| rel.join(name).into_os_string())
             .collect();
         (fed.so_far).extend(images.iter().map(|name| (name.clone(), None)));
-        let read = crate::model::listing::FolderReadWhole {
+        let read = listing::FolderReadWhole {
             so_far: &fed.so_far,
             first,
             folder: &rel,
@@ -6487,20 +6430,15 @@ mod tests {
     }
 
     /// Looked at through a gate of a disk of its own, which never waits.
-    fn sort_key_of(
-        dir: &Path,
-        name: &OsString,
-        by: crate::model::listing::Sort,
-    ) -> crate::model::listing::SortKey {
-        let mut gate =
-            crate::model::listing::ReadsFirst::new(Default::default(), Default::default(), false);
+    fn sort_key_of(dir: &Path, name: &OsString, by: listing::Sort) -> listing::SortKey {
+        let mut gate = listing::ReadsFirst::new(Default::default(), Default::default(), false);
         gate.sort_key(&dir.join(name), by)
     }
 
     fn assert_in_order(
         dir: &Path,
         names: &[&OsString],
-        order: (crate::model::listing::Sort, bool, bool),
+        order: (listing::Sort, bool, bool),
         at: &str,
     ) {
         let key = |name: &OsString| sort_key_of(dir, name, order.0);
@@ -6508,7 +6446,7 @@ mod tests {
         for k in 1..names.len() {
             let (a, b) = ((&keys[k - 1], names[k - 1]), (&keys[k], names[k]));
             assert!(
-                crate::model::listing::in_order(a, b, order).is_le(),
+                listing::in_order(a, b, order).is_le(),
                 "{:?} before {:?}, in {order:?}: {at}",
                 names[k - 1],
                 names[k]
@@ -6517,14 +6455,14 @@ mod tests {
     }
 
     /// As `listing::walk` reads them.
-    fn walk_by_folder(dir: &Path) -> Vec<crate::model::listing::WalkedFolder> {
-        let types = crate::model::listing::Types {
+    fn walk_by_folder(dir: &Path) -> Vec<listing::WalkedFolder> {
+        let types = listing::Types {
             images: true,
             raw: false,
             videos: false,
             hidden: true,
         };
-        let walked = crate::model::listing::walk(dir, types).flatten();
+        let walked = listing::walk(dir, types).flatten();
         walked
             .map(|(rel, d, images, m)| (dir.join(rel), d, images, m))
             .collect()
@@ -6576,7 +6514,7 @@ mod tests {
         let types = app.shown_types();
         let walked = |folder: &PathBuf| {
             let name = folder.strip_prefix("/").unwrap().to_path_buf();
-            let images = (crate::model::listing::walk(folder, types).flatten())
+            let images = (listing::walk(folder, types).flatten())
                 .flat_map(|(rel, _, images, _)| images.into_iter().map(move |f| rel.join(f.0)));
             images
                 .map(move |f| name.join(f).into_os_string())
@@ -6599,7 +6537,7 @@ mod tests {
         app: &mut crate::App,
         ctx: &egui::Context,
         name: &OsString,
-        order: (crate::model::listing::Sort, bool, bool),
+        order: (listing::Sort, bool, bool),
         slideshow_first: bool,
         at: &str,
     ) {
@@ -6649,9 +6587,7 @@ mod tests {
         );
         let own = |folder: &PathBuf| {
             let name = folder.strip_prefix("/").unwrap().to_path_buf();
-            let images = crate::model::listing::list_folder(folder, app.shown_types())
-                .unwrap()
-                .1;
+            let images = listing::list_folder(folder, app.shown_types()).unwrap().1;
             (images.into_iter()).map(move |f| name.join(f.0).into_os_string())
         };
         let want: HashSet<OsString> = both.iter().flat_map(own).collect();
@@ -6675,19 +6611,19 @@ mod tests {
 
     /// One run of `a_slideshow_keeps_its_order_through_every_listing`.
     fn play_a_tree_through_events(seed: u64, random: bool, repeat: bool) {
-        use crate::ui::actions::Action;
+        use actions::Action;
         let case = format!("seed {seed:x}, random {random}, repeat {repeat}");
         let dir = temp_dir();
         let mut subfolders: Vec<String> = (0..4).map(|k| format!("s{k}")).collect();
         for name in ["t0.png", "t1.png", "t2.png", "U.png", "a.png"] {
-            std::fs::create_dir_all(&dir).unwrap();
+            fs::create_dir_all(&dir).unwrap();
             image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
         }
         for sub in subfolders
             .iter()
             .chain(&[".hidden".into(), "locked".into()])
         {
-            std::fs::create_dir_all(dir.join(sub)).unwrap();
+            fs::create_dir_all(dir.join(sub)).unwrap();
             for i in 0..5 {
                 image::RgbImage::new(2, 2)
                     .save(dir.join(sub).join(format!("{i}.png")))
@@ -6703,13 +6639,13 @@ mod tests {
             for (name, _) in images {
                 day = day.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
                 let when = UNIX_EPOCH + std::time::Duration::from_secs(day >> 34);
-                let file = std::fs::File::options().write(true).open(folder.join(name));
+                let file = fs::File::options().write(true).open(folder.join(name));
                 file.unwrap().set_modified(when).unwrap();
             }
         }
         let few: Vec<TempDir> = (1..=3).map(|k| few_names_tree(seed, k)).collect();
         let (mut app, ctx) = app_on(&dir);
-        app.config.sort = crate::model::listing::Sort::Name;
+        app.config.sort = listing::Sort::Name;
         app.config.sort_ascending = true;
         app.config.sort_case_sensitive = true;
         // On, so that a stop keeps the tree that the test's walk reads.
@@ -6818,8 +6754,8 @@ mod tests {
                         .join(&subfolders[next(subfolders.len())])
                         .join(format!("moved{step}.png"));
                     let done = match event {
-                        6 => std::fs::remove_file(&from),
-                        _ => std::fs::rename(&from, &to),
+                        6 => fs::remove_file(&from),
+                        _ => fs::rename(&from, &to),
                     };
                     if done.is_ok() {
                         app.remove_indices(&ctx, &[i]);
@@ -6835,7 +6771,7 @@ mod tests {
                         0 => PathBuf::from(&old).with_file_name(format!("renamed{step}.png")),
                         _ => PathBuf::from(format!("zz{step}.png")),
                     };
-                    if std::fs::rename(dir.join(&old), dir.join(&new)).is_err() {
+                    if fs::rename(dir.join(&old), dir.join(&new)).is_err() {
                         continue;
                     }
                     let new = new.into_os_string();
@@ -6860,7 +6796,7 @@ mod tests {
                     // The subfolders listed below it go with it.
                     let below = |s: &String| *s == from || s.starts_with(&format!("{from}/"));
                     if event == 10 && subfolders.iter().any(|s| !below(s)) {
-                        std::fs::remove_dir_all(&old).unwrap();
+                        fs::remove_dir_all(&old).unwrap();
                         subfolders.retain(|s| !below(s));
                         app.folder.relist_later();
                     } else {
@@ -6869,7 +6805,7 @@ mod tests {
                             (1, Some(into)) => format!("{into}/m{renamed}"),
                             _ => format!("{from}r{renamed}"),
                         };
-                        std::fs::rename(&old, dir.join(&new)).unwrap();
+                        fs::rename(&old, dir.join(&new)).unwrap();
                         for s in subfolders.iter_mut().filter(|s| below(s)) {
                             *s = format!("{new}{}", &s[from.len()..]);
                         }
@@ -6957,7 +6893,7 @@ mod tests {
                 17 => app.config.slideshow_repeat = !app.config.slideshow_repeat,
                 18 => {
                     // Another order, as the sort menu chooses it: the list is read again in it.
-                    use crate::model::listing::Sort;
+                    use listing::Sort;
                     let orders = [
                         (Sort::Name, true, true),
                         (Sort::Name, true, false),
@@ -7027,7 +6963,7 @@ mod tests {
                     let Some(name) = top.cloned() else {
                         continue;
                     };
-                    use crate::model::listing::Sort;
+                    use listing::Sort;
                     let orders = [
                         (Sort::Modified, true, true),
                         (Sort::Modified, false, false),
@@ -7064,7 +7000,7 @@ mod tests {
                     app.stop_slideshow(&ctx);
                     let c = &mut app.config;
                     (c.sort, c.sort_ascending, c.sort_case_sensitive) =
-                        (crate::model::listing::Sort::Modified, next(2) == 0, true);
+                        (listing::Sort::Modified, next(2) == 0, true);
                     open_now(&mut app, &ctx, dir.clone());
                     app.start_slideshow(&ctx);
                     fed = None;
@@ -7097,7 +7033,7 @@ mod tests {
                     // again. In an EXIF date order its whole list keeps the list's order and comes
                     // without keys (`listing::kept_order`). Half of the time a file is deleted
                     // between the start of that listing and its whole list, which still holds it.
-                    use crate::model::listing::Sort;
+                    use listing::Sort;
                     let orders = [
                         (Sort::ExifOriginal, true, true),
                         (Sort::ExifDigitized, false, true),
@@ -7123,15 +7059,13 @@ mod tests {
                     let (tree, left_out) = tree_on_disk(&app);
                     if next(2) == 0 && !before.is_empty() {
                         let i = next(before.len());
-                        if std::fs::remove_file(dir.join(&before[i])).is_ok() {
+                        if fs::remove_file(dir.join(&before[i])).is_ok() {
                             app.remove_indices(&ctx, &[i]);
                             app.folder.relist_later();
                         }
                     }
                     let exif = matches!(order.0, Sort::ExifOriginal | Sort::ExifDigitized);
-                    let kept = (exif)
-                        .then(|| crate::model::listing::kept_order(before, &tree))
-                        .flatten();
+                    let kept = (exif).then(|| listing::kept_order(before, &tree)).flatten();
                     let rows = match kept {
                         Some(kept) => super::ListedRows::InListOrder(kept),
                         None => {
@@ -7156,7 +7090,7 @@ mod tests {
                 32 => {
                     // One to three names listed in an order that looks at the files, then another
                     // such order chosen, and the parts of the walk in it.
-                    use crate::model::listing::Sort;
+                    use listing::Sort;
                     let orders = [
                         (Sort::Modified, true, true),
                         (Sort::Modified, false, false),
@@ -7340,9 +7274,9 @@ mod tests {
             }
         }
         app.stop_slideshow(&ctx);
-        std::fs::remove_dir_all(&dir).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
         for few in few {
-            std::fs::remove_dir_all(&few).unwrap();
+            fs::remove_dir_all(&few).unwrap();
         }
     }
 
@@ -7360,12 +7294,12 @@ mod tests {
         let further = (0..3).map(|i| format!("deeper/more/{i}.png"));
         for name in names.chain(below).chain(further) {
             let path = dir.join(name);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
             image::RgbImage::new(1 + (next() % 9) as u32, 2)
                 .save(&path)
                 .unwrap();
             let when = UNIX_EPOCH + std::time::Duration::from_secs(next());
-            let file = std::fs::File::options().write(true).open(&path);
+            let file = fs::File::options().write(true).open(&path);
             file.unwrap().set_modified(when).unwrap();
         }
         dir
@@ -7379,10 +7313,7 @@ mod tests {
         app: &mut crate::App,
         ctx: &egui::Context,
         (few, k, moved): (&Path, usize, bool),
-        (first, then): (
-            (crate::model::listing::Sort, bool, bool),
-            (crate::model::listing::Sort, bool, bool),
-        ),
+        (first, then): ((listing::Sort, bool, bool), (listing::Sort, bool, bool)),
         dir: &Path,
         at: &str,
     ) {
@@ -7401,7 +7332,7 @@ mod tests {
         feed_what_runs(app, ctx, &mut fed);
         let (from, to) = (few.join("f0.png"), few.join("deeper/f0-moved.png"));
         if moved {
-            std::fs::rename(&from, &to).unwrap();
+            fs::rename(&from, &to).unwrap();
             let i = app.list.files().iter().position(|f| f == "f0.png").unwrap();
             app.remove_indices(ctx, &[i]);
             app.folder.relist_later();
@@ -7420,7 +7351,7 @@ mod tests {
         let names: Vec<&OsString> = app.list.files().iter().collect();
         assert_in_order(few, &names, then, &format!("the whole list, {at}"));
         if moved {
-            std::fs::rename(&to, &from).unwrap();
+            fs::rename(&to, &from).unwrap();
         }
         open_now(app, ctx, dir.to_path_buf());
     }
@@ -7452,15 +7383,15 @@ mod tests {
     /// before the slideshow's next image.
     #[test]
     fn a_collections_sizes_on_a_share_wait_for_the_images_awaited() {
-        use crate::files::new_names::test_mount;
+        use new_names::test_mount;
         use std::time::{Duration, Instant};
         let dir = temp_dir();
-        image::RgbImage::new(2, 2).save(dir.join("a.png")).unwrap();
+        save_images(&dir, 2, &["a.png"]);
         test_mount(&dir, Some("cifs"));
-        let awaited = crate::model::listing::ImagesAwaited::default();
+        let awaited = listing::ImagesAwaited::default();
         awaited.set(vec![dir.join("shown.jpg")]);
         let given_up = awaited.clone();
-        let decoded = crate::support::threads::spawn_in_a_test(move || {
+        let decoded = threads::spawn_in_a_test(move || {
             thread::sleep(Duration::from_millis(300));
             given_up.set(Vec::new());
         });
@@ -7477,17 +7408,17 @@ mod tests {
             "{:?}",
             began.elapsed()
         );
-        assert!(total > 0 && total != crate::support::format::NOT_COUNTED_ON_A_SHARE);
+        assert!(total > 0 && total != format::NOT_COUNTED_ON_A_SHARE);
         decoded.join().unwrap();
         // A sum whose receiver is dropped, as a new selection or search drops it, looks at no more
         // files, also while it waits at the gate.
         awaited.set(vec![dir.join("shown.jpg")]);
         let (tx, rx) = mpsc::channel();
-        let mut sum = crate::support::threads::Receiving::of(rx);
+        let mut sum = threads::Receiving::of(rx);
         let (is_wanted, paths) = (sum.is_waited_for(), [dir.join("a.png")]);
         let given = awaited.clone();
         let began = Instant::now();
-        let summing = crate::support::threads::spawn_in_a_test(move || {
+        let summing = threads::spawn_in_a_test(move || {
             let total =
                 super::total_size_unless_on_a_share(&places, false, &paths, (&given, &is_wanted));
             tx.send(total).unwrap_or_default();
@@ -7505,10 +7436,10 @@ mod tests {
     /// sizes (`LOOKS_PER_PAUSE`), so the keys wait with a budget of their own.
     #[test]
     fn a_sorted_collections_keys_on_a_share_wait_for_the_images_awaited() {
-        use crate::files::new_names::test_mount;
-        use crate::support::threads::Took;
+        use new_names::test_mount;
         use std::sync::atomic::Ordering;
         use std::time::{Duration, Instant};
+        use threads::Took;
         let dir = temp_dir();
         let mut gqv = String::from("#GQview collection\n");
         for k in 0..100 {
@@ -7517,9 +7448,9 @@ mod tests {
             gqv.push_str(&format!("\"{}\"\n", path.display()));
         }
         let file = dir.join("c.gqv");
-        std::fs::write(&file, gqv).unwrap();
+        fs::write(&file, gqv).unwrap();
         let (mut app, ctx) = app_on(&file);
-        app.config.sort = crate::model::listing::Sort::Modified;
+        app.config.sort = listing::Sort::Modified;
         app.folder.sort_collection = true;
         test_mount(&dir, Some("cifs"));
         let awaited = app.decoding.images_awaited().clone();

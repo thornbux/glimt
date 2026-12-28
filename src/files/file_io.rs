@@ -5237,11 +5237,15 @@ pub(crate) fn take_saves_failed() -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    use crate::files::new_names;
+    use crate::model::list;
     use crate::support::test_support::{
         SimulatedShare, broken, own_writer_held_or_timed, temp_dir,
     };
     use crate::support::threads;
     use std::ffi::{OsStr, OsString};
+    use std::fs;
+    use std::io;
     use std::path::{Path, PathBuf};
     use std::process;
     use std::sync::Mutex;
@@ -5294,7 +5298,7 @@ mod tests {
         let Ok(boot) = read_text(super::BOOT_ID_FILE) else {
             return;
         };
-        for entry in std::fs::read_dir("/sys/dev/block").into_iter().flatten() {
+        for entry in fs::read_dir("/sys/dev/block").into_iter().flatten() {
             let entry = entry.unwrap();
             let name = entry.file_name().into_string().unwrap();
             let (major, minor) = name.split_once(':').unwrap();
@@ -5370,8 +5374,8 @@ mod tests {
         let noted = || super::OTHER_NAMES_NOTED.with_borrow_mut(|n| n.take_note());
         noted();
         for name in ["a.xmp", "b.xmp", "c.xmp"] {
-            std::fs::write(dir.join(name), "old").unwrap();
-            std::fs::hard_link(dir.join(name), dir.join(format!("{name}.link"))).unwrap();
+            fs::write(dir.join(name), "old").unwrap();
+            fs::hard_link(dir.join(name), dir.join(format!("{name}.link"))).unwrap();
             super::replace_name(&dir.join(name), "new").unwrap();
         }
         let told = noted().unwrap_or_default();
@@ -5405,8 +5409,8 @@ mod tests {
         let to = dir.join("a.jpg");
         let kind = super::file_system_type(&dir).unwrap();
         for errno in [18, 38, 95] {
-            let raw = std::io::Error::from_raw_os_error(errno);
-            let told = super::explain_rename_error(std::io::Error::from_raw_os_error(errno), &to);
+            let raw = io::Error::from_raw_os_error(errno);
+            let told = super::explain_rename_error(io::Error::from_raw_os_error(errno), &to);
             assert_eq!(told.kind(), raw.kind());
             let text = told.to_string();
             assert!(text.contains("does not allow this rename") && text.contains(&raw.to_string()));
@@ -5414,7 +5418,7 @@ mod tests {
         }
         // Permission denied, and EPERM, which a sticky folder or an immutable file gives.
         for errno in [13, 1] {
-            let denied = super::explain_rename_error(std::io::Error::from_raw_os_error(errno), &to);
+            let denied = super::explain_rename_error(io::Error::from_raw_os_error(errno), &to);
             assert_eq!(denied.raw_os_error(), Some(errno));
         }
     }
@@ -5689,7 +5693,7 @@ mod tests {
     /// (#165). Risk: one sync is trusted on a FUSE mount, and a kill loses a file written there.
     #[test]
     fn the_one_sync_is_asked_of_a_folder_by_its_mounts_type() {
-        use crate::files::new_names::test_mount;
+        use new_names::test_mount;
         let folder = temp_dir();
         test_mount(&folder, Some("fuseblk"));
         assert!(!super::is_put_on_disk_by_one_sync(&folder.join("info")));
@@ -5724,7 +5728,7 @@ mod tests {
         let dir = temp_dir();
         let file = dir.join("b.png");
         super::create_file(&file, "old").unwrap();
-        let full = || Err(std::io::Error::other("no space left"));
+        let full = || Err(io::Error::other("no space left"));
         let mut ran = false;
         let step = || {
             ran = true;
@@ -5732,12 +5736,12 @@ mod tests {
         };
         assert!(super::replace_name_with(&file, |_| full(), step).is_err());
         assert!(!ran);
-        use std::io::Write;
+        use io::Write;
         let fails = || full().map(|()| super::nothing_to_undo);
-        let new = |f: &mut std::fs::File| f.write_all(b"new");
+        let new = |f: &mut fs::File| f.write_all(b"new");
         assert!(super::replace_name_with(&file, new, fails).is_err());
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), "old");
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        assert_eq!(fs::read_to_string(&file).unwrap(), "old");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
     }
 
     /// Not even while the name still opens as the file that was there and the new version is still
@@ -5750,15 +5754,15 @@ mod tests {
         use super::RenameFailed::{self, MayHaveBeenDone, NotDone};
         let dir = temp_dir();
         let (tmp, path) = (dir.join(".new"), dir.join("a.png"));
-        std::fs::write(&tmp, "new").unwrap();
-        std::fs::write(&path, "old").unwrap();
-        let undo_told = |e: std::io::Error| {
+        fs::write(&tmp, "new").unwrap();
+        fs::write(&path, "old").unwrap();
+        let undo_told = |e: io::Error| {
             let mut told = None;
             let undo = |failed: RenameFailed| {
                 told = Some(failed);
                 match failed {
                     NotDone => Ok(()),
-                    MayHaveBeenDone => Err(std::io::Error::other("left at .aside")),
+                    MayHaveBeenDone => Err(io::Error::other("left at .aside")),
                 }
             };
             let result = super::taken_back(e, true, (&tmp, &path), undo);
@@ -5766,7 +5770,7 @@ mod tests {
         };
         let mut tried = 0;
         for errno in 1..200 {
-            let e = std::io::Error::from_raw_os_error(errno);
+            let e = io::Error::from_raw_os_error(errno);
             if !super::may_have_been_done(&e, &tmp) {
                 continue;
             }
@@ -5776,12 +5780,12 @@ mod tests {
             assert!(result.unwrap_err().contains("left at .aside"), "{errno}");
         }
         assert!(tried > 10, "{tried}");
-        let both_names = std::io::Error::other(super::MayBeUnderBothNames("lost".into()));
+        let both_names = io::Error::other(super::MayBeUnderBothNames("lost".into()));
         assert_eq!(undo_told(both_names).1, Some(MayHaveBeenDone));
-        let busy = std::io::Error::from_raw_os_error(libc::EBUSY);
+        let busy = io::Error::from_raw_os_error(libc::EBUSY);
         assert_eq!(undo_told(busy).1, Some(NotDone));
-        std::fs::remove_file(&tmp).unwrap();
-        let (result, told) = undo_told(std::io::Error::from_raw_os_error(libc::EIO));
+        fs::remove_file(&tmp).unwrap();
+        let (result, told) = undo_told(io::Error::from_raw_os_error(libc::EIO));
         assert_eq!((result, told), (Ok(()), None));
     }
 
@@ -5791,15 +5795,15 @@ mod tests {
     fn renames_in_one_step_never_over_a_file() {
         let dir = temp_dir();
         let (a, b, c) = (dir.join("a"), dir.join("b"), dir.join("c"));
-        std::fs::write(&a, "a").unwrap();
-        std::fs::write(&b, "b").unwrap();
+        fs::write(&a, "a").unwrap();
+        fs::write(&b, "b").unwrap();
         let taken = super::rename_noreplace(&a, &b).unwrap_err();
-        assert_eq!(taken.kind(), std::io::ErrorKind::AlreadyExists);
-        assert_eq!(std::fs::read_to_string(&b).unwrap(), "b");
+        assert_eq!(taken.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read_to_string(&b).unwrap(), "b");
         super::rename_noreplace(&a, &c).unwrap();
         assert!(!a.exists() && c.exists());
         let gone = super::rename_noreplace(&a, &dir.join("d")).unwrap_err();
-        assert_eq!(gone.kind(), std::io::ErrorKind::NotFound);
+        assert_eq!(gone.kind(), io::ErrorKind::NotFound);
     }
 
     /// On FAT, exFAT, ntfs-3g, NFS and many FUSE shares, a rename is a link and an unlink, and
@@ -5809,12 +5813,12 @@ mod tests {
     fn renames_without_one_step_never_over_a_file() {
         let dir = temp_dir();
         let (a, b, c) = (dir.join("a"), dir.join("b"), dir.join("c"));
-        let text = |p: &Path| std::fs::read_to_string(p).unwrap();
+        let text = |p: &Path| fs::read_to_string(p).unwrap();
         for links in [true, false] {
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).unwrap();
-            std::fs::write(&a, "a").unwrap();
-            std::fs::write(&b, "b").unwrap();
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(&a, "a").unwrap();
+            fs::write(&b, "b").unwrap();
             let share = SimulatedShare::over(&dir);
             share.cannot_rename_in_one_step();
             if !links {
@@ -5830,11 +5834,11 @@ mod tests {
         }
         // A folder cannot be unlinked as a file, as a file in another user's sticky folder cannot.
         let (folder, linked) = (dir.join("folder"), dir.join("linked"));
-        std::fs::create_dir(&folder).unwrap();
-        std::fs::write(&linked, "x").unwrap();
+        fs::create_dir(&folder).unwrap();
+        fs::write(&linked, "x").unwrap();
         assert!(super::unlink_linked(&folder, &linked).is_err());
         assert!(folder.is_dir() && !linked.exists());
-        std::fs::write(&linked, "x").unwrap();
+        fs::write(&linked, "x").unwrap();
         super::unlink_linked(&dir.join("gone"), &linked).unwrap();
         assert_eq!(text(&linked), "x");
     }
@@ -5844,8 +5848,8 @@ mod tests {
     fn a_step_whose_answer_was_lost_comes_as_maybe_done() {
         let dir = temp_dir();
         let (a, b, c) = (dir.join("a.jpg"), dir.join("b.jpg"), dir.join("c.jpg"));
-        std::fs::write(&a, "a").unwrap();
-        std::fs::write(&c, "c").unwrap();
+        fs::write(&a, "a").unwrap();
+        fs::write(&c, "c").unwrap();
         let share = SimulatedShare::over(&dir);
         // Done, its answer lost, and no look can tell afterwards.
         share.loses_answers_from(&a, libc::EIO);
@@ -5871,55 +5875,52 @@ mod tests {
     #[test]
     fn a_rename_whose_answer_was_lost_is_done_only_with_its_file_at_the_new_name() {
         use super::{BeforeRename, done_after_all};
-        use crate::files::new_names::test_mount;
+        use new_names::test_mount;
         let dir = temp_dir();
         let (a, b) = (dir.join("a.jpg"), dir.join("b.jpg"));
-        let lost = || Err(std::io::Error::from_raw_os_error(libc::EIO));
+        let lost = || Err(io::Error::from_raw_os_error(libc::EIO));
         // Glimt's own rename, done and its answer lost, of a file and of a folder.
-        std::fs::write(&a, "a").unwrap();
+        fs::write(&a, "a").unwrap();
         let share = SimulatedShare::over(&dir);
         share.loses_answers_from(&a, libc::EIO);
         let renamed = super::rename_never_over(super::Checked::in_a_test(&a), &b);
         drop(share);
         renamed.done_in_a_test().in_a_test();
         let (sub, moved) = (dir.join("sub"), dir.join("moved"));
-        std::fs::create_dir(&sub).unwrap();
+        fs::create_dir(&sub).unwrap();
         let share = SimulatedShare::over(&dir);
         share.loses_answers_from(&sub, libc::EIO);
         let renamed = super::rename_never_over(super::Checked::in_a_test(&sub), &moved);
         drop(share);
         renamed.done_in_a_test().in_a_test();
         // The photo moved away by another program, and another file at the new name.
-        std::fs::remove_file(&b).unwrap();
-        std::fs::write(&a, "a").unwrap();
-        let before = BeforeRename::of(&a, &std::fs::symlink_metadata(&a).unwrap());
-        std::fs::remove_file(&a).unwrap();
-        std::fs::write(&b, "another").unwrap();
+        fs::remove_file(&b).unwrap();
+        fs::write(&a, "a").unwrap();
+        let before = BeforeRename::of(&a, &fs::symlink_metadata(&a).unwrap());
+        fs::remove_file(&a).unwrap();
+        fs::write(&b, "another").unwrap();
         assert!(done_after_all(lost(), &a, Some((&b, before))).is_err());
         // A copy with the photo's size and time, such as `cp -p` makes, is another file where the
         // file system keeps a file's inode.
-        std::fs::write(&b, "a").unwrap();
+        fs::write(&b, "a").unwrap();
         let same_time = |path: &Path, as_in: &Path| {
-            let time = std::fs::symlink_metadata(as_in)
-                .unwrap()
-                .modified()
-                .unwrap();
-            let file = std::fs::File::options().write(true).open(path).unwrap();
+            let time = fs::symlink_metadata(as_in).unwrap().modified().unwrap();
+            let file = fs::File::options().write(true).open(path).unwrap();
             file.set_modified(time).unwrap();
         };
-        std::fs::write(&a, "a").unwrap();
+        fs::write(&a, "a").unwrap();
         same_time(&b, &a);
-        let before = BeforeRename::of(&a, &std::fs::symlink_metadata(&a).unwrap());
-        std::fs::remove_file(&a).unwrap();
+        let before = BeforeRename::of(&a, &fs::symlink_metadata(&a).unwrap());
+        fs::remove_file(&a).unwrap();
         test_mount(&dir, Some("ext4"));
         let copy_counted = done_after_all(lost(), &a, Some((&b, before)));
         test_mount(&dir, None);
         assert!(copy_counted.is_err());
         // Another folder at a folder's new name is not the folder either.
-        let before = BeforeRename::of(&moved, &std::fs::symlink_metadata(&moved).unwrap());
+        let before = BeforeRename::of(&moved, &fs::symlink_metadata(&moved).unwrap());
         // Moved away first, so that the new folder cannot be given its inode.
-        std::fs::rename(&moved, dir.join("away")).unwrap();
-        std::fs::create_dir(&moved).unwrap();
+        fs::rename(&moved, dir.join("away")).unwrap();
+        fs::create_dir(&moved).unwrap();
         test_mount(&dir, Some("ext4"));
         let other_folder_counted = done_after_all(lost(), &sub, Some((&moved, before)));
         test_mount(&dir, None);
@@ -5932,7 +5933,7 @@ mod tests {
     fn a_rename_after_a_failed_look_is_not_tried() {
         let dir = temp_dir();
         let (a, b) = (dir.join("a.jpg"), dir.join("b.jpg"));
-        std::fs::write(&a, "a").unwrap();
+        fs::write(&a, "a").unwrap();
         let share = SimulatedShare::over(&dir);
         share.fails(&a, libc::EIO);
         let renamed = super::rename_never_over(super::Checked::in_a_test(&a), &b);
@@ -5948,19 +5949,19 @@ mod tests {
     #[test]
     fn a_rename_that_gave_its_file_a_new_time_counts_as_done() {
         use super::{BeforeRename, done_after_all};
-        use crate::files::new_names::test_mount;
+        use new_names::test_mount;
         let dir = temp_dir();
         let (a, b) = (dir.join("a.jpg"), dir.join("b.jpg"));
-        let lost = || Err(std::io::Error::from_raw_os_error(libc::EIO));
+        let lost = || Err(io::Error::from_raw_os_error(libc::EIO));
         let set_time = |path: &Path, time: SystemTime| {
-            let file = std::fs::File::options().write(true).open(path).unwrap();
+            let file = fs::File::options().write(true).open(path).unwrap();
             file.set_modified(time).unwrap();
         };
         let an_hour_ago = SystemTime::now() - Duration::from_secs(3600);
-        std::fs::write(&a, "a").unwrap();
+        fs::write(&a, "a").unwrap();
         set_time(&a, an_hour_ago);
-        let before = BeforeRename::of(&a, &std::fs::symlink_metadata(&a).unwrap());
-        std::fs::rename(&a, &b).unwrap();
+        let before = BeforeRename::of(&a, &fs::symlink_metadata(&a).unwrap());
+        fs::rename(&a, &b).unwrap();
         set_time(&b, SystemTime::now());
         let judged = |kind: &str| {
             test_mount(&dir, Some(kind));
@@ -5992,9 +5993,9 @@ mod tests {
             (libc::EBADE, true),
         ];
         for (errno, keeps_both) in answers {
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).unwrap();
-            std::fs::write(&a, "a").unwrap();
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(&a, "a").unwrap();
             let share = SimulatedShare::over(&dir);
             share.cannot_rename_in_one_step();
             share.unlink_fails(&a, errno);
@@ -6020,8 +6021,8 @@ mod tests {
     fn a_link_made_and_answered_already_there_is_a_rename_done() {
         let dir = temp_dir();
         let (a, b, c) = (dir.join("a.jpg"), dir.join("b.jpg"), dir.join("c.jpg"));
-        std::fs::write(&a, "a").unwrap();
-        std::fs::write(&c, "c").unwrap();
+        fs::write(&a, "a").unwrap();
+        fs::write(&c, "c").unwrap();
         let share = SimulatedShare::over(&dir);
         share.cannot_rename_in_one_step();
         share.link_answers_already_there(&a);
@@ -6030,9 +6031,9 @@ mod tests {
         drop(share);
         renamed.done_in_a_test().in_a_test();
         assert!(!a.exists());
-        assert_eq!(std::fs::read_to_string(&b).unwrap(), "a");
+        assert_eq!(fs::read_to_string(&b).unwrap(), "a");
         assert!(refused.failed_in_a_test().is_name_taken());
-        assert_eq!(std::fs::read_to_string(&c).unwrap(), "c");
+        assert_eq!(fs::read_to_string(&c).unwrap(), "c");
     }
 
     /// Those whose mount points are inside it, not the folder's own mount, nor one beside it whose
@@ -6117,7 +6118,7 @@ mod tests {
     /// program put at the name (#348).
     #[test]
     fn an_edit_settled_on_a_file_written_anew_keeps_the_identity_read() {
-        use crate::model::list::List;
+        use list::List;
         let id = std::num::NonZeroU64::new;
         let rows = [
             ("anew", id(1)),
@@ -6153,7 +6154,7 @@ mod tests {
     /// look.
     #[test]
     fn a_file_is_judged_only_by_the_row_of_its_own_path() {
-        use crate::model::list::List;
+        use list::List;
         let id = std::num::NonZeroU64::new;
         let rows = [("a", id(7)), ("fat", None)];
         let rows = rows.map(|(name, identity)| (OsString::from(name), identity));
@@ -6202,7 +6203,7 @@ mod tests {
         super::is_still_the_folder(&dir, picked, false, &Default::default()).unwrap();
         // Another folder in its place, as a folder that files came into, has another time.
         thread::sleep(Duration::from_millis(20));
-        std::fs::write(dir.join("new.jpg"), "x").unwrap();
+        fs::write(dir.join("new.jpg"), "x").unwrap();
         assert!(super::is_still_the_folder(&dir, picked, false, &Default::default()).is_err());
         super::is_still_the_folder(&dir, picked, true, &Default::default()).unwrap();
         let fingerprints = super::PickedFingerprints {
@@ -6220,8 +6221,8 @@ mod tests {
     #[test]
     fn the_look_tells_whether_a_folder_or_a_file_was_picked() {
         let dir = temp_dir();
-        std::fs::create_dir_all(dir.join("folder")).unwrap();
-        std::fs::write(dir.join("file"), "x").unwrap();
+        fs::create_dir_all(dir.join("folder")).unwrap();
+        fs::write(dir.join("file"), "x").unwrap();
         let (folder, file) = (dir.join("folder"), dir.join("file"));
         let picked = |paths: &[&PathBuf]| {
             let mut picked =
@@ -6232,13 +6233,13 @@ mod tests {
         let both = picked(&[&folder, &file]);
         // The file put in later gives the folder a time the clock's resolution tells apart.
         thread::sleep(Duration::from_millis(20));
-        std::fs::write(folder.join("new.jpg"), "x").unwrap();
+        fs::write(folder.join("new.jpg"), "x").unwrap();
         both.still_the_one_picked(&folder).unwrap();
         both.still_the_one_picked(&file).unwrap();
-        std::fs::remove_dir_all(&folder).unwrap();
-        std::fs::write(&folder, "x").unwrap();
-        std::fs::remove_file(&file).unwrap();
-        std::fs::create_dir(&file).unwrap();
+        fs::remove_dir_all(&folder).unwrap();
+        fs::write(&folder, "x").unwrap();
+        fs::remove_file(&file).unwrap();
+        fs::create_dir(&file).unwrap();
         assert!(both.still_the_one_picked(&folder).is_err());
         assert!(both.still_the_one_picked(&file).is_err());
     }
@@ -6249,18 +6250,18 @@ mod tests {
     fn a_folder_without_a_known_time_is_told_by_its_inode() {
         let dir = temp_dir();
         let (picked_dir, other) = (dir.join("picked"), dir.join("other"));
-        std::fs::create_dir_all(&picked_dir).unwrap();
-        std::fs::create_dir_all(&other).unwrap();
+        fs::create_dir_all(&picked_dir).unwrap();
+        fs::create_dir_all(&other).unwrap();
         for folder in [&picked_dir, &other] {
-            let opened = std::fs::File::open(folder).unwrap();
+            let opened = fs::File::open(folder).unwrap();
             opened.set_modified(UNIX_EPOCH).unwrap();
         }
         let picked = super::fingerprint(&picked_dir).unwrap();
         assert_eq!(picked.2, super::TIME_NOT_KNOWN);
         super::is_still_the_folder(&picked_dir, picked, false, &Default::default()).unwrap();
         // Another folder, with the same time 0, takes the picked one's name.
-        std::fs::rename(&picked_dir, dir.join("gone")).unwrap();
-        std::fs::rename(&other, &picked_dir).unwrap();
+        fs::rename(&picked_dir, dir.join("gone")).unwrap();
+        fs::rename(&other, &picked_dir).unwrap();
         assert!(
             super::is_still_the_folder(&picked_dir, picked, false, &Default::default()).is_err()
         );
@@ -6288,10 +6289,10 @@ mod tests {
         let mounts = b"1 0 0:40 / / rw - nfs4 nas:/ rw\n2 1 0:5 / /proc rw - proc proc rw\n";
         let kind = super::file_system_type_in(mounts, &through.join("a.jpg"), |_| None);
         assert_eq!(kind.as_deref(), Some("nfs4"));
-        let enoent = std::io::Error::from_raw_os_error(libc::ENOENT);
+        let enoent = io::Error::from_raw_os_error(libc::ENOENT);
         assert!(super::may_have_been_done_on(&enoent, || kind));
         // The unlink of the old name fails with an error that may hide one done.
-        std::fs::write(dir.join("a.jpg"), "a").unwrap();
+        fs::write(dir.join("a.jpg"), "a").unwrap();
         // The share is over the folder as opened, whose names the rename takes.
         let share = SimulatedShare::over(&through);
         share.cannot_rename_in_one_step();
@@ -6304,7 +6305,7 @@ mod tests {
         let told = renamed.failed_in_a_test().to_string();
         assert!(told.contains(shown(&dir.join("a.jpg")).as_str()), "{told}");
         assert!(!told.contains("/proc/self/fd"), "{told}");
-        let refused = std::io::Error::from_raw_os_error(libc::EXDEV);
+        let refused = io::Error::from_raw_os_error(libc::EXDEV);
         let told = super::explain_rename_error(refused, &through.join("b.jpg")).to_string();
         let kind = super::file_system_type(&dir).unwrap();
         assert!(told.contains(&format!("({kind})")), "{told}");
@@ -6316,13 +6317,13 @@ mod tests {
     /// Many leaves a file under its hidden name, or the trash by hand drops its .trashinfo.
     #[test]
     fn enoent_on_a_network_mount_may_have_been_done() {
-        let enoent = std::io::Error::from_raw_os_error(libc::ENOENT);
+        let enoent = io::Error::from_raw_os_error(libc::ENOENT);
         let on =
             |kind: Option<&str>| super::may_have_been_done_on(&enoent, || kind.map(Into::into));
         assert!(on(Some("nfs4")) && on(Some("cifs")) && on(Some("fuse.sshfs")));
         assert!(on(None));
         assert!(!on(Some("ext4")) && !on(Some("vfat")));
-        let refused = std::io::Error::from_raw_os_error(libc::ENAMETOOLONG);
+        let refused = io::Error::from_raw_os_error(libc::ENAMETOOLONG);
         assert!(!super::may_have_been_done_on(&refused, || Some(
             "nfs4".into()
         )));
@@ -6342,21 +6343,21 @@ mod tests {
             libc::EINTR,
             libc::ENOMEM,
         ] {
-            let step = StepError::new(std::io::Error::from_raw_os_error(number), at, at);
+            let step = StepError::new(io::Error::from_raw_os_error(number), at, at);
             let may_have_been_done = step.may_have_been_done();
-            let passed_on = std::io::Error::from(step);
+            let passed_on = io::Error::from(step);
             assert_eq!(passed_on.raw_os_error(), None);
-            assert_eq!(passed_on.kind(), std::io::ErrorKind::Other);
+            assert_eq!(passed_on.kind(), io::ErrorKind::Other);
             assert_eq!(
                 super::may_have_been_done(&passed_on, at),
                 may_have_been_done
             );
         }
-        let lost = StepError::new(std::io::Error::from_raw_os_error(libc::EIO), at, at);
+        let lost = StepError::new(io::Error::from_raw_os_error(libc::EIO), at, at);
         assert!(super::may_have_been_done(&lost.into(), at));
-        let taken = StepError::new(std::io::Error::from_raw_os_error(libc::EEXIST), at, at);
-        let taken = std::io::Error::from(taken);
-        assert_eq!(taken.kind(), std::io::ErrorKind::AlreadyExists);
+        let taken = StepError::new(io::Error::from_raw_os_error(libc::EEXIST), at, at);
+        let taken = io::Error::from(taken);
+        assert_eq!(taken.kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(taken.raw_os_error(), None);
     }
 
@@ -6367,12 +6368,12 @@ mod tests {
     fn a_copy_kept_for_want_of_its_original_did_not_find_nothing() {
         let dir = temp_dir();
         let (from, to) = (dir.join("a.jpg"), dir.join("b.jpg"));
-        std::fs::write(&to, "copy").unwrap();
+        fs::write(&to, "copy").unwrap();
         let kept =
             super::put_file_back(&from, super::Checked::in_a_test(&to), super::Transfer::Copy)
                 .failed_in_a_test();
         assert!(!kept.found_nothing());
-        let told = std::io::Error::from(kept).to_string();
+        let told = io::Error::from(kept).to_string();
         assert_eq!(told, super::gone_meanwhile().to_string());
         assert!(super::is_surely_there(&to));
     }
@@ -6383,8 +6384,8 @@ mod tests {
     fn the_last_way_to_rename_goes_over_no_name_it_could_not_see() {
         let dir = temp_dir();
         let (a, link, unseen) = (dir.join("a.jpg"), dir.join("link.jpg"), dir.join("c.jpg"));
-        std::fs::write(&a, "a").unwrap();
-        std::fs::write(&unseen, "c").unwrap();
+        fs::write(&a, "a").unwrap();
+        fs::write(&unseen, "c").unwrap();
         std::os::unix::fs::symlink(dir.join("nowhere"), &link).unwrap();
         let share = SimulatedShare::over(&dir);
         share.fails(&unseen, libc::EIO);
@@ -6393,10 +6394,10 @@ mod tests {
         let over_link = super::rename_never_over(super::Checked::in_a_test(&a), &link);
         let over_unseen = super::rename_never_over(super::Checked::in_a_test(&a), &unseen);
         drop(share);
-        let text = |p: &Path| std::fs::read_to_string(p).unwrap();
+        let text = |p: &Path| fs::read_to_string(p).unwrap();
         assert!(over_link.failed_in_a_test().is_name_taken());
         assert!(over_unseen.failed_in_a_test().is_name_taken());
-        assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
         assert_eq!(text(&unseen), "c");
         assert_eq!(text(&a), "a");
     }
@@ -6407,7 +6408,7 @@ mod tests {
     fn a_link_that_fails_on_a_disk_with_links_renames_nothing() {
         let dir = temp_dir();
         let (a, b) = (dir.join("a.jpg"), dir.join("b.jpg"));
-        std::fs::write(&a, "a").unwrap();
+        fs::write(&a, "a").unwrap();
         let share = SimulatedShare::over(&dir);
         share.cannot_rename_in_one_step();
         share.link_fails(&a, libc::EPERM);
@@ -6460,7 +6461,7 @@ mod tests {
         );
         let t0 = Instant::now();
         let probes = std::cell::RefCell::new(Vec::new());
-        let at = |mount, secs, found: std::io::Result<RenameFacts>| {
+        let at = |mount, secs, found: io::Result<RenameFacts>| {
             let now = t0 + Duration::from_secs(secs);
             known_or_probed(&probed, mount, now, |sweep| {
                 probes.borrow_mut().push((mount, sweep));
@@ -6470,10 +6471,10 @@ mod tests {
         let neither = facts(ProbedWay::Neither);
         assert_eq!(at(rclone, 0, Ok(neither)), Some(neither));
         assert_eq!(
-            at(rclone, 1, Err(std::io::ErrorKind::Other.into())),
+            at(rclone, 1, Err(io::ErrorKind::Other.into())),
             Some(neither)
         );
-        let full = || Err(std::io::Error::from_raw_os_error(libc::ENOSPC));
+        let full = || Err(io::Error::from_raw_os_error(libc::ENOSPC));
         assert_eq!(at(sshfs, 2, full()), None);
         assert_eq!(at(sshfs, 30, full()), None);
         let links = facts(ProbedWay::Links);
@@ -6532,11 +6533,11 @@ mod tests {
     fn two_spellings_are_two_names_only_when_the_listing_holds_both() {
         let dir = temp_dir();
         let folded = dir.join("folded");
-        std::fs::create_dir_all(&folded).unwrap();
+        fs::create_dir_all(&folded).unwrap();
         let (kept, second) = (folded.join("a.jpg"), folded.join("A.jpg"));
-        std::fs::write(&kept, "a").unwrap();
+        fs::write(&kept, "a").unwrap();
         // Another name elsewhere, so that the file has two links.
-        std::fs::hard_link(&kept, dir.join("other.jpg")).unwrap();
+        fs::hard_link(&kept, dir.join("other.jpg")).unwrap();
         let share = SimulatedShare::over(&dir);
         share.folds_case_of(&second);
         let same = super::same_file_by_opening(&kept, &second).is_some();
@@ -6544,7 +6545,7 @@ mod tests {
         drop(share);
         assert!(!same, "one entry was taken for a second name of its file");
         // Two spellings that a folder keeping case lists both of are two names of one file.
-        std::fs::hard_link(&kept, &second).unwrap();
+        fs::hard_link(&kept, &second).unwrap();
         assert!(super::same_file_by_opening(&kept, &second).is_some());
     }
 
@@ -6557,22 +6558,16 @@ mod tests {
         let old = SystemTime::now() - Duration::from_secs(120);
         let made = |name: &str, time: SystemTime| {
             let path = dir.join(name);
-            std::fs::File::create(&path)
-                .unwrap()
-                .set_modified(time)
-                .unwrap();
+            fs::File::create(&path).unwrap().set_modified(time).unwrap();
             path
         };
         let left = made(".glimt-probe-123-0a1b2c3d-0-a", old);
         let young = made(".glimt-probe-123-0a1b2c3d-1-b", SystemTime::now());
         let other = made(".glimt-probe-123-x-0-d", old);
         let folder = dir.join(".glimt-probe-123-0a1b2c3d-2-c");
-        std::fs::create_dir(&folder).unwrap();
-        std::fs::write(folder.join("photo.jpg"), "p").unwrap();
-        std::fs::File::open(&folder)
-            .unwrap()
-            .set_modified(old)
-            .unwrap();
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("photo.jpg"), "p").unwrap();
+        fs::File::open(&folder).unwrap().set_modified(old).unwrap();
         let own = made(&format!(".glimt-probe-{}-99-a", super::instance_tag()), old);
         assert!(super::mount_id(&dir).is_some());
         let (facts, rests) = super::probe_renames(&dir, true).unwrap();
@@ -6585,7 +6580,7 @@ mod tests {
                 .iter()
                 .all(|p| super::is_surely_there(p))
         );
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 4);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 4);
         // A folder swapped in at a probe's name after the sweep's look is still refused.
         let removed = super::remove_own_path(&folder, super::OwnName::File);
         assert_eq!(removed.unwrap_err().raw_os_error(), Some(libc::EISDIR));
@@ -6597,8 +6592,8 @@ mod tests {
     #[test]
     fn a_look_in_capitals_that_answers_eio_is_a_disk_that_ignores_case() {
         use super::{Case, case_by_a_look_in_capitals as case};
-        let error = std::io::Error::from_raw_os_error;
-        let there = std::fs::symlink_metadata(std::env::temp_dir());
+        let error = io::Error::from_raw_os_error;
+        let there = fs::symlink_metadata(std::env::temp_dir());
         assert_eq!(case(there).unwrap(), Case::Folds);
         assert_eq!(case(Err(error(libc::ENOENT))).unwrap(), Case::Kept);
         assert_eq!(case(Err(error(libc::EIO))).unwrap(), Case::Folds);
@@ -6617,8 +6612,8 @@ mod tests {
             dir.join("Caf\u{e9}.jpg"),
             dir.join("b.jpg"),
         );
-        std::fs::write(&nfd, "nfd").unwrap();
-        std::fs::write(&b, "b").unwrap();
+        fs::write(&nfd, "nfd").unwrap();
+        fs::write(&b, "b").unwrap();
         let share = SimulatedShare::over(&dir);
         share.folds_case();
         share.cannot_rename_in_one_step();
@@ -6627,9 +6622,9 @@ mod tests {
         let renamed = super::rename_never_over(super::Checked::in_a_test(&b), &nfc);
         drop(share);
         let e = renamed.failed_in_a_test().into_io_error();
-        assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists, "{e}");
-        assert_eq!(std::fs::read_to_string(&b).unwrap(), "b");
-        assert_eq!(std::fs::read_to_string(&nfd).unwrap(), "nfd");
+        assert_eq!(e.kind(), io::ErrorKind::AlreadyExists, "{e}");
+        assert_eq!(fs::read_to_string(&b).unwrap(), "b");
+        assert_eq!(fs::read_to_string(&nfd).unwrap(), "nfd");
         assert!(super::is_surely_gone(&nfc));
     }
 
@@ -6642,11 +6637,11 @@ mod tests {
     fn a_listed_name_that_is_not_ascii_holds_only_a_name_it_folds_to() {
         let dir = temp_dir();
         let renamed = |listed: &str, new: &str| {
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).unwrap();
-            std::fs::write(dir.join(listed), "other").unwrap();
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join(listed), "other").unwrap();
             let (b, new) = (dir.join("b.jpg"), dir.join(new));
-            std::fs::write(&b, "b").unwrap();
+            fs::write(&b, "b").unwrap();
             let share = SimulatedShare::over(&dir);
             share.folds_case();
             share.cannot_rename_in_one_step();
@@ -6681,7 +6676,7 @@ mod tests {
         let probed = super::probe_renames(&dir, false);
         drop(share);
         assert!(probed.is_ok(), "{probed:?}");
-        let left: Vec<_> = (std::fs::read_dir(&dir).unwrap())
+        let left: Vec<_> = (fs::read_dir(&dir).unwrap())
             .map(|e| e.unwrap().file_name())
             .collect();
         assert!(left.is_empty(), "{left:?}");
@@ -6693,8 +6688,8 @@ mod tests {
     fn only_a_link_the_disk_lacks_is_no_links() {
         let dir = temp_dir();
         let (made, gone) = (dir.join("made"), dir.join("gone"));
-        std::fs::write(&made, "").unwrap();
-        let error = std::io::Error::from_raw_os_error;
+        fs::write(&made, "").unwrap();
+        let error = io::Error::from_raw_os_error;
         for e in [libc::EPERM, libc::ENOSYS, libc::ENOTSUP] {
             assert!(super::has_no_links(&error(e), &gone), "{e}");
         }
@@ -6723,10 +6718,10 @@ mod tests {
     #[test]
     fn a_case_change_in_one_rename_is_refused_and_loses_nothing() {
         let dir = temp_dir();
-        std::fs::create_dir_all(dir.join("backup")).unwrap();
+        fs::create_dir_all(dir.join("backup")).unwrap();
         let (a, capitals) = (dir.join("a.jpg"), dir.join("A.jpg"));
-        std::fs::write(&a, "a").unwrap();
-        std::fs::hard_link(&a, dir.join("backup/a.jpg")).unwrap();
+        fs::write(&a, "a").unwrap();
+        fs::hard_link(&a, dir.join("backup/a.jpg")).unwrap();
         let share = SimulatedShare::over(&dir);
         share.cannot_rename_in_one_step();
         share.folds_case();
@@ -6737,7 +6732,7 @@ mod tests {
         drop(share);
         assert!(renamed.failed_in_a_test().is_name_taken());
         assert!(step.failed_in_a_test().is_name_taken());
-        assert_eq!(std::fs::read_to_string(&a).unwrap(), "a");
+        assert_eq!(fs::read_to_string(&a).unwrap(), "a");
     }
 
     /// On a disk that ignores case, its name spelt two ways opens as one file, and here the same
@@ -6746,9 +6741,9 @@ mod tests {
     fn a_file_of_one_link_has_no_second_name() {
         let dir = temp_dir();
         let (a, b) = (dir.join("a.jpg"), dir.join("b.jpg"));
-        std::fs::write(&a, "a").unwrap();
+        fs::write(&a, "a").unwrap();
         assert!(super::same_file_by_opening(&a, &a).is_none());
-        std::fs::hard_link(&a, &b).unwrap();
+        fs::hard_link(&a, &b).unwrap();
         assert!(super::same_file_by_opening(&a, &b).is_some());
     }
 
@@ -6762,8 +6757,8 @@ mod tests {
     fn a_copy_is_counted_on_only_once_its_name_holds_it_whole() {
         let dir = temp_dir();
         let (c, d) = (dir.join("c"), dir.join("d"));
-        std::fs::write(&c, "c").unwrap();
-        let text = |p: &Path| std::fs::read_to_string(p).unwrap();
+        fs::write(&c, "c").unwrap();
+        let text = |p: &Path| fs::read_to_string(p).unwrap();
         // The copy's name is looked at after the part took it.
         let share = SimulatedShare::over(&dir);
         share.fails_after_step(&c, &[&d], libc::EIO);
@@ -6772,7 +6767,7 @@ mod tests {
         assert_eq!((text(&c), text(&d)), ("c".into(), "c".into()));
         let moved = moved.failed_in_a_test();
         assert!(moved.may_have_been_done());
-        let told = std::io::Error::from(moved).to_string();
+        let told = io::Error::from(moved).to_string();
         assert!(told.contains("the copy may be left at"), "{told}");
         drop(share);
         // Copies of `c` as a move makes them, each at a name of its own.
@@ -6783,7 +6778,7 @@ mod tests {
         let (e, f, g, h) = (dir.join("e"), dir.join("f"), dir.join("g"), dir.join("h"));
         assert!(copied(&e).whole_at(&e).is_ok());
         let short = copied(&f);
-        std::fs::File::options()
+        fs::File::options()
             .write(true)
             .open(&f)
             .unwrap()
@@ -6792,12 +6787,12 @@ mod tests {
         assert!(short.whole_at(&f).is_err());
         assert!(super::is_surely_gone(&f));
         let gone = copied(&g);
-        std::fs::remove_file(&g).unwrap();
+        fs::remove_file(&g).unwrap();
         assert!(gone.whole_at(&g).is_err());
         // Another program renames a file of its own onto the copy's name.
         let replaced = copied(&h);
-        std::fs::write(&e, "another").unwrap();
-        std::fs::rename(&e, &h).unwrap();
+        fs::write(&e, "another").unwrap();
+        fs::rename(&e, &h).unwrap();
         assert!(replaced.whole_at(&h).is_err());
         assert_eq!(text(&h), "another");
     }
@@ -6834,7 +6829,7 @@ mod tests {
     #[test]
     fn names_given_are_synced_with_their_folder() {
         let dir = temp_dir();
-        std::fs::create_dir_all(dir.join("to")).unwrap();
+        fs::create_dir_all(dir.join("to")).unwrap();
         let synced = |work: &dyn Fn()| {
             super::FOLDERS_SYNCED.take();
             work();
@@ -6892,14 +6887,14 @@ mod tests {
     fn a_source_gone_meanwhile_is_told_apart_from_a_failed_look() {
         let dir = temp_dir();
         let a = dir.join("a.png");
-        std::fs::write(&a, "a").unwrap();
+        fs::write(&a, "a").unwrap();
         let at_open = super::fingerprint(&a).unwrap();
         let share = SimulatedShare::over(&dir);
         share.fails(&a, libc::EIO);
         let failed = super::is_still_the_file_copied(&a, at_open).unwrap_err();
         drop(share);
         assert_eq!(failed.raw_os_error(), Some(libc::EIO), "{failed}");
-        std::fs::remove_file(&a).unwrap();
+        fs::remove_file(&a).unwrap();
         let gone = super::is_still_the_file_copied(&a, at_open).unwrap_err();
         assert_eq!(gone.to_string(), super::gone_meanwhile().to_string());
     }
@@ -6909,9 +6904,9 @@ mod tests {
     fn a_replaced_or_copied_file_keeps_its_extended_attributes() {
         use crate::support::test_support::{attribute, set_attribute};
         let dir = temp_dir();
-        std::fs::create_dir_all(dir.join("to")).unwrap();
+        fs::create_dir_all(dir.join("to")).unwrap();
         let a = dir.join("a.jpg");
-        std::fs::write(&a, "a").unwrap();
+        fs::write(&a, "a").unwrap();
         if set_attribute(&a, "user.xdg.tags", b"holiday") {
             super::replace_name(&a, "b").unwrap();
             assert_eq!(
@@ -6937,9 +6932,9 @@ mod tests {
         const ACL: &str = "system.posix_acl_access";
         let pid = process::id();
         let dir = temp_dir();
-        std::fs::create_dir_all(dir.join("to")).unwrap();
+        fs::create_dir_all(dir.join("to")).unwrap();
         let a = dir.join("a.jpg");
-        std::fs::write(&a, "a").unwrap();
+        fs::write(&a, "a").unwrap();
         // Version 2, then each entry as tag, permissions and ID: the owner rw, user 4321 r, the
         // group r, the mask r and others nothing.
         let mut acl = 2u32.to_le_bytes().to_vec();
@@ -6963,7 +6958,7 @@ mod tests {
         }
         if !set_attribute(&a, ACL, &acl) {
             eprintln!("no ACLs on this file system: not tested");
-            std::fs::remove_dir_all(dir).unwrap();
+            fs::remove_dir_all(dir).unwrap();
             return;
         }
         super::replace_name(&a, "b").unwrap();
@@ -6971,14 +6966,14 @@ mod tests {
         super::copy_never_over(&a, &dir.join("to/a.jpg")).done_in_a_test();
         assert_eq!(attribute(&dir.join("to/a.jpg"), ACL), None);
         let shm = Path::new("/dev/shm");
-        let dev = |p: &Path| std::fs::metadata(p).map(|m| m.dev()).ok();
+        let dev = |p: &Path| fs::metadata(p).map(|m| m.dev()).ok();
         if dev(shm).is_some() && dev(shm) != dev(&dir) {
             let moved = shm.join(format!("glimt-test-acl-{pid}.jpg"));
             super::move_never_over(super::Checked::in_a_test(&a), &moved)
                 .done_in_a_test()
                 .in_a_test();
             let kept = attribute(&moved, ACL);
-            std::fs::remove_file(&moved).unwrap();
+            fs::remove_file(&moved).unwrap();
             assert!(kept.is_some(), "a file moved to another disk lost its ACL");
         }
     }
@@ -6987,9 +6982,9 @@ mod tests {
     #[test]
     fn a_copy_stops_inside_a_large_file() {
         let dir = temp_dir();
-        std::fs::create_dir_all(dir.join("to")).unwrap();
+        fs::create_dir_all(dir.join("to")).unwrap();
         let a = dir.join("a.mp4");
-        std::fs::write(&a, vec![7u8; 1 << 20]).unwrap();
+        fs::write(&a, vec![7u8; 1 << 20]).unwrap();
         let asked = std::cell::Cell::new(0);
         // Stopped after the first part.
         let is_stopped = || {
@@ -7002,31 +6997,31 @@ mod tests {
         assert!(stopped.failed_in_a_test().is_interrupted());
         assert_eq!(asked.get(), 2, "not stopped inside the file");
         // A share's EINTR is no Stop, also when it comes as the user presses Stop (#304).
-        let eintr = std::io::Error::from_raw_os_error(libc::EINTR);
+        let eintr = io::Error::from_raw_os_error(libc::EINTR);
         let share = super::StepError::new(eintr, &a, &dir.join("to/a.mp4"));
         assert!(!share.is_interrupted());
         // Nor is one that a wrapper of file_io gave a text of its own, with no number.
-        let wrapped = std::io::Error::new(std::io::ErrorKind::Interrupted, "under both names");
+        let wrapped = io::Error::new(io::ErrorKind::Interrupted, "under both names");
         let wrapped = super::StepError::new(wrapped, &a, &dir.join("to/a.mp4"));
         assert!(!wrapped.is_interrupted());
-        assert_eq!(std::fs::read_dir(dir.join("to")).unwrap().count(), 0);
-        assert_eq!(std::fs::read(&a).unwrap().len(), 1 << 20);
+        assert_eq!(fs::read_dir(dir.join("to")).unwrap().count(), 0);
+        assert_eq!(fs::read(&a).unwrap().len(), 1 << 20);
     }
 
     /// Risk: a new version that a sync client put at the name during the copy is unlinked.
     #[test]
     fn a_move_to_another_disk_keeps_a_source_changed_meanwhile() {
         let dir = temp_dir();
-        std::fs::create_dir_all(dir.join("to")).unwrap();
+        fs::create_dir_all(dir.join("to")).unwrap();
         let (a, newer) = (dir.join("a.mp4"), dir.join("newer.mp4"));
-        std::fs::write(&a, vec![1u8; 64 << 10]).unwrap();
+        fs::write(&a, vec![1u8; 64 << 10]).unwrap();
         let asked = std::cell::Cell::new(0);
         // A new version is put at the name while the second part is copied.
         let is_stopped = || {
             asked.set(asked.get() + 1);
             if asked.get() == 2 {
-                std::fs::write(&newer, "the new version").unwrap();
-                std::fs::rename(&newer, &a).unwrap();
+                fs::write(&newer, "the new version").unwrap();
+                fs::rename(&newer, &a).unwrap();
             }
             false
         };
@@ -7040,10 +7035,10 @@ mod tests {
         drop(share);
         let e = moved.failed_in_a_test().to_string();
         assert!(e.contains("under both names"), "{e}");
-        assert_eq!(std::fs::read_to_string(&a).unwrap(), "the new version");
-        assert_eq!(std::fs::read(dir.join("to/a.mp4")).unwrap().len(), 64 << 10);
+        assert_eq!(fs::read_to_string(&a).unwrap(), "the new version");
+        assert_eq!(fs::read(dir.join("to/a.mp4")).unwrap().len(), 64 << 10);
         // A source that stays as it was is moved.
-        std::fs::remove_file(dir.join("to/a.mp4")).unwrap();
+        fs::remove_file(dir.join("to/a.mp4")).unwrap();
         let share = SimulatedShare::over(&dir);
         share.moves_cross_devices();
         let moved = super::move_never_over(super::Checked::in_a_test(&a), &dir.join("to/a.mp4"));
@@ -7052,20 +7047,20 @@ mod tests {
         assert!(super::is_surely_gone(&a));
         // A new version put at the name right after the open, before anything is copied, is kept
         // too (#175).
-        std::fs::remove_file(dir.join("to/a.mp4")).unwrap();
-        std::fs::write(&a, vec![1u8; 64 << 10]).unwrap();
+        fs::remove_file(dir.join("to/a.mp4")).unwrap();
+        fs::write(&a, vec![1u8; 64 << 10]).unwrap();
         let newer_at_a = (newer.clone(), a.clone());
         let share = SimulatedShare::over(&dir);
         share.after_open_to_copy(&a, move || {
-            std::fs::write(&newer_at_a.0, "the new version").unwrap();
-            std::fs::rename(&newer_at_a.0, &newer_at_a.1).unwrap();
+            fs::write(&newer_at_a.0, "the new version").unwrap();
+            fs::rename(&newer_at_a.0, &newer_at_a.1).unwrap();
         });
         share.moves_cross_devices();
         let moved = super::move_never_over(super::Checked::in_a_test(&a), &dir.join("to/a.mp4"));
         drop(share);
         let e = moved.failed_in_a_test().to_string();
         assert!(e.contains("under both names"), "{e}");
-        assert_eq!(std::fs::read_to_string(&a).unwrap(), "the new version");
+        assert_eq!(fs::read_to_string(&a).unwrap(), "the new version");
     }
 
     /// Once a look finds its temporary file, closed, whole. A look that fails there leaves the name
@@ -7073,7 +7068,7 @@ mod tests {
     /// or a phone takes its photo's name.
     #[test]
     fn a_file_written_beside_takes_its_name_only_whole() {
-        use std::io::Write;
+        use io::Write;
         let dir = temp_dir();
         let (tmp, path) = (dir.join("tmp"), dir.join("a.jpg.xmp"));
         let share = SimulatedShare::over(&dir);
@@ -7084,7 +7079,7 @@ mod tests {
             &tmp,
             &path,
             |f| f.write_all(b"x"),
-            |tmp| std::fs::rename(tmp.path(), &path),
+            |tmp| fs::rename(tmp.path(), &path),
         );
         assert!(written.is_err());
         assert!(super::is_surely_gone(&path));
@@ -7096,35 +7091,35 @@ mod tests {
     /// may be gone and the temporary file the last copy.
     #[test]
     fn a_rename_that_may_have_been_done_keeps_the_temporary_file() {
-        use std::io::Write;
+        use io::Write;
         let dir = temp_dir();
         let (path, tmp) = (dir.join("a.png"), dir.join(".a.png.tmp"));
-        std::fs::write(&path, "old").unwrap();
-        let lost = |_: super::Checked<'_>| -> std::io::Result<()> {
+        fs::write(&path, "old").unwrap();
+        let lost = |_: super::Checked<'_>| -> io::Result<()> {
             super::taken_back(
-                std::io::Error::from_raw_os_error(libc::EIO),
+                io::Error::from_raw_os_error(libc::EIO),
                 true,
                 (&tmp, &path),
-                |_| Err(std::io::Error::other("the sidecar stays aside")),
+                |_| Err(io::Error::other("the sidecar stays aside")),
             )
         };
         let written = super::write_beside(
             super::Readers::AsUsual,
             &tmp,
             &path,
-            |f| std::io::Write::write_all(f, b"new"),
+            |f| io::Write::write_all(f, b"new"),
             lost,
         );
         assert!(written.is_err());
-        assert_eq!(std::fs::read_to_string(&tmp).unwrap(), "new");
-        let refused = |_: super::Checked<'_>| Err(std::io::Error::from_raw_os_error(libc::EACCES));
+        assert_eq!(fs::read_to_string(&tmp).unwrap(), "new");
+        let refused = |_: super::Checked<'_>| Err(io::Error::from_raw_os_error(libc::EACCES));
         let tmp2 = dir.join(".a.png.tmp2");
         assert!(
             super::write_beside(
                 super::Readers::AsUsual,
                 &tmp2,
                 &path,
-                |f| std::io::Write::write_all(f, b"new"),
+                |f| io::Write::write_all(f, b"new"),
                 refused
             )
             .is_err()
@@ -7133,7 +7128,7 @@ mod tests {
         // A share's error in a step before the rename (a look at the file) left the file as it was,
         // so `tmp` goes.
         let tmp3 = dir.join(".a.png.tmp3");
-        let look_failed = |_: super::Checked<'_>| Err(std::io::Error::from_raw_os_error(libc::EIO));
+        let look_failed = |_: super::Checked<'_>| Err(io::Error::from_raw_os_error(libc::EIO));
         let written = super::write_beside(
             super::Readers::AsUsual,
             &tmp3,
@@ -7146,8 +7141,8 @@ mod tests {
         // A rename that may have been done keeps `tmp` and names it, also when the undo did
         // nothing.
         let tmp4 = dir.join(".a.png.tmp4");
-        let lost = |_: super::Checked<'_>| -> std::io::Result<()> {
-            let eio = std::io::Error::from_raw_os_error(libc::EIO);
+        let lost = |_: super::Checked<'_>| -> io::Result<()> {
+            let eio = io::Error::from_raw_os_error(libc::EIO);
             super::taken_back(eio, true, (&tmp4, &path), |_| Ok(()))
         };
         let written = super::write_beside(
@@ -7159,7 +7154,7 @@ mod tests {
         );
         let e = written.unwrap_err().to_string();
         assert!(e.contains(&tmp4.display().to_string()), "{e}");
-        assert_eq!(std::fs::read_to_string(&tmp4).unwrap(), "new");
+        assert_eq!(fs::read_to_string(&tmp4).unwrap(), "new");
     }
 
     /// On a share that dropped for a moment. Risk: the file loses its mode (a private sidecar
@@ -7169,8 +7164,8 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let dir = temp_dir();
         let (path, tmp) = (dir.join("a.xmp"), dir.join(".a.xmp.tmp"));
-        std::fs::write(&path, "old").unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        fs::write(&path, "old").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
         let share = SimulatedShare::over(&dir);
         share.fails(&path, libc::EIO);
         let made = super::create_temp_beside(super::Readers::AsUsual, &tmp, &path);
@@ -7189,15 +7184,15 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let dir = temp_dir();
         let (target, link, tmp) = (dir.join("open"), dir.join("a.xmp"), dir.join(".a.tmp"));
-        std::fs::write(&target, "").unwrap();
-        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o6666)).unwrap();
+        fs::write(&target, "").unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o6666)).unwrap();
         std::os::unix::fs::symlink(&target, &link).unwrap();
         let fresh = dir.join("fresh");
-        let new_mode = std::fs::File::create(&fresh).unwrap().metadata().unwrap();
+        let new_mode = fs::File::create(&fresh).unwrap().metadata().unwrap();
         let made = super::create_temp_beside(super::Readers::AsUsual, &tmp, &link).unwrap();
         let mode = made.metadata().unwrap().permissions().mode() & 0o7777;
         assert_eq!(mode, new_mode.permissions().mode() & 0o7777);
-        std::fs::remove_file(&tmp).unwrap();
+        fs::remove_file(&tmp).unwrap();
         let made = super::create_temp_beside(super::Readers::AsUsual, &tmp, &target).unwrap();
         assert_eq!(
             made.metadata().unwrap().permissions().mode() & 0o7777,
@@ -7208,36 +7203,33 @@ mod tests {
     #[test]
     fn puts_files_without_overwriting() {
         let dir = temp_dir();
-        std::fs::create_dir_all(dir.join("to")).unwrap();
+        fs::create_dir_all(dir.join("to")).unwrap();
         let (a, b) = (dir.join("a.jpg"), dir.join("b.jpg"));
-        std::fs::write(&a, "a").unwrap();
-        std::fs::write(&b, "b").unwrap();
-        std::fs::write(dir.join("to/b.jpg"), "there").unwrap();
+        fs::write(&a, "a").unwrap();
+        fs::write(&b, "b").unwrap();
+        fs::write(dir.join("to/b.jpg"), "there").unwrap();
         assert!(super::copy_never_over(&b, &dir.join("to/b.jpg"),).has_failed_in_a_test());
         assert!(
             super::move_never_over(super::Checked::in_a_test(&b), &dir.join("to/b.jpg"),)
                 .has_failed_in_a_test()
         );
-        assert_eq!(
-            std::fs::read_to_string(dir.join("to/b.jpg")).unwrap(),
-            "there"
-        );
+        assert_eq!(fs::read_to_string(dir.join("to/b.jpg")).unwrap(), "there");
         assert!(b.exists());
         super::copy_never_over(&a, &dir.join("to/a.jpg")).done_in_a_test();
         assert!(a.exists());
-        assert_eq!(std::fs::read_to_string(dir.join("to/a.jpg")).unwrap(), "a");
+        assert_eq!(fs::read_to_string(dir.join("to/a.jpg")).unwrap(), "a");
         // Copied through a hidden name, which is gone, also after a refused copy.
-        let mut names: Vec<_> = (std::fs::read_dir(dir.join("to")).unwrap())
+        let mut names: Vec<_> = (fs::read_dir(dir.join("to")).unwrap())
             .map(|e| e.unwrap().file_name())
             .collect();
         names.sort();
         assert_eq!(names, ["a.jpg", "b.jpg"]);
-        std::fs::remove_file(dir.join("to/a.jpg")).unwrap();
+        fs::remove_file(dir.join("to/a.jpg")).unwrap();
         super::move_never_over(super::Checked::in_a_test(&a), &dir.join("to/a.jpg"))
             .done_in_a_test()
             .in_a_test();
         assert!(!a.exists());
-        assert_eq!(std::fs::read_to_string(dir.join("to/a.jpg")).unwrap(), "a");
+        assert_eq!(fs::read_to_string(dir.join("to/a.jpg")).unwrap(), "a");
     }
 
     /// And permissions, without set-user-ID and set-group-ID, and never replace a file.
@@ -7246,17 +7238,17 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let dir = temp_dir();
         let (a, b) = (dir.join("a.jpg"), dir.join("b.jpg"));
-        std::fs::write(&a, "a").unwrap();
+        fs::write(&a, "a").unwrap();
         let old = UNIX_EPOCH + Duration::from_secs(1_600_000_000);
-        std::fs::File::options()
+        fs::File::options()
             .write(true)
             .open(&a)
             .unwrap()
             .set_modified(old)
             .unwrap();
-        std::fs::set_permissions(&a, std::fs::Permissions::from_mode(0o6750)).unwrap();
+        fs::set_permissions(&a, fs::Permissions::from_mode(0o6750)).unwrap();
         super::copy_never_over(&a, &b).done_in_a_test();
-        let meta = std::fs::metadata(&b).unwrap();
+        let meta = fs::metadata(&b).unwrap();
         assert_eq!(
             (meta.modified().unwrap(), meta.permissions().mode() & 0o7777),
             (old, 0o750)
@@ -7283,14 +7275,14 @@ mod tests {
             }
         });
         threads::at_once(edits, drop);
-        let mut lines: Vec<String> = (std::fs::read_to_string(&file).unwrap().lines())
+        let mut lines: Vec<String> = (fs::read_to_string(&file).unwrap().lines())
             .map(str::to_owned)
             .collect();
         lines.sort();
         assert_eq!(lines, (0..8).map(|k| k.to_string()).collect::<Vec<_>>());
         // A folder in its place cannot be read: refused, and left as it was.
         let folder = dir.join("folder");
-        std::fs::create_dir(&folder).unwrap();
+        fs::create_dir(&folder).unwrap();
         assert!(super::edit_shared(&folder, |_| (b"x".to_vec(), ())).is_err());
         assert!(folder.is_dir());
     }
@@ -7379,21 +7371,21 @@ mod tests {
     fn writes_through_links() {
         let dir = temp_dir();
         let (real, link) = (dir.join("real"), dir.join("config"));
-        std::fs::write(&real, "old").unwrap();
+        fs::write(&real, "old").unwrap();
         std::os::unix::fs::symlink(&real, &link).unwrap();
         super::replace_file(&link, "new").unwrap();
         assert!(
-            std::fs::symlink_metadata(&link)
+            fs::symlink_metadata(&link)
                 .unwrap()
                 .file_type()
                 .is_symlink()
         );
-        assert_eq!(std::fs::read_to_string(&real).unwrap(), "new");
+        assert_eq!(fs::read_to_string(&real).unwrap(), "new");
         // A file kept private stays private when written again.
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o600)).unwrap();
+        fs::set_permissions(&real, fs::Permissions::from_mode(0o600)).unwrap();
         super::replace_file(&real, "newer").unwrap();
-        let mode = std::fs::metadata(&real).unwrap().permissions().mode();
+        let mode = fs::metadata(&real).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
     }
 
@@ -7444,13 +7436,13 @@ mod tests {
     fn a_file_gone_during_the_step_before_stays_gone() {
         let dir = temp_dir();
         let file = dir.join("a.png");
-        std::fs::write(&file, b"old").unwrap();
-        let gone = || std::fs::remove_file(&file).map(|()| super::nothing_to_undo);
+        fs::write(&file, b"old").unwrap();
+        let gone = || fs::remove_file(&file).map(|()| super::nothing_to_undo);
         let read = super::fingerprint(&file).unwrap();
         assert!(super::replace_existing(&file, b"new", read, gone).is_err());
         assert!(!file.exists());
         assert_eq!(
-            std::fs::read_dir(&dir).unwrap().count(),
+            fs::read_dir(&dir).unwrap().count(),
             0,
             "a temporary file was left"
         );
@@ -7464,26 +7456,26 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let dir = temp_dir();
         let file = dir.join("a.jpg");
-        std::fs::write(&file, "old").unwrap();
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o444)).unwrap();
+        fs::write(&file, "old").unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o444)).unwrap();
         let read = super::fingerprint(&file).unwrap();
         for result in [
             super::replace_existing(&file, "new", read, || Ok(super::nothing_to_undo)),
             super::replace_name(&file, "new"),
         ] {
             let refused = result.unwrap_err().kind();
-            assert_eq!(refused, std::io::ErrorKind::PermissionDenied);
+            assert_eq!(refused, io::ErrorKind::PermissionDenied);
         }
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), "old");
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no tmp left");
+        assert_eq!(fs::read_to_string(&file).unwrap(), "old");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1, "no tmp left");
         let link = dir.join("b.jpg");
         std::os::unix::fs::symlink(&file, &link).unwrap();
         super::replace_name(&link, "new").unwrap();
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), "old");
-        assert_eq!(std::fs::read_to_string(&link).unwrap(), "new");
+        assert_eq!(fs::read_to_string(&file).unwrap(), "old");
+        assert_eq!(fs::read_to_string(&link).unwrap(), "new");
         // Glimt's own files take a change.
         super::replace_file(&file, "own").unwrap();
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), "own");
+        assert_eq!(fs::read_to_string(&file).unwrap(), "own");
     }
 
     /// One deleted (or moved) while its new version was being made is not made again under its old
@@ -7492,17 +7484,17 @@ mod tests {
     fn a_late_save_lands_only_where_the_file_still_is() {
         let dir = temp_dir();
         let file = dir.join("a.png");
-        std::fs::write(&file, "old").unwrap();
+        fs::write(&file, "old").unwrap();
         let read = super::fingerprint(&file).unwrap();
         let nothing = || Ok(super::nothing_to_undo);
         assert!(super::replace_existing(&file, "new", read, nothing).is_ok());
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), "new");
+        assert_eq!(fs::read_to_string(&file).unwrap(), "new");
         let read = super::fingerprint(&file).unwrap();
-        std::fs::remove_file(&file).unwrap();
+        fs::remove_file(&file).unwrap();
         let late = super::replace_existing(&file, "late", read, nothing);
-        assert_eq!(late.unwrap_err().kind(), std::io::ErrorKind::NotFound);
+        assert_eq!(late.unwrap_err().kind(), io::ErrorKind::NotFound);
         assert_eq!(
-            std::fs::read_dir(&dir).unwrap().count(),
+            fs::read_dir(&dir).unwrap().count(),
             0,
             "nothing made, no tmp left"
         );
@@ -7513,26 +7505,26 @@ mod tests {
     /// on into the file taken away, which leaves a cut-off photo.
     #[test]
     fn a_file_changed_after_its_read_is_not_written_over() {
-        use std::io::Write;
+        use io::Write;
         let dir = temp_dir();
         let file = dir.join("a.jpg");
         let other = dir.join("b.jpg");
-        std::fs::write(&file, "part").unwrap();
-        std::fs::write(&other, "else").unwrap();
+        fs::write(&file, "part").unwrap();
+        fs::write(&other, "else").unwrap();
         let read = super::fingerprint(&file).unwrap();
         let grows = || {
-            let mut copier = std::fs::OpenOptions::new().append(true).open(&file)?;
+            let mut copier = fs::OpenOptions::new().append(true).open(&file)?;
             copier.write_all(b" and the rest")?;
             Ok(super::nothing_to_undo)
         };
         let refused = super::replace_existing(&file, "turned", read, grows).unwrap_err();
         assert!(refused.to_string().contains("changed"), "{refused}");
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), "part and the rest");
+        assert_eq!(fs::read_to_string(&file).unwrap(), "part and the rest");
         let read = super::fingerprint(&file).unwrap();
-        let swapped = || std::fs::rename(&other, &file).map(|()| super::nothing_to_undo);
+        let swapped = || fs::rename(&other, &file).map(|()| super::nothing_to_undo);
         assert!(super::replace_existing(&file, "turned", read, swapped).is_err());
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), "else");
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no tmp left");
+        assert_eq!(fs::read_to_string(&file).unwrap(), "else");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1, "no tmp left");
     }
 
     #[test]
@@ -7543,12 +7535,8 @@ mod tests {
         let path = dir.join("config");
         super::write_atomic(&path, "a=1\n");
         super::write_atomic(&path, "a=2\n");
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "a=2\n");
-        assert_eq!(
-            std::fs::read_dir(&dir).unwrap().count(),
-            1,
-            "no .tmp files left"
-        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), "a=2\n");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1, "no .tmp files left");
     }
 
     /// Where the lock and the temporary file go.
@@ -7557,14 +7545,14 @@ mod tests {
         use std::os::unix::fs::symlink;
         let dir = temp_dir();
         let (victim, photo) = (dir.join("victim"), dir.join("trip.gqv"));
-        std::fs::write(&victim, "keep").unwrap();
-        std::fs::write(&photo, "old").unwrap();
+        fs::write(&victim, "keep").unwrap();
+        fs::write(&photo, "old").unwrap();
         symlink(&victim, dir.join(".trip.gqv.lock")).unwrap();
         assert!(super::file_lock(&photo).is_none(), "locked through a link");
         let tmp = super::tmp_path(&photo);
         symlink(&victim, &tmp).unwrap();
         drop(super::create_temp_beside(super::Readers::AsUsual, &tmp, &photo).unwrap());
-        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep");
+        assert_eq!(fs::read_to_string(&victim).unwrap(), "keep");
     }
 
     /// The file is edited all the same (NFS without lockd). Risk: a change that another window made
@@ -7574,11 +7562,11 @@ mod tests {
         let dir = temp_dir();
         let file = dir.join("marks");
         // A folder where the lock file goes cannot be opened as one, as a share without locks.
-        std::fs::create_dir_all(dir.join(".marks.lock")).unwrap();
+        fs::create_dir_all(dir.join(".marks.lock")).unwrap();
         super::take_saves_failed();
         let edited = super::edit_shared(&file, |_| (b"new".to_vec(), ()));
         assert!(edited.is_ok());
-        assert_eq!(std::fs::read(&file).unwrap(), b"new");
+        assert_eq!(fs::read(&file).unwrap(), b"new");
         let failed = super::take_saves_failed();
         assert!(
             !failed.iter().any(|e| e.starts_with("Could not lock")),
@@ -7594,9 +7582,9 @@ mod tests {
     fn a_planted_lock_does_not_hide_the_warning_of_another() {
         let dir = temp_dir();
         let (downloads, own) = (dir.join("downloads"), dir.join("state"));
-        std::fs::create_dir_all(downloads.join(".trip.gqv.lock")).unwrap();
-        std::fs::create_dir_all(downloads.join(".other.gqv.lock")).unwrap();
-        std::fs::create_dir_all(own.join(".marks.lock")).unwrap();
+        fs::create_dir_all(downloads.join(".trip.gqv.lock")).unwrap();
+        fs::create_dir_all(downloads.join(".other.gqv.lock")).unwrap();
+        fs::create_dir_all(own.join(".marks.lock")).unwrap();
         super::take_lock_warnings();
         assert!(super::file_lock(&downloads.join("trip.gqv")).is_none());
         let first = lock_warnings();
@@ -7643,10 +7631,10 @@ mod tests {
     fn a_file_is_locked_open_for_writing() {
         let dir = temp_dir();
         let plan = dir.join("plan");
-        std::fs::write(&plan, "steps").unwrap();
+        fs::write(&plan, "steps").unwrap();
         let held = super::open_if_unlocked(&plan, super::Opening::Existing).unwrap();
         held.set_len(5).expect("the file is not open for writing");
-        assert_eq!(std::fs::read(&plan).unwrap(), b"steps");
+        assert_eq!(fs::read(&plan).unwrap(), b"steps");
         let again = super::open_if_unlocked(&plan, super::Opening::Existing).map(|_| ());
         assert!(
             matches!(again, Err(super::NotLocked::HeldByAnother)),
@@ -7693,11 +7681,11 @@ mod tests {
             ("nothing", "", "", None),
         ] {
             let (disk, name) = (dir.join(disk), disk);
-            std::fs::create_dir_all(disk.join("part1")).unwrap();
-            std::fs::create_dir_all(disk.join("device")).unwrap();
+            fs::create_dir_all(disk.join("part1")).unwrap();
+            fs::create_dir_all(disk.join("device")).unwrap();
             for (file, text) in [("removable", says), ("device/type", kind)] {
                 if !text.is_empty() {
-                    std::fs::write(disk.join(file), format!("{text}\n")).unwrap();
+                    fs::write(disk.join(file), format!("{text}\n")).unwrap();
                 }
             }
             assert_eq!(super::is_removable(&disk), expected, "{name}");
@@ -7705,15 +7693,15 @@ mod tests {
         }
         // An encrypted disk is as the disk under it.
         let mapped = dir.join("virtual/block/dm-1");
-        std::fs::create_dir_all(mapped.join("slaves")).unwrap();
-        std::fs::write(mapped.join("removable"), "0\n").unwrap();
+        fs::create_dir_all(mapped.join("slaves")).unwrap();
+        fs::write(mapped.join("removable"), "0\n").unwrap();
         for (under, expected) in [
             ("pci/nvme0/nvme0n1", false),
             ("pci/usb2/2-1/block/sdb", true),
         ] {
             std::os::unix::fs::symlink(dir.join(under), mapped.join("slaves/x")).unwrap();
             assert_eq!(super::is_removable(&mapped), Some(expected), "{under}");
-            std::fs::remove_file(mapped.join("slaves/x")).unwrap();
+            fs::remove_file(mapped.join("slaves/x")).unwrap();
         }
     }
 }

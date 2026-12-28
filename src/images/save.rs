@@ -131,6 +131,22 @@ pub struct CopyAs {
 }
 
 impl CopyAs {
+    /// As the file is, for a test to change what it is about.
+    #[cfg(test)]
+    pub(crate) const PLAIN: CopyAs = CopyAs {
+        page: 0,
+        rotate: true,
+        turns: 0,
+        mirrored: false,
+        crop: None,
+        long_side: None,
+        format: None,
+        jpeg_quality: 90,
+        webp_quality: 90,
+        strip: false,
+        read: None,
+    };
+
     /// The error tells that another file has taken the name at `path` or that it was written since.
     /// A copy or a frame is made only of what was read before this look, as a file that takes the
     /// name after it would else give its part (#198).
@@ -1964,8 +1980,13 @@ pub fn webp_with_chunk(
 
 #[cfg(test)]
 mod tests {
+    use crate::files::file_io;
+    use crate::images::decode;
+    use crate::metadata::exif;
+    use crate::metadata::xmp;
     use crate::support::test_support::{broken, temp_dir};
     use crate::support::threads;
+    use std::fs;
     use std::io;
     use std::path::Path;
     use std::sync::mpsc;
@@ -1980,21 +2001,12 @@ mod tests {
         let path = dir.join("a.png");
         image::RgbImage::new(4, 4).save(&path).unwrap();
         let how = super::CopyAs {
-            page: 0,
-            rotate: true,
-            turns: 0,
-            mirrored: false,
-            crop: None,
-            long_side: None,
-            format: None,
-            jpeg_quality: 90,
-            webp_quality: 90,
-            strip: false,
-            read: crate::files::file_io::fingerprint(&path),
+            read: file_io::fingerprint(&path),
+            ..super::CopyAs::PLAIN
         };
         assert!(super::shown_image(&path, &how).is_ok());
         image::RgbImage::new(6, 3).save(dir.join("b.png")).unwrap();
-        std::fs::rename(dir.join("b.png"), &path).unwrap();
+        fs::rename(dir.join("b.png"), &path).unwrap();
         assert!(super::shown_image(&path, &how).is_err());
         let part = super::CopyAs {
             crop: Some([0, 0, 2, 2]),
@@ -2053,12 +2065,7 @@ mod tests {
             </rdf:Seq></C:Directory></rdf:Description>";
         let length = (extended.len() as u32).to_be_bytes();
         let part = |offset: u32, bytes: &str| {
-            let head = [
-                crate::metadata::exif::EXTENDED_XMP,
-                guid.as_bytes(),
-                &length,
-            ]
-            .concat();
+            let head = [exif::EXTENDED_XMP, guid.as_bytes(), &length].concat();
             let body = [&head[..], &offset.to_be_bytes(), bytes.as_bytes()].concat();
             jpeg_segment(0xe1, &body)
         };
@@ -2095,14 +2102,14 @@ mod tests {
     fn tells_that_a_hard_link_keeps_the_old_image() {
         let dir = temp_dir();
         let (file, other, alone) = (dir.join("a.png"), dir.join("b.png"), dir.join("c.png"));
-        std::fs::write(&file, black_png(4, 2)).unwrap();
-        std::fs::write(&alone, black_png(4, 2)).unwrap();
-        std::fs::hard_link(&file, &other).unwrap();
-        let noted = || crate::files::file_io::OTHER_NAMES_NOTED.with_borrow_mut(|n| n.take_note());
+        fs::write(&file, black_png(4, 2)).unwrap();
+        fs::write(&alone, black_png(4, 2)).unwrap();
+        fs::hard_link(&file, &other).unwrap();
+        let noted = || file_io::OTHER_NAMES_NOTED.with_borrow_mut(|n| n.take_note());
         noted();
         super::save_rotated(&file, false, 1, false, 90).unwrap();
         assert_eq!(image::image_dimensions(&file).unwrap(), (2, 4));
-        assert_eq!(std::fs::read(&other).unwrap(), black_png(4, 2));
+        assert_eq!(fs::read(&other).unwrap(), black_png(4, 2));
         let told = noted();
         assert!(
             told.as_ref().is_some_and(|t| t.contains("a.png")),
@@ -2113,8 +2120,8 @@ mod tests {
         // A save that fails after the file was found writable (a GIF is not turned) gives no note,
         // as the other names were not left behind.
         let (gif, gif_link) = (dir.join("g.gif"), dir.join("h.gif"));
-        std::fs::write(&gif, "GIF89a").unwrap();
-        std::fs::hard_link(&gif, &gif_link).unwrap();
+        fs::write(&gif, "GIF89a").unwrap();
+        fs::hard_link(&gif, &gif_link).unwrap();
         assert!(super::save_rotated(&gif, false, 1, false, 90).is_err());
         assert_eq!(noted(), None);
     }
@@ -2125,7 +2132,7 @@ mod tests {
         use crate::support::test_support::{attribute, set_attribute};
         let dir = temp_dir();
         let file = dir.join("a.png");
-        std::fs::write(&file, black_png(4, 2)).unwrap();
+        fs::write(&file, black_png(4, 2)).unwrap();
         if set_attribute(&file, "user.test", b"kept") {
             super::save_rotated(&file, false, 1, false, 90).unwrap();
             assert_eq!(image::image_dimensions(&file).unwrap(), (2, 4));
@@ -2189,33 +2196,25 @@ mod tests {
             let mut png = wide[..33].to_vec();
             png.extend(png_chunk(b"pHYs", &[0, 0, 0, 204, 0, 0, 0, 98, 1]));
             png.extend(&wide[33..]);
-            std::fs::write(&file, png).unwrap();
+            fs::write(&file, png).unwrap();
         };
         let dpi = |path: &Path| {
-            let out = std::fs::read(path).unwrap();
+            let out = fs::read(path).unwrap();
             let at = out.windows(4).position(|w| w == b"pHYs").unwrap();
             out[at + 4..at + 13].to_vec()
         };
         let swapped = [0, 0, 0, 98, 0, 0, 0, 204, 1];
         let how = |turns| super::CopyAs {
-            read: None,
-            page: 0,
-            rotate: true,
             turns,
-            mirrored: false,
-            crop: None,
-            long_side: None,
             format: Some(super::Format::Png),
-            jpeg_quality: 90,
-            webp_quality: 90,
-            strip: false,
+            ..super::CopyAs::PLAIN
         };
         make();
         let copy = super::save_as(
             &file,
             &how(1),
             &dir.join("b.png"),
-            crate::files::file_io::fingerprint(&dir.join("b.png")),
+            file_io::fingerprint(&dir.join("b.png")),
         )
         .unwrap()
         .0;
@@ -2224,7 +2223,7 @@ mod tests {
             &file,
             &how(2),
             &dir.join("c.png"),
-            crate::files::file_io::fingerprint(&dir.join("c.png")),
+            file_io::fingerprint(&dir.join("c.png")),
         )
         .unwrap()
         .0;
@@ -2347,7 +2346,7 @@ mod tests {
     fn a_turned_palette_png_keeps_its_pixels() {
         let dir = temp_dir();
         let file = dir.join("a.png");
-        let mut enc = png::Encoder::new(std::fs::File::create(&file).unwrap(), 3, 1);
+        let mut enc = png::Encoder::new(fs::File::create(&file).unwrap(), 3, 1);
         enc.set_color(png::ColorType::Indexed);
         enc.set_depth(png::BitDepth::Two);
         enc.set_palette(vec![255, 0, 0, 0, 255, 0, 0, 0, 255]);
@@ -2390,12 +2389,12 @@ mod tests {
         let key = "Raw profile type 8bim";
         crate::support::test_support::png_with_raw_profile(&file, "zTXt", key, &resources);
         super::save_rotated(&file, false, 1, false, 90).unwrap();
-        let png = png::Decoder::new(io::BufReader::new(std::fs::File::open(&file).unwrap()));
+        let png = png::Decoder::new(io::BufReader::new(fs::File::open(&file).unwrap()));
         let reader = png.read_info().unwrap();
         let keys: [&[u8]; 1] = [key.as_bytes()];
-        let texts: Vec<String> = crate::metadata::exif::png_texts(reader.info(), &keys).collect();
+        let texts: Vec<String> = exif::png_texts(reader.info(), &keys).collect();
         assert_eq!(texts.len(), 1, "{texts:?}");
-        let kept = crate::metadata::exif::raw_profile_bytes(&texts[0]).unwrap();
+        let kept = exif::raw_profile_bytes(&texts[0]).unwrap();
         assert_eq!(kept, photoshop_resource(0x0404, b"COPYRIGHT"));
     }
 
@@ -2417,9 +2416,9 @@ mod tests {
         let path = dir.join("a.png");
         // An IHDR of 0×0 pixels with a CRC of zeros, which the png crate refuses.
         let header = [&b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR"[..], &[0; 17]].concat();
-        std::fs::write(&path, header).unwrap();
+        fs::write(&path, header).unwrap();
         let animated = super::animated(path.as_path());
-        std::fs::remove_dir_all(&dir).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
         assert!(animated.is_err(), "{animated:?}");
     }
 
@@ -2427,11 +2426,11 @@ mod tests {
     /// read loses that step's part untold: a PNG's text and DPI, or a WebP's colour profile.
     #[test]
     fn a_turn_or_a_copy_reads_its_file_once() {
-        use crate::images::decode::OPENS;
+        use decode::OPENS;
         let dir = temp_dir();
         let text = b"tEXtComment\0kept";
         let png = super::png_with_chunk_after_header(&black_png(4, 2), text).unwrap();
-        std::fs::write(dir.join("a.png"), png).unwrap();
+        fs::write(dir.join("a.png"), png).unwrap();
         image::RgbImage::new(4, 2).save(dir.join("a.webp")).unwrap();
         image::RgbImage::new(4, 2).save(dir.join("a.jpg")).unwrap();
         let opens = |path: &Path, work: &dyn Fn()| {
@@ -2449,7 +2448,7 @@ mod tests {
                 counted.push((name, "turn", opens(&path, &turn)));
             }
         }
-        std::fs::remove_dir_all(&dir).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
         assert!(counted.iter().all(|(.., n)| *n == 1), "{counted:?}");
     }
 
@@ -2476,7 +2475,7 @@ mod tests {
         let dir = temp_dir();
         let file = dir.join("file.webp");
         for bytes in broken(&webp) {
-            std::fs::write(&file, bytes).unwrap();
+            fs::write(&file, bytes).unwrap();
             super::webp_lossless(&file);
         }
     }
@@ -2487,18 +2486,18 @@ mod tests {
     fn replaces_images_whole() {
         use std::os::unix::fs::PermissionsExt;
         let dir = temp_dir();
-        std::fs::create_dir_all(dir.join("busy.png")).unwrap();
-        std::fs::write(dir.join("busy.png/inside"), "x").unwrap();
+        fs::create_dir_all(dir.join("busy.png")).unwrap();
+        fs::write(dir.join("busy.png/inside"), "x").unwrap();
         let file = dir.join("a.png");
-        std::fs::write(&file, "old").unwrap();
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640)).unwrap();
-        crate::files::file_io::replace_file(&file, b"new").unwrap();
-        assert_eq!(std::fs::read(&file).unwrap(), b"new");
-        let mode = std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+        fs::write(&file, "old").unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o640)).unwrap();
+        file_io::replace_file(&file, b"new").unwrap();
+        assert_eq!(fs::read(&file).unwrap(), b"new");
+        let mode = fs::metadata(&file).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o640);
         // A folder cannot be replaced by a file.
-        assert!(crate::files::file_io::replace_file(&dir.join("busy.png"), b"new").is_err());
-        let left: Vec<_> = std::fs::read_dir(&dir)
+        assert!(file_io::replace_file(&dir.join("busy.png"), b"new").is_err());
+        let left: Vec<_> = fs::read_dir(&dir)
             .unwrap()
             .flatten()
             .map(|e| e.file_name())
@@ -2513,7 +2512,7 @@ mod tests {
         let file = dir.join("file.webp");
         image::RgbImage::new(4, 4).save(&file).unwrap();
         assert_eq!(super::webp_lossless(&file), Some(true));
-        std::fs::write(&file, b"RIFF\x04\0\0\0WEBP").unwrap();
+        fs::write(&file, b"RIFF\x04\0\0\0WEBP").unwrap();
         assert_eq!(super::webp_lossless(&file), None);
     }
 
@@ -2534,14 +2533,14 @@ mod tests {
             out.extend(super::crc32(&body).to_be_bytes());
             out
         };
-        let mut bytes = std::fs::read(&file).unwrap();
+        let mut bytes = fs::read(&file).unwrap();
         let iend = bytes.len() - 12;
         let after = [
             chunk([&b"iTXtXML:com.adobe.xmp\0\0\0\0\0"[..], xmp].concat()),
             chunk([&b"eXIf"[..], exif].concat()),
         ];
         bytes.splice(iend..iend, after.concat());
-        std::fs::write(&file, &bytes).unwrap();
+        fs::write(&file, &bytes).unwrap();
         super::save_rotated(&file, false, 1, false, 90).unwrap();
         let mut dec = image::ImageReader::open(&file)
             .unwrap()
@@ -2549,7 +2548,7 @@ mod tests {
             .unwrap();
         assert_eq!(dec.dimensions(), (2, 4));
         assert_eq!(dec.xmp_metadata().unwrap().as_deref(), Some(&xmp[..]));
-        let rows = crate::metadata::exif::read(&file);
+        let rows = exif::read(&file);
         assert!(rows.contains(&("Camera", "Canon".to_string())), "{rows:?}");
     }
 
@@ -2584,11 +2583,11 @@ mod tests {
         ];
         let mut lost = Vec::new();
         for (case, text, before) in cases {
-            std::fs::write(&file, png_with_texts(&[text], before)).unwrap();
+            fs::write(&file, png_with_texts(&[text], before)).unwrap();
             super::save_rotated(&file, false, 1, false, 90).unwrap();
             let kept = match case {
                 "raw EXIF after" => {
-                    let rows = crate::metadata::exif::read(&file);
+                    let rows = exif::read(&file);
                     rows.iter()
                         .any(|(label, value)| *label == "Camera" && value.contains("Canon"))
                 }
@@ -2614,7 +2613,7 @@ mod tests {
     fn a_png_chunk_is_dropped_only_when_it_is_read_back() {
         use crate::support::test_support::{CANON_EXIF, raw_profile_text};
         let raw = raw_profile_text("x", CANON_EXIF);
-        let keys = (crate::metadata::exif::PNG_METADATA_TEXT.iter())
+        let keys = (exif::PNG_METADATA_TEXT.iter())
             .map(|(key, _)| *key)
             .chain([
                 &b"Raw profile type iptc"[..],
@@ -2661,7 +2660,7 @@ mod tests {
                 "{label}"
             );
             if !has(&super::png_with_chunks(&new, &old, false, &|_| true)) {
-                let found = crate::metadata::exif::png_metadata(&old);
+                let found = exif::png_metadata(&old);
                 let read = [found.exif, found.xmp, found.photoshop_resources];
                 assert!(
                     read.iter().any(Option::is_some),
@@ -2681,13 +2680,13 @@ mod tests {
         // IFD0 with Orientation 6 (turn 90° clockwise) and Make "Canon".
         let exif = b"MM\0*\0\0\0\x08\0\x02\x01\x0f\0\x02\0\0\0\x06\0\0\0\x26\
             \x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0Canon\0";
-        let mut enc = image::codecs::png::PngEncoder::new(std::fs::File::create(&file).unwrap());
+        let mut enc = image::codecs::png::PngEncoder::new(fs::File::create(&file).unwrap());
         enc.set_exif_metadata(exif.to_vec()).unwrap();
         image::RgbImage::new(4, 2).write_with_encoder(enc).unwrap();
         // And XMP, as digiKam writes keywords into a PNG.
         let xmp = b"<x:xmpmeta>Oslo</x:xmpmeta>";
-        let with_xmp = super::png_with_xmp(&std::fs::read(&file).unwrap(), xmp).unwrap();
-        std::fs::write(&file, with_xmp).unwrap();
+        let with_xmp = super::png_with_xmp(&fs::read(&file).unwrap(), xmp).unwrap();
+        fs::write(&file, with_xmp).unwrap();
         super::save_rotated(&file, true, 1, false, 90).unwrap();
         let mut dec = image::ImageReader::open(&file)
             .unwrap()
@@ -2699,20 +2698,20 @@ mod tests {
             image::metadata::Orientation::NoTransforms
         );
         assert_eq!(dec.xmp_metadata().unwrap().as_deref(), Some(&xmp[..]));
-        let rows = crate::metadata::exif::read(&file);
+        let rows = exif::read(&file);
         assert!(rows.contains(&("Camera", "Canon".to_string())), "{rows:?}");
         // An animated PNG (an acTL chunk after IHDR) is refused and left as it was.
         let apng = dir.join("b.png");
         image::RgbImage::new(4, 2).save(&apng).unwrap();
-        let mut bytes = std::fs::read(&apng).unwrap();
+        let mut bytes = fs::read(&apng).unwrap();
         let actl = [b"acTL".as_slice(), &[0, 0, 0, 1, 0, 0, 0, 0]].concat();
         let mut chunk = 8u32.to_be_bytes().to_vec();
         chunk.extend(&actl);
         chunk.extend(super::crc32(&actl).to_be_bytes());
         bytes.splice(33..33, chunk);
-        std::fs::write(&apng, &bytes).unwrap();
+        fs::write(&apng, &bytes).unwrap();
         assert!(super::save_rotated(&apng, false, 1, false, 90).is_err());
-        assert_eq!(std::fs::read(&apng).unwrap(), bytes);
+        assert_eq!(fs::read(&apng).unwrap(), bytes);
         // A JPEG with a .png name is turned, and saved as a PNG.
         let misnamed = dir.join("c.png");
         image::RgbImage::new(4, 2)
@@ -2723,12 +2722,12 @@ mod tests {
         // An animated GIF with a .png name is refused, as by its own name.
         let gif = dir.join("d.png");
         let frame = || image::Frame::new(image::RgbaImage::new(4, 2));
-        image::codecs::gif::GifEncoder::new(std::fs::File::create(&gif).unwrap())
+        image::codecs::gif::GifEncoder::new(fs::File::create(&gif).unwrap())
             .encode_frames([frame(), frame()])
             .unwrap();
-        let before = std::fs::read(&gif).unwrap();
+        let before = fs::read(&gif).unwrap();
         assert!(super::save_rotated(&gif, false, 1, false, 90).is_err());
-        assert_eq!(std::fs::read(&gif).unwrap(), before);
+        assert_eq!(fs::read(&gif).unwrap(), before);
         // Through a symlink, the file it points to is turned, and the link stays a link.
         let link = dir.join("link.png");
         std::os::unix::fs::symlink(&file, &link).unwrap();
@@ -2748,8 +2747,7 @@ mod tests {
         // Orientation 2 is mirrored left to right.
         let exif = b"MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x02\0\0\0\0\0\0";
         for (auto_rotate, top) in [(false, red), (true, blue)] {
-            let mut enc =
-                image::codecs::png::PngEncoder::new(std::fs::File::create(&file).unwrap());
+            let mut enc = image::codecs::png::PngEncoder::new(fs::File::create(&file).unwrap());
             enc.set_exif_metadata(exif.to_vec()).unwrap();
             image::RgbImage::from_fn(2, 1, |x, _| if x == 0 { red } else { blue })
                 .write_with_encoder(enc)
@@ -2764,9 +2762,7 @@ mod tests {
                 dec.orientation().unwrap(),
                 image::metadata::Orientation::NoTransforms
             );
-            let img = crate::images::decode::from_decoder(dec)
-                .unwrap()
-                .into_rgb8();
+            let img = decode::from_decoder(dec).unwrap().into_rgb8();
             assert_eq!((img.dimensions(), *img.get_pixel(0, 0)), ((1, 2), top));
         }
     }
@@ -2830,25 +2826,18 @@ mod tests {
             .write_to(&mut io::Cursor::new(&mut jpeg), image::ImageFormat::Jpeg)
             .unwrap();
         let xmp = b"<x:xmpmeta>keywords</x:xmpmeta>";
-        std::fs::write(&file, super::jpeg_with_xmp(&jpeg, xmp).unwrap()).unwrap();
-        let before = std::fs::read(&file).unwrap();
+        fs::write(&file, super::jpeg_with_xmp(&jpeg, xmp).unwrap()).unwrap();
+        let before = fs::read(&file).unwrap();
         let colour = |path: &Path| {
             let img = image::open(path).unwrap().into_rgb8();
             let p = img.get_pixel(img.width() / 2, img.height() / 2).0;
             (img.dimensions(), p[0] > 200 && p[2] < 60)
         };
         let how = |turns, part| super::CopyAs {
-            read: None,
-            page: 0,
-            rotate: true,
             turns,
-            mirrored: false,
             crop: Some(part),
-            long_side: None,
-            format: None,
             jpeg_quality: 92,
-            webp_quality: 90,
-            strip: false,
+            ..super::CopyAs::PLAIN
         };
         // The right half is blue.
         let new = super::save_cropped(&file, &how(0, [8, 0, 8, 8]), &Default::default())
@@ -2867,7 +2856,7 @@ mod tests {
             .0;
         assert_eq!(new, dir.join("a-cropped-2.jpg"));
         assert_eq!(colour(&new), ((8, 8), true));
-        assert_eq!(std::fs::read(&file).unwrap(), before);
+        assert_eq!(fs::read(&file).unwrap(), before);
         assert!(super::save_cropped(&file, &how(0, [8, 0, 9, 8]), &Default::default()).is_err());
     }
 
@@ -2881,7 +2870,7 @@ mod tests {
         let dir = temp_dir();
         let file = dir.join("a.png");
         let kept = |path: &Path| {
-            let bytes = std::fs::read(path).unwrap();
+            let bytes = fs::read(path).unwrap();
             assert!(!bytes.windows(16).any(|w| w == b"Raw profile type"));
             let mut dec = image::ImageReader::open(path)
                 .unwrap()
@@ -2898,17 +2887,9 @@ mod tests {
         kept(&file);
         png_with_raw_profile(&file, "tEXt", "Raw profile type APP1", CANON_EXIF);
         let how = super::CopyAs {
-            read: None,
-            page: 0,
-            rotate: true,
-            turns: 0,
-            mirrored: false,
             crop: Some([0, 0, 4, 4]),
-            long_side: None,
-            format: None,
             jpeg_quality: 92,
-            webp_quality: 90,
-            strip: false,
+            ..super::CopyAs::PLAIN
         };
         kept(
             &super::save_cropped(&file, &how, &Default::default())
@@ -2938,8 +2919,8 @@ mod tests {
         }
         for (name, bytes) in files {
             let file = dir.join(name);
-            std::fs::write(&file, bytes).unwrap();
-            let source = &crate::images::decode::Source::read(&file).unwrap();
+            fs::write(&file, bytes).unwrap();
+            let source = &decode::Source::read(&file).unwrap();
             let (exif, _, _) =
                 super::derived_metadata(source, true, 0, (4, 4), super::Derived::Copy).unwrap();
             let exif = exif.expect(name);
@@ -2961,7 +2942,7 @@ mod tests {
         let dir = temp_dir();
         for name in ["a.jpg", "a.png", "a.nef", "a.webp"] {
             let gone = dir.join(name);
-            let read = crate::metadata::exif::derived(&gone, super::Derived::Copy);
+            let read = exif::derived(&gone, super::Derived::Copy);
             assert!(read.is_err(), "{name}");
             let refused = super::source_of_copy(&gone).err().unwrap();
             assert!(refused.contains(name), "{refused}");
@@ -3025,12 +3006,12 @@ mod tests {
         let mut kept = Vec::new();
         for (name, length) in [
             ("small.tif", tiff.len() as u64),
-            ("large.tif", crate::images::decode::MAX_DECODE_BYTES + 1),
+            ("large.tif", decode::MAX_DECODE_BYTES + 1),
         ] {
             let path = dir.join(name);
-            std::fs::write(&path, &tiff).unwrap();
+            fs::write(&path, &tiff).unwrap();
             // The rest of a large one is a hole, which takes no room on the disk.
-            std::fs::File::options()
+            fs::File::options()
                 .write(true)
                 .open(&path)
                 .unwrap()
@@ -3043,7 +3024,7 @@ mod tests {
                 copy.map(|out| out.windows(8).any(|w| w == b"KeptWord")),
             ));
         }
-        std::fs::remove_dir_all(&dir).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
         assert!(kept.iter().all(|(_, k)| *k == Ok(true)), "{kept:?}");
     }
 
@@ -3084,14 +3065,14 @@ mod tests {
             ("a.rw2", b"IIU\0"),
         ] {
             let file = dir.join(name);
-            std::fs::write(&file, [head, &tiff[4..]].concat()).unwrap();
-            let shown = crate::metadata::xmp::read(&file).keywords;
-            let source = &crate::images::decode::Source::read(&file).unwrap();
+            fs::write(&file, [head, &tiff[4..]].concat()).unwrap();
+            let shown = xmp::read(&file).keywords;
+            let source = &decode::Source::read(&file).unwrap();
             let copied = super::derived_metadata(source, true, 0, (4, 4), super::Derived::Copy)
                 .map(|(_, xmp, _)| xmp.is_some_and(|x| x.windows(8).any(|w| w == b"KeptWord")));
             kept.push((name, shown, copied));
         }
-        std::fs::remove_dir_all(&dir).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
         for (name, shown, copied) in kept {
             assert_eq!(shown, ["KeptWord"], "{name}");
             assert_eq!(copied, Ok(true), "{name}");
@@ -3104,10 +3085,8 @@ mod tests {
     fn a_file_too_large_to_be_read_whole_is_copied_without_metadata() {
         let dir = temp_dir();
         let file = dir.join("a.psb");
-        let sparse = std::fs::File::create(&file).unwrap();
-        sparse
-            .set_len(crate::images::decode::MAX_DECODE_BYTES + 1)
-            .unwrap();
+        let sparse = fs::File::create(&file).unwrap();
+        sparse.set_len(decode::MAX_DECODE_BYTES + 1).unwrap();
         assert!(super::source_of_copy(&file).unwrap().is_none());
         let (exif, xmp, _) =
             super::derived_metadata(&file, true, 0, (4, 4), super::Derived::Copy).unwrap();
@@ -3125,10 +3104,10 @@ mod tests {
         let itxt = [&b"XML:com.adobe.xmp\0\x01\0\0\0"[..], b"not zlib data"].concat();
         let mut png = black_png(4, 2);
         png.splice(33..33, png_chunk(b"iTXt", &itxt));
-        std::fs::write(&file, &png).unwrap();
+        fs::write(&file, &png).unwrap();
         let refused = super::save_rotated(&file, false, 1, false, 90).unwrap_err();
         assert!(refused.contains("a.png"), "{refused}");
-        assert_eq!(std::fs::read(&file).unwrap(), png);
+        assert_eq!(fs::read(&file).unwrap(), png);
         let refused = super::copy_bytes(&file, &copy_as(None, false))
             .map(drop)
             .unwrap_err();
@@ -3149,11 +3128,11 @@ mod tests {
         // The Exif pointer's type, LONG (4), is made IFD (13).
         block[37] = 13;
         let file = dir.join("a.png");
-        let mut out = std::fs::File::create(&file).unwrap();
+        let mut out = fs::File::create(&file).unwrap();
         let mut enc = image::codecs::png::PngEncoder::new(&mut out);
         enc.set_exif_metadata(block.clone()).unwrap();
         image::RgbImage::new(4, 4).write_with_encoder(enc).unwrap();
-        let source = &crate::images::decode::Source::read(&file).unwrap();
+        let source = &decode::Source::read(&file).unwrap();
         let (exif, _, _) =
             super::derived_metadata(source, true, 0, (4, 4), super::Derived::Turned).unwrap();
         let exif = exif.unwrap();
@@ -3172,30 +3151,21 @@ mod tests {
         use image::{ImageDecoder, ImageEncoder};
         let dir = temp_dir();
         let file = dir.join("a.webp");
-        let mut out = std::fs::File::create(&file).unwrap();
+        let mut out = fs::File::create(&file).unwrap();
         let mut enc = image::codecs::webp::WebPEncoder::new_lossless(&mut out);
         enc.set_exif_metadata([&b"Exif\0\0"[..], CANON_EXIF].concat())
             .unwrap();
         image::RgbImage::new(4, 4).write_with_encoder(enc).unwrap();
         for format in [super::Format::Jpeg, super::Format::Png] {
             let how = super::CopyAs {
-                read: None,
-                page: 0,
-                rotate: true,
-                turns: 0,
-                mirrored: false,
-                crop: None,
-                long_side: None,
                 format: Some(format),
-                jpeg_quality: 90,
-                webp_quality: 90,
-                strip: false,
+                ..super::CopyAs::PLAIN
             };
             let to = super::save_as(
                 &file,
                 &how,
                 &dir.join("b"),
-                crate::files::file_io::fingerprint(&dir.join("b")),
+                file_io::fingerprint(&dir.join("b")),
             )
             .unwrap()
             .0;
@@ -3215,30 +3185,23 @@ mod tests {
         let dir = temp_dir();
         let file = dir.join("a.png");
         let exif = b"MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x01\0\0\0\0\0\0";
-        let mut enc = image::codecs::png::PngEncoder::new(std::fs::File::create(&file).unwrap());
+        let mut enc = image::codecs::png::PngEncoder::new(fs::File::create(&file).unwrap());
         enc.set_exif_metadata(exif.to_vec()).unwrap();
         image::RgbImage::from_pixel(400, 200, image::Rgb([200, 30, 30]))
             .write_with_encoder(enc)
             .unwrap();
         let how = |format, strip| super::CopyAs {
-            read: None,
-            page: 0,
-            rotate: true,
-            turns: 0,
-            mirrored: false,
-            crop: None,
             long_side: Some(100),
             format,
-            jpeg_quality: 90,
-            webp_quality: 90,
             strip,
+            ..super::CopyAs::PLAIN
         };
         // When named without an extension, the format's is added.
         let to = super::save_as(
             &file,
             &how(Some(super::Format::Jpeg), false),
             &dir.join("b"),
-            crate::files::file_io::fingerprint(&dir.join("b")),
+            file_io::fingerprint(&dir.join("b")),
         );
         let to = to.unwrap().0;
         assert_eq!(to, dir.join("b.jpg"));
@@ -3252,7 +3215,7 @@ mod tests {
             &file,
             &how(Some(super::Format::WebP), true),
             &dir.join("c.webp"),
-            crate::files::file_io::fingerprint(&dir.join("c.webp")),
+            file_io::fingerprint(&dir.join("c.webp")),
         );
         let mut dec = image::ImageReader::open(to.unwrap().0)
             .unwrap()
@@ -3262,22 +3225,16 @@ mod tests {
         assert!(dec.exif_metadata().unwrap().is_none());
         // Never the image itself, also asked for by name, or by another name of it.
         assert!(
-            super::save_as(
-                &file,
-                &how(None, false),
-                &file,
-                crate::files::file_io::fingerprint(&file)
-            )
-            .is_err()
+            super::save_as(&file, &how(None, false), &file, file_io::fingerprint(&file)).is_err()
         );
         let other = dir.join("other.png");
-        std::fs::hard_link(&file, &other).unwrap();
+        fs::hard_link(&file, &other).unwrap();
         assert!(
             super::save_as(
                 &file,
                 &how(None, false),
                 &other,
-                crate::files::file_io::fingerprint(&other)
+                file_io::fingerprint(&other)
             )
             .is_err()
         );
@@ -3287,23 +3244,15 @@ mod tests {
     /// Whether the chosen name is the image itself. Risk: the image is written over.
     #[test]
     fn save_as_refuses_when_the_look_at_the_name_fails() {
-        use crate::files::file_io::fingerprint;
+        use file_io::fingerprint;
         let dir = temp_dir();
         let a = dir.join("a.png");
         image::RgbImage::new(4, 4).save(&a).unwrap();
-        let before = std::fs::read(&a).unwrap();
+        let before = fs::read(&a).unwrap();
         let how = super::CopyAs {
-            read: None,
-            page: 0,
-            rotate: true,
             turns: 1,
-            mirrored: false,
-            crop: None,
-            long_side: None,
-            format: None,
-            jpeg_quality: 90,
-            webp_quality: 90,
             strip: true,
+            ..super::CopyAs::PLAIN
         };
         let at_pick = fingerprint(&a);
         let share = crate::support::test_support::SimulatedShare::over(&dir);
@@ -3311,39 +3260,27 @@ mod tests {
         let saved = super::save_as(&a, &how, &a, at_pick);
         drop(share);
         assert!(saved.is_err());
-        assert_eq!(std::fs::read(&a).unwrap(), before);
+        assert_eq!(fs::read(&a).unwrap(), before);
     }
 
     /// A file put at a name that was free at the pick, or put in the place of the file picked,
     /// stays as it is.
     #[test]
     fn saves_as_only_over_the_file_picked() {
-        use crate::files::file_io::fingerprint;
+        use file_io::fingerprint;
         let dir = temp_dir();
         let (a, b, c) = (dir.join("a.png"), dir.join("b.png"), dir.join("c.png"));
         image::RgbImage::new(4, 4).save(&a).unwrap();
-        let how = super::CopyAs {
-            read: None,
-            page: 0,
-            rotate: true,
-            turns: 0,
-            mirrored: false,
-            crop: None,
-            long_side: None,
-            format: None,
-            jpeg_quality: 90,
-            webp_quality: 90,
-            strip: false,
-        };
-        std::fs::write(&b, "picked").unwrap();
+        let how = super::CopyAs::PLAIN;
+        fs::write(&b, "picked").unwrap();
         let at_pick = fingerprint(&b);
-        std::fs::remove_file(&b).unwrap();
-        std::fs::write(&b, "another one").unwrap();
+        fs::remove_file(&b).unwrap();
+        fs::write(&b, "another one").unwrap();
         assert!(super::save_as(&a, &how, &b, at_pick).is_err());
-        assert_eq!(std::fs::read_to_string(&b).unwrap(), "another one");
-        std::fs::write(&c, "theirs").unwrap();
+        assert_eq!(fs::read_to_string(&b).unwrap(), "another one");
+        fs::write(&c, "theirs").unwrap();
         assert!(super::save_as(&a, &how, &c, None).is_err());
-        assert_eq!(std::fs::read_to_string(&c).unwrap(), "theirs");
+        assert_eq!(fs::read_to_string(&c).unwrap(), "theirs");
         super::save_as(&a, &how, &b, fingerprint(&b)).unwrap();
         assert_eq!(image::image_dimensions(&b).unwrap(), (4, 4));
     }
@@ -3358,17 +3295,8 @@ mod tests {
             .save_with_format(&file, image::ImageFormat::Png)
             .unwrap();
         let how = super::CopyAs {
-            read: None,
-            page: 0,
-            rotate: true,
-            turns: 0,
-            mirrored: false,
             crop: Some([0, 0, 4, 4]),
-            long_side: None,
-            format: None,
-            jpeg_quality: 90,
-            webp_quality: 90,
-            strip: false,
+            ..super::CopyAs::PLAIN
         };
         let new = super::save_cropped(&file, &how, &Default::default())
             .unwrap()
@@ -3402,28 +3330,20 @@ mod tests {
             png_chunk(b"tEXt", b"Raw profile type 8bim\0WHOLEFRAME"),
         );
         png.splice(33..33, png_chunk(b"tEXt", b"Comment\0hello"));
-        std::fs::write(&file, &png).unwrap();
-        std::fs::write(crate::metadata::xmp::sidecar(&file), BRIDGE_XMP).unwrap();
+        fs::write(&file, &png).unwrap();
+        fs::write(xmp::sidecar(&file), BRIDGE_XMP).unwrap();
         let how = super::CopyAs {
-            read: None,
-            page: 0,
             rotate: false,
-            turns: 0,
-            mirrored: false,
             crop: Some([0, 0, 4, 4]),
-            long_side: None,
-            format: None,
-            jpeg_quality: 90,
-            webp_quality: 90,
-            strip: false,
+            ..super::CopyAs::PLAIN
         };
         let new = super::save_cropped(&file, &how, &Default::default())
             .unwrap()
             .0;
         let has =
             |bytes: &[u8], what: &str| bytes.windows(what.len()).any(|w| w == what.as_bytes());
-        let copy = std::fs::read(&new).unwrap();
-        let side = std::fs::read(crate::metadata::xmp::sidecar(&new)).unwrap();
+        let copy = fs::read(&new).unwrap();
+        let side = fs::read(xmp::sidecar(&new)).unwrap();
         for bytes in [&copy, &side] {
             assert!(!has(bytes, "WHOLEFRAME") && !has(bytes, "Thumbnails"));
             assert!(!has(bytes, "ImageWidth") && !has(bytes, "PixelYDimension"));
@@ -3439,19 +3359,19 @@ mod tests {
     fn a_turn_saved_sets_its_sidecar() {
         let dir = temp_dir();
         let has = |path: &Path, what: &str| {
-            let side = std::fs::read(crate::metadata::xmp::sidecar(path)).unwrap();
+            let side = fs::read(xmp::sidecar(path)).unwrap();
             side.windows(what.len()).any(|w| w == what.as_bytes())
         };
         let jpeg = dir.join("a.jpg");
         image::RgbImage::new(8, 4).save(&jpeg).unwrap();
         let side = BRIDGE_XMP.replace("Orientation=\"6\"", "Orientation=\"1\"");
-        std::fs::write(crate::metadata::xmp::sidecar(&jpeg), side).unwrap();
-        crate::metadata::exif::write_orientation(&jpeg, 1, false, true).unwrap();
+        fs::write(xmp::sidecar(&jpeg), side).unwrap();
+        exif::write_orientation(&jpeg, 1, false, true).unwrap();
         assert!(has(&jpeg, "tiff:Orientation=\"6\""));
         assert!(has(&jpeg, "<rdf:li>beach</rdf:li>"));
         let png = dir.join("b.png");
-        std::fs::write(&png, black_png(8, 4)).unwrap();
-        std::fs::write(crate::metadata::xmp::sidecar(&png), BRIDGE_XMP).unwrap();
+        fs::write(&png, black_png(8, 4)).unwrap();
+        fs::write(xmp::sidecar(&png), BRIDGE_XMP).unwrap();
         super::save_rotated(&png, true, 1, false, 90).unwrap();
         assert_eq!(image::image_dimensions(&png).unwrap(), (4, 8));
         assert!(has(&png, "tiff:Orientation=\"1\""));
@@ -3466,18 +3386,18 @@ mod tests {
         let dir = temp_dir();
         let (jpeg, png) = (dir.join("a.jpg"), dir.join("b.png"));
         image::RgbImage::new(8, 4).save(&jpeg).unwrap();
-        std::fs::write(&png, black_png(8, 4)).unwrap();
+        fs::write(&png, black_png(8, 4)).unwrap();
         let side = BRIDGE_XMP.replace("Orientation=\"6\"", "Orientation=\"1\"");
         for file in [&jpeg, &png] {
-            std::fs::write(crate::metadata::xmp::sidecar(file), &side).unwrap();
-            std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o444)).unwrap();
+            fs::write(xmp::sidecar(file), &side).unwrap();
+            fs::set_permissions(file, fs::Permissions::from_mode(0o444)).unwrap();
         }
-        let image = std::fs::read(&jpeg).unwrap();
-        assert!(crate::metadata::exif::write_orientation(&jpeg, 1, false, true).is_err());
+        let image = fs::read(&jpeg).unwrap();
+        assert!(exif::write_orientation(&jpeg, 1, false, true).is_err());
         assert!(super::save_rotated(&png, true, 1, false, 90).is_err());
-        assert_eq!(std::fs::read(&jpeg).unwrap(), image);
+        assert_eq!(fs::read(&jpeg).unwrap(), image);
         for file in [&jpeg, &png] {
-            let now = std::fs::read_to_string(crate::metadata::xmp::sidecar(file)).unwrap();
+            let now = fs::read_to_string(xmp::sidecar(file)).unwrap();
             assert_eq!(now, side, "{}", file.display());
         }
     }
@@ -3487,28 +3407,28 @@ mod tests {
     #[test]
     fn a_turn_whose_rename_fails_leaves_its_sidecar() {
         let dir = temp_dir();
-        let dir = std::fs::canonicalize(&dir).unwrap();
+        let dir = fs::canonicalize(&dir).unwrap();
         let (jpeg, png) = (dir.join("a.jpg"), dir.join("b.png"));
         image::RgbImage::new(8, 4).save(&jpeg).unwrap();
-        std::fs::write(&png, black_png(8, 4)).unwrap();
+        fs::write(&png, black_png(8, 4)).unwrap();
         let side = BRIDGE_XMP.replace("Orientation=\"6\"", "Orientation=\"1\"");
         for (file, errno) in [(&jpeg, libc::EBUSY), (&png, libc::EBUSY)] {
-            std::fs::write(crate::metadata::xmp::sidecar(file), &side).unwrap();
-            let image = std::fs::read(file).unwrap();
+            fs::write(xmp::sidecar(file), &side).unwrap();
+            let image = fs::read(file).unwrap();
             let share = crate::support::test_support::SimulatedShare::over(&dir);
             share.replace_fails(file, errno);
             let turned = match file == &jpeg {
-                true => crate::metadata::exif::write_orientation(file, 1, false, true),
+                true => exif::write_orientation(file, 1, false, true),
                 false => super::save_rotated(file, true, 1, false, 90),
             };
             drop(share);
             assert!(turned.is_err(), "{}", file.display());
-            assert_eq!(std::fs::read(file).unwrap(), image);
-            let now = std::fs::read_to_string(crate::metadata::xmp::sidecar(file)).unwrap();
+            assert_eq!(fs::read(file).unwrap(), image);
+            let now = fs::read_to_string(xmp::sidecar(file)).unwrap();
             assert_eq!(now, side, "{}", file.display());
         }
         assert_eq!(
-            std::fs::read_dir(&dir).unwrap().count(),
+            fs::read_dir(&dir).unwrap().count(),
             4,
             "a temporary file was left"
         );
@@ -3519,29 +3439,25 @@ mod tests {
     /// lost for good.
     #[test]
     fn a_save_as_whose_rename_fails_keeps_the_sidecar() {
-        use crate::files::file_io::fingerprint;
+        use file_io::fingerprint;
         let dir = temp_dir();
-        let dir = std::fs::canonicalize(&dir).unwrap();
+        let dir = fs::canonicalize(&dir).unwrap();
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
         image::RgbImage::new(8, 8).save(&a).unwrap();
         image::RgbImage::new(4, 4).save(&b).unwrap();
-        let side = |p: &Path| crate::metadata::xmp::sidecar(p);
-        std::fs::write(side(&a), "a's").unwrap();
-        std::fs::write(side(&b), "b's").unwrap();
-        let image = std::fs::read(&b).unwrap();
+        let side = |p: &Path| xmp::sidecar(p);
+        fs::write(side(&a), "a's").unwrap();
+        fs::write(side(&b), "b's").unwrap();
+        let image = fs::read(&b).unwrap();
         for errno in [libc::EBUSY, libc::EPERM] {
             let share = crate::support::test_support::SimulatedShare::over(&dir);
             share.replace_fails(&b, errno);
             let saved = super::save_as(&a, &copy_as(None, false), &b, fingerprint(&b));
             drop(share);
             assert!(saved.is_err(), "{saved:?}");
-            assert_eq!(std::fs::read(&b).unwrap(), image);
-            assert_eq!(std::fs::read_to_string(side(&b)).unwrap(), "b's");
-            assert_eq!(
-                std::fs::read_dir(&dir).unwrap().count(),
-                4,
-                "a file was left"
-            );
+            assert_eq!(fs::read(&b).unwrap(), image);
+            assert_eq!(fs::read_to_string(side(&b)).unwrap(), "b's");
+            assert_eq!(fs::read_dir(&dir).unwrap().count(), 4, "a file was left");
         }
     }
 
@@ -3549,27 +3465,23 @@ mod tests {
     /// sidecar, and the replaced file's is not left hidden.
     #[test]
     fn a_save_as_whose_rename_lost_its_answer_is_saved() {
-        use crate::files::file_io::fingerprint;
+        use file_io::fingerprint;
         let dir = temp_dir();
-        let dir = std::fs::canonicalize(&dir).unwrap();
+        let dir = fs::canonicalize(&dir).unwrap();
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
         image::RgbImage::new(8, 8).save(&a).unwrap();
         image::RgbImage::new(4, 4).save(&b).unwrap();
-        let side = |p: &Path| crate::metadata::xmp::sidecar(p);
-        std::fs::write(side(&a), "a's").unwrap();
-        std::fs::write(side(&b), "b's").unwrap();
+        let side = |p: &Path| xmp::sidecar(p);
+        fs::write(side(&a), "a's").unwrap();
+        fs::write(side(&b), "b's").unwrap();
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.loses_answers_from(&b, libc::EIO);
         let saved = super::save_as(&a, &copy_as(None, false), &b, fingerprint(&b));
         drop(share);
         assert_eq!(saved, Ok((b.clone(), None)));
         assert_eq!(image::image_dimensions(&b).unwrap(), (8, 8));
-        assert_eq!(std::fs::read_to_string(side(&b)).unwrap(), "a's");
-        assert_eq!(
-            std::fs::read_dir(&dir).unwrap().count(),
-            4,
-            "a file was left"
-        );
+        assert_eq!(fs::read_to_string(side(&b)).unwrap(), "a's");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 4, "a file was left");
     }
 
     /// The share lost its answer, and the look at the sidecar's name fails too. The error names
@@ -3577,14 +3489,14 @@ mod tests {
     /// name no message gave.
     #[test]
     fn a_save_as_whose_sidecar_set_aside_lost_its_answer_names_where_it_is() {
-        use crate::files::file_io::fingerprint;
+        use file_io::fingerprint;
         let dir = temp_dir();
-        let dir = std::fs::canonicalize(&dir).unwrap();
+        let dir = fs::canonicalize(&dir).unwrap();
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
         image::RgbImage::new(8, 8).save(&a).unwrap();
         image::RgbImage::new(4, 4).save(&b).unwrap();
-        let side = crate::metadata::xmp::sidecar(&b);
-        std::fs::write(&side, "b's").unwrap();
+        let side = xmp::sidecar(&b);
+        fs::write(&side, "b's").unwrap();
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.loses_answers_from(&side, libc::EIO);
         share.fails_after_step(&side, &[&side], libc::EIO);
@@ -3592,12 +3504,12 @@ mod tests {
         drop(share);
         let told = saved.unwrap_err();
         assert_eq!(image::image_dimensions(&b).unwrap(), (4, 4));
-        let hidden: Vec<_> = (std::fs::read_dir(&dir).unwrap())
+        let hidden: Vec<_> = (fs::read_dir(&dir).unwrap())
             .map(|e| e.unwrap().path())
             .filter(|p| p.to_string_lossy().contains(".glimt-tmp-"))
             .collect();
         assert_eq!(hidden.len(), 1, "{hidden:?}");
-        assert_eq!(std::fs::read_to_string(&hidden[0]).unwrap(), "b's");
+        assert_eq!(fs::read_to_string(&hidden[0]).unwrap(), "b's");
         assert!(told.contains(&hidden[0].display().to_string()), "{told}");
         assert!(told.contains(&side.display().to_string()), "{told}");
     }
@@ -3611,10 +3523,10 @@ mod tests {
     /// stars, and the turned image its old orientation in its sidecar.
     #[test]
     fn a_rename_that_may_have_been_done_puts_nothing_back() {
-        use crate::files::file_io::fingerprint;
         use crate::support::test_support::SimulatedShare;
+        use file_io::fingerprint;
         let dir = temp_dir();
-        let side = |p: &Path| crate::metadata::xmp::sidecar(p);
+        let side = |p: &Path| xmp::sidecar(p);
         let unturned = BRIDGE_XMP.replace("Orientation=\"6\"", "Orientation=\"1\"");
         // The answer lost with the new version still beside the name, and the rename by copy.
         let lost_answer = |share: &SimulatedShare, p: &Path| share.replace_fails(p, libc::EIO);
@@ -3624,25 +3536,25 @@ mod tests {
             (&lost_answer as &dyn Fn(&SimulatedShare, &Path), false),
             (&copied, true),
         ] {
-            std::fs::create_dir_all(&dir).unwrap();
-            let dir = std::fs::canonicalize(&dir).unwrap();
+            fs::create_dir_all(&dir).unwrap();
+            let dir = fs::canonicalize(&dir).unwrap();
             let (a, b, jpeg) = (dir.join("a.png"), dir.join("b.png"), dir.join("c.jpg"));
             image::RgbImage::new(8, 8).save(&a).unwrap();
             image::RgbImage::new(4, 4).save(&b).unwrap();
             image::RgbImage::new(8, 4).save(&jpeg).unwrap();
-            std::fs::write(side(&b), "b's").unwrap();
-            std::fs::write(side(&jpeg), &unturned).unwrap();
+            fs::write(side(&b), "b's").unwrap();
+            fs::write(side(&jpeg), &unturned).unwrap();
             // A first turn gives the JPEG its orientation, so the second keeps its size.
-            crate::metadata::exif::write_orientation(&jpeg, 1, false, true).unwrap();
+            exif::write_orientation(&jpeg, 1, false, true).unwrap();
             let (image, once_turned) = (
-                std::fs::read(&jpeg).unwrap(),
-                std::fs::read_to_string(side(&jpeg)).unwrap(),
+                fs::read(&jpeg).unwrap(),
+                fs::read_to_string(side(&jpeg)).unwrap(),
             );
             let share = SimulatedShare::over(&dir);
             fails(&share, &b);
             let saved = super::save_as(&a, &copy_as(None, false), &b, fingerprint(&b));
             fails(&share, &jpeg);
-            let turned = crate::metadata::exif::write_orientation(&jpeg, 1, false, true);
+            let turned = exif::write_orientation(&jpeg, 1, false, true);
             drop(share);
             let size = image::image_dimensions(&b).unwrap();
             assert_eq!(size, if is_copied { (8, 8) } else { (4, 4) });
@@ -3657,9 +3569,9 @@ mod tests {
                 turned.contains("already says what the new image does"),
                 "{turned}"
             );
-            assert_ne!(std::fs::read_to_string(side(&jpeg)).unwrap(), once_turned);
-            assert_eq!(std::fs::read(&jpeg).unwrap().len(), image.len());
-            std::fs::remove_dir_all(dir).unwrap();
+            assert_ne!(fs::read_to_string(side(&jpeg)).unwrap(), once_turned);
+            assert_eq!(fs::read(&jpeg).unwrap().len(), image.len());
+            fs::remove_dir_all(dir).unwrap();
         }
     }
 
@@ -3668,14 +3580,14 @@ mod tests {
     /// under its hidden name for good.
     #[test]
     fn the_next_start_gives_back_a_sidecar_save_as_left_aside() {
-        use crate::files::file_io::fingerprint;
+        use file_io::fingerprint;
         let dir = temp_dir();
-        let dir = std::fs::canonicalize(&dir).unwrap();
+        let dir = fs::canonicalize(&dir).unwrap();
         let (a, b, logs) = (dir.join("a.png"), dir.join("b.png"), dir.join("deletes"));
         image::RgbImage::new(8, 8).save(&a).unwrap();
         image::RgbImage::new(4, 4).save(&b).unwrap();
-        let side = crate::metadata::xmp::sidecar(&b);
-        std::fs::write(&side, "b's").unwrap();
+        let side = xmp::sidecar(&b);
+        fs::write(&side, "b's").unwrap();
         super::ASIDE_LOG_DIR.set(Some(logs.clone()));
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.replace_fails(&b, libc::EIO);
@@ -3684,28 +3596,24 @@ mod tests {
         super::ASIDE_LOG_DIR.set(None);
         assert!(saved.is_err());
         assert!(!side.exists());
-        assert_eq!(std::fs::read_dir(&logs).unwrap().count(), 1, "no log left");
+        assert_eq!(fs::read_dir(&logs).unwrap().count(), 1, "no log left");
         assert!(crate::files::journal::start_on(&logs).is_empty());
-        assert_eq!(std::fs::read_to_string(&side).unwrap(), "b's");
-        assert_eq!(
-            std::fs::read_dir(&logs).unwrap().count(),
-            0,
-            "the log stayed"
-        );
+        assert_eq!(fs::read_to_string(&side).unwrap(), "b's");
+        assert_eq!(fs::read_dir(&logs).unwrap().count(), 0, "the log stayed");
     }
 
     /// With a sidecar set aside and without one.
     #[test]
     fn a_save_as_of_unknown_result_tells_where_the_marks_stay() {
-        use crate::files::file_io::fingerprint;
+        use file_io::fingerprint;
         let dir = temp_dir();
         for has_sidecar in [true, false] {
-            std::fs::create_dir_all(&dir).unwrap();
+            fs::create_dir_all(&dir).unwrap();
             let (a, b) = (dir.join("a.png"), dir.join("b.png"));
             image::RgbImage::new(8, 8).save(&a).unwrap();
             image::RgbImage::new(4, 4).save(&b).unwrap();
             if has_sidecar {
-                std::fs::write(crate::metadata::xmp::sidecar(&b), "b's").unwrap();
+                fs::write(xmp::sidecar(&b), "b's").unwrap();
             }
             let share = crate::support::test_support::SimulatedShare::over(&dir);
             share.replace_fails(&b, libc::EIO);
@@ -3713,7 +3621,7 @@ mod tests {
             drop(share);
             let told = saved.unwrap_err();
             assert!(told.contains("marks and stars"), "{has_sidecar}: {told}");
-            std::fs::remove_dir_all(&dir).unwrap();
+            fs::remove_dir_all(&dir).unwrap();
         }
     }
 
@@ -3724,15 +3632,15 @@ mod tests {
         let dir = temp_dir();
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
         image::RgbImage::new(8, 8).save(&a).unwrap();
-        let leftover = crate::metadata::xmp::sidecar(&b);
-        std::fs::write(&leftover, "left").unwrap();
+        let leftover = xmp::sidecar(&b);
+        fs::write(&leftover, "left").unwrap();
         let refused = super::save_as(&a, &copy_as(None, true), &b, None).unwrap_err();
         assert!(
             refused.contains(&format!("{} is a sidecar", leftover.display())),
             "{refused}"
         );
         assert!(refused.contains("move or delete it"), "{refused}");
-        assert_eq!(std::fs::read_to_string(&leftover).unwrap(), "left");
+        assert_eq!(fs::read_to_string(&leftover).unwrap(), "left");
         assert!(!b.exists());
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.fails(&leftover, libc::EIO);
@@ -3740,11 +3648,7 @@ mod tests {
         drop(share);
         assert!(refused.contains("could not look at"), "{refused}");
         assert!(!b.exists());
-        assert_eq!(
-            std::fs::read_dir(&dir).unwrap().count(),
-            2,
-            "a file was left"
-        );
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2, "a file was left");
     }
 
     /// The sidecar cannot be made after the copy took its name (here a look at its name fails, as
@@ -3752,13 +3656,13 @@ mod tests {
     /// not get the original's marks.
     #[test]
     fn a_copy_saved_without_its_sidecar_is_told_as_saved() {
-        use crate::files::file_io::fingerprint;
+        use file_io::fingerprint;
         let dir = temp_dir();
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
         image::RgbImage::new(8, 8).save(&a).unwrap();
         image::RgbImage::new(4, 4).save(&b).unwrap();
-        let side = crate::metadata::xmp::sidecar(&b);
-        std::fs::write(crate::metadata::xmp::sidecar(&a), "a's").unwrap();
+        let side = xmp::sidecar(&b);
+        fs::write(xmp::sidecar(&a), "a's").unwrap();
         // The looks fail once the copy has taken its name, so its sidecar cannot be made.
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.fails_after_step(&b, &[&side], libc::EIO);
@@ -3780,17 +3684,13 @@ mod tests {
         // The photo's name is 245 bytes, its crop's 253, and the crop's sidecar's 257.
         let photo = dir.join(format!("{}.png", "a".repeat(241)));
         image::RgbImage::new(8, 8).save(&photo).unwrap();
-        std::fs::write(crate::metadata::xmp::sidecar(&photo), "a's").unwrap();
+        fs::write(xmp::sidecar(&photo), "a's").unwrap();
         let part = |strip| super::CopyAs {
             crop: Some([0, 0, 4, 4]),
             ..copy_as(None, strip)
         };
         assert!(super::save_cropped(&photo, &part(false), &Default::default()).is_err());
-        assert_eq!(
-            std::fs::read_dir(&dir).unwrap().count(),
-            2,
-            "a copy was left"
-        );
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2, "a copy was left");
         let (crop, sidecar_failed) =
             super::save_cropped(&photo, &part(true), &Default::default()).unwrap();
         assert_eq!(crop, dir.join(format!("{}-cropped.png", "a".repeat(241))));
@@ -3801,13 +3701,13 @@ mod tests {
         let to = dir.join("c.png");
         let saved = super::save_as(&long, &copy_as(None, false), &to, None).unwrap();
         assert_eq!(saved, (to, None));
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 5);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 5);
     }
 
     /// Without metadata, as such a file has no sidecar to set aside.
     #[test]
     fn save_as_replaces_a_file_whose_sidecar_name_is_too_long() {
-        use crate::files::file_io::fingerprint;
+        use file_io::fingerprint;
         let dir = temp_dir();
         let photo = dir.join("a.png");
         image::RgbImage::new(8, 8).save(&photo).unwrap();
@@ -3817,23 +3717,15 @@ mod tests {
         let saved = super::save_as(&photo, &copy_as(None, true), &long, fingerprint(&long));
         assert_eq!(saved, Ok((long.clone(), None)));
         assert_eq!(image::image_dimensions(&long).unwrap(), (8, 8));
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
     }
 
     /// Of the whole image in `format` (`None` for the original's).
     fn copy_as(format: Option<super::Format>, strip: bool) -> super::CopyAs {
         super::CopyAs {
-            read: None,
-            page: 0,
-            rotate: true,
-            turns: 0,
-            mirrored: false,
-            crop: None,
-            long_side: None,
             format,
-            jpeg_quality: 90,
-            webp_quality: 90,
             strip,
+            ..super::CopyAs::PLAIN
         }
     }
 
@@ -3862,13 +3754,13 @@ mod tests {
             (&webp, &webp_bytes[..webp_bytes.len() - 1]),
         ];
         for (file, bytes) in cut {
-            std::fs::write(file, bytes).unwrap();
+            fs::write(file, bytes).unwrap();
         }
-        assert!(crate::metadata::exif::write_orientation(&jpeg, 1, false, true).is_err());
+        assert!(exif::write_orientation(&jpeg, 1, false, true).is_err());
         assert!(super::save_rotated(&png, false, 1, false, 90).is_err());
         assert!(super::save_rotated(&webp, false, 1, false, 90).is_err());
         for (file, bytes) in cut {
-            assert_eq!(std::fs::read(file).unwrap(), bytes, "{}", file.display());
+            assert_eq!(fs::read(file).unwrap(), bytes, "{}", file.display());
         }
         // Whole, each is turned.
         for (file, bytes) in [
@@ -3878,8 +3770,8 @@ mod tests {
         ] {
             assert!(!super::looks_cut_short(bytes, true), "{}", file.display());
         }
-        std::fs::write(&jpeg, &jpeg_bytes).unwrap();
-        crate::metadata::exif::write_orientation(&jpeg, 1, false, true).unwrap();
+        fs::write(&jpeg, &jpeg_bytes).unwrap();
+        exif::write_orientation(&jpeg, 1, false, true).unwrap();
     }
 
     /// Not still being copied, as a wrong segment length before the image data looks the same. One
@@ -4138,9 +4030,9 @@ mod tests {
         let dir = temp_dir();
         let file = dir.join("a.jpg");
         let cut = &mpf_file[..mpf_file.len() - 10];
-        std::fs::write(&file, cut).unwrap();
-        assert!(crate::metadata::exif::write_orientation(&file, 1, false, true).is_err());
-        assert_eq!(std::fs::read(&file).unwrap(), cut);
+        fs::write(&file, cut).unwrap();
+        assert!(exif::write_orientation(&file, 1, false, true).is_err());
+        assert_eq!(fs::read(&file).unwrap(), cut);
     }
 
     /// Android's writer always puts it there. The photo is not turned while its depth images are
@@ -4195,12 +4087,7 @@ mod tests {
         );
         let part = |offset: usize, bytes: &[u8]| {
             let whole = (extended.len() as u32).to_be_bytes();
-            let head = [
-                crate::metadata::exif::EXTENDED_XMP,
-                guid.as_bytes(),
-                &whole[..],
-            ]
-            .concat();
+            let head = [exif::EXTENDED_XMP, guid.as_bytes(), &whole[..]].concat();
             let body = [&head[..], &(offset as u32).to_be_bytes(), bytes].concat();
             jpeg_segment(0xe1, &body)
         };
@@ -4317,17 +4204,17 @@ mod tests {
         assert!(!super::changed_lately((since_1970(now - hour), 0)));
         let dir = temp_dir();
         let file = dir.join("a.jpg");
-        std::fs::write(&file, &stale).unwrap();
+        fs::write(&file, &stale).unwrap();
         // Just written, it may still be coming in.
-        assert!(crate::metadata::exif::write_orientation(&file, 1, false, true).is_err());
-        std::fs::File::options()
+        assert!(exif::write_orientation(&file, 1, false, true).is_err());
+        fs::File::options()
             .write(true)
             .open(&file)
             .unwrap()
             .set_modified(now - hour)
             .unwrap();
-        crate::metadata::exif::write_orientation(&file, 1, false, true).unwrap();
-        assert!(std::fs::read(&file).unwrap().ends_with(&trailer));
+        exif::write_orientation(&file, 1, false, true).unwrap();
+        assert!(fs::read(&file).unwrap().ends_with(&trailer));
     }
 
     /// Lightroom's crop and darktable's history were set on the old frame. The rest of the develop
@@ -4383,58 +4270,30 @@ mod tests {
         image::RgbImage::from_pixel(4, 4, image::Rgb([0, 0, 255]))
             .save(&b)
             .unwrap();
-        let side = |p: &Path| crate::metadata::xmp::sidecar(p);
-        let text = |p: &Path| std::fs::read_to_string(side(p)).ok();
-        std::fs::write(side(&a), "a's").unwrap();
+        let side = |p: &Path| xmp::sidecar(p);
+        let text = |p: &Path| fs::read_to_string(side(p)).ok();
+        fs::write(side(&a), "a's").unwrap();
         let how = |page, strip| super::CopyAs {
-            read: None,
             page,
-            rotate: true,
-            turns: 0,
-            mirrored: false,
-            crop: None,
-            long_side: None,
-            format: None,
-            jpeg_quality: 90,
-            webp_quality: 90,
             strip,
+            ..super::CopyAs::PLAIN
         };
-        std::fs::write(side(&b), "b's").unwrap();
-        super::save_as(
-            &a,
-            &how(0, false),
-            &b,
-            crate::files::file_io::fingerprint(&b),
-        )
-        .unwrap();
+        fs::write(side(&b), "b's").unwrap();
+        super::save_as(&a, &how(0, false), &b, file_io::fingerprint(&b)).unwrap();
         assert_eq!(text(&b).as_deref(), Some("a's"));
-        std::fs::write(side(&b), "b's").unwrap();
-        super::save_as(
-            &a,
-            &how(0, true),
-            &b,
-            crate::files::file_io::fingerprint(&b),
-        )
-        .unwrap();
+        fs::write(side(&b), "b's").unwrap();
+        super::save_as(&a, &how(0, true), &b, file_io::fingerprint(&b)).unwrap();
         assert_eq!(text(&b), None);
         // A folder at the sidecar's name leaves b as it was.
-        std::fs::create_dir(side(&b)).unwrap();
-        let before = std::fs::read(&b).unwrap();
-        assert!(
-            super::save_as(
-                &a,
-                &how(0, false),
-                &b,
-                crate::files::file_io::fingerprint(&b)
-            )
-            .is_err()
-        );
-        assert_eq!(std::fs::read(&b).unwrap(), before);
-        std::fs::remove_dir(side(&b)).unwrap();
+        fs::create_dir(side(&b)).unwrap();
+        let before = fs::read(&b).unwrap();
+        assert!(super::save_as(&a, &how(0, false), &b, file_io::fingerprint(&b)).is_err());
+        assert_eq!(fs::read(&b).unwrap(), before);
+        fs::remove_dir(side(&b)).unwrap();
         // A sidecar left at the crop's name without its image keeps the name taken, as it may be
         // the only copy of an earlier crop's keywords.
         let cropped = dir.join("a-cropped.png");
-        std::fs::write(side(&cropped), "left").unwrap();
+        fs::write(side(&cropped), "left").unwrap();
         let part = super::CopyAs {
             crop: Some([0, 0, 4, 4]),
             ..how(0, false)
@@ -4452,7 +4311,7 @@ mod tests {
         // So does a link left at the next crop's sidecar name, to a file of the user's, and the
         // file keeps what it had.
         let victim = dir.join("victim");
-        std::fs::write(&victim, "keep").unwrap();
+        fs::write(&victim, "keep").unwrap();
         let third = dir.join("a-cropped-3.png");
         std::os::unix::fs::symlink(&victim, side(&third)).unwrap();
         let fourth = dir.join("a-cropped-4.png");
@@ -4462,12 +4321,8 @@ mod tests {
                 .0,
             fourth
         );
-        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep");
-        assert!(
-            std::fs::symlink_metadata(side(&third))
-                .unwrap()
-                .is_symlink()
-        );
+        assert_eq!(fs::read_to_string(&victim).unwrap(), "keep");
+        assert!(fs::symlink_metadata(side(&third)).unwrap().is_symlink());
         assert_eq!(text(&fourth).as_deref(), Some("a's"));
         // A free name that a job log cut short holds is passed over, as the marks it keeps there
         // for a photo moved away would be replaced by the crop's.
@@ -4480,24 +4335,18 @@ mod tests {
         // A copy saved over a link replaces the link, not the file it points to.
         let linked = dir.join("linked.png");
         std::os::unix::fs::symlink(&victim, &linked).unwrap();
-        super::save_as(
-            &a,
-            &how(0, true),
-            &linked,
-            crate::files::file_io::fingerprint(&linked),
-        )
-        .unwrap();
-        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep");
-        assert!(!std::fs::symlink_metadata(&linked).unwrap().is_symlink());
+        super::save_as(&a, &how(0, true), &linked, file_io::fingerprint(&linked)).unwrap();
+        assert_eq!(fs::read_to_string(&victim).unwrap(), "keep");
+        assert!(!fs::symlink_metadata(&linked).unwrap().is_symlink());
         // A source sidecar that cannot be read (a folder in its place) leaves no copy behind.
-        std::fs::remove_file(side(&a)).unwrap();
-        std::fs::create_dir(side(&a)).unwrap();
+        fs::remove_file(side(&a)).unwrap();
+        fs::create_dir(side(&a)).unwrap();
         assert!(super::save_cropped(&a, &part, &Default::default()).is_err());
         assert!(!dir.join("a-cropped-5.png").exists());
-        std::fs::remove_dir(side(&a)).unwrap();
+        fs::remove_dir(side(&a)).unwrap();
         // Page 2 of a TIFF is blue, 6 by 2, not the red first page.
         let tif = dir.join("t.tif");
-        let mut enc = TiffEncoder::new(std::fs::File::create(&tif).unwrap()).unwrap();
+        let mut enc = TiffEncoder::new(fs::File::create(&tif).unwrap()).unwrap();
         enc.write_image::<colortype::RGB8>(8, 8, &[255, 0, 0].repeat(64))
             .unwrap();
         enc.write_image::<colortype::RGB8>(6, 2, &[0, 0, 255].repeat(12))
@@ -4507,7 +4356,7 @@ mod tests {
             &tif,
             &how(1, false),
             &dir.join("p.png"),
-            crate::files::file_io::fingerprint(&dir.join("p.png")),
+            file_io::fingerprint(&dir.join("p.png")),
         )
         .unwrap()
         .0;
@@ -4537,18 +4386,13 @@ mod tests {
         let (side, aside) = (dir.join("b.png.xmp"), dir.join(".aside"));
         let enoent = || {
             let e = io::Error::from_raw_os_error(libc::ENOENT);
-            crate::files::file_io::Stepped::judged_in_a_test(Err(
-                crate::files::file_io::StepError::in_a_test(e, &side, &aside),
-            ))
+            file_io::Stepped::judged_in_a_test(Err(file_io::StepError::in_a_test(e, &side, &aside)))
         };
-        let none = |_: &crate::files::file_io::StepError| false;
+        let none = |_: &file_io::StepError| false;
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.mounts_nfs_at(&dir);
-        let not_there = crate::files::file_io::put_aside(
-            crate::files::file_io::Checked::in_a_test(&side),
-            &aside,
-        )
-        .map(|_| panic!("there is no sidecar to put aside"));
+        let not_there = file_io::put_aside(file_io::Checked::in_a_test(&side), &aside)
+            .map(|_| panic!("there is no sidecar to put aside"));
         let told = super::is_set_aside(enoent(), &side, &aside, none);
         let no_sidecar = super::is_set_aside(not_there, &side, &aside, none);
         drop(share);
@@ -4560,21 +4404,21 @@ mod tests {
     /// It took its name before that, so it gets its sidecar, and the failed sync is told.
     #[test]
     fn a_copy_whose_folder_sync_failed_is_saved_with_its_sidecar() {
-        use crate::files::file_io::take_saves_failed;
+        use file_io::take_saves_failed;
         let dir = temp_dir();
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
-        std::fs::write(&a, b"a").unwrap();
-        std::fs::write(crate::metadata::xmp::sidecar(&a), "a's").unwrap();
+        fs::write(&a, b"a").unwrap();
+        fs::write(xmp::sidecar(&a), "a's").unwrap();
         take_saves_failed();
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.sync_fails(&dir, libc::EIO);
-        let sidecar = crate::metadata::xmp::own_sidecar(&a).unwrap();
+        let sidecar = xmp::own_sidecar(&a).unwrap();
         let copy = super::MadeCopy::in_a_test(b"x".to_vec(), sidecar);
         let saved = super::save_copy_with_sidecar(&copy, &b, None);
         drop(share);
         assert_eq!(saved.unwrap(), None);
-        assert_eq!(std::fs::read(&b).unwrap(), b"x");
-        let side = std::fs::read_to_string(crate::metadata::xmp::sidecar(&b)).unwrap();
+        assert_eq!(fs::read(&b).unwrap(), b"x");
+        let side = fs::read_to_string(xmp::sidecar(&b)).unwrap();
         assert_eq!(side, "a's");
         assert_eq!(take_saves_failed().len(), 1);
     }
@@ -4585,13 +4429,13 @@ mod tests {
     fn a_copy_takes_no_sidecar_of_a_file_put_at_the_name_after_its_look() {
         let dir = temp_dir();
         let (a, b, c) = (dir.join("a.png"), dir.join("b.png"), dir.join("c.png"));
-        let side = crate::metadata::xmp::sidecar;
+        let side = xmp::sidecar;
         for (photo, width, words) in [(&a, 4, "a's"), (&b, 5, "b's")] {
             image::RgbImage::new(width, 3).save(photo).unwrap();
-            std::fs::write(side(photo), words).unwrap();
+            fs::write(side(photo), words).unwrap();
         }
         let how = super::CopyAs {
-            read: crate::files::file_io::fingerprint(&a),
+            read: file_io::fingerprint(&a),
             ..copy_as(None, false)
         };
         // Another program swaps the photos and their sidecars right after the look. The share fails
@@ -4602,7 +4446,7 @@ mod tests {
             for (a, b) in swapped {
                 let aside = a.with_extension("swapping");
                 for (from, to) in [(&a, &aside), (&b, &a), (&aside, &b)] {
-                    std::fs::rename(from, to).unwrap();
+                    fs::rename(from, to).unwrap();
                 }
             }
         });
@@ -4610,7 +4454,7 @@ mod tests {
         drop(share);
         assert_eq!(saved.unwrap().0, c);
         assert_eq!(image::image_dimensions(&c).unwrap(), (4, 3));
-        assert_eq!(std::fs::read_to_string(side(&c)).unwrap(), "a's");
+        assert_eq!(fs::read_to_string(side(&c)).unwrap(), "a's");
     }
 
     /// As a keyword written from another window holds it. Risk: that keyword's sidecar lands
@@ -4620,19 +4464,19 @@ mod tests {
     fn a_copy_waits_for_its_sidecar_lock() {
         let dir = temp_dir();
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
-        std::fs::write(&a, b"a").unwrap();
-        std::fs::write(crate::metadata::xmp::sidecar(&a), "a's").unwrap();
-        let lock = crate::metadata::xmp::lock_sidecar(&b);
+        fs::write(&a, b"a").unwrap();
+        fs::write(xmp::sidecar(&a), "a's").unwrap();
+        let lock = xmp::lock_sidecar(&b);
         let saver = {
             let (a, b) = (a.clone(), b.clone());
             threads::spawn_in_a_test(move || {
-                let sidecar = crate::metadata::xmp::own_sidecar(&a).unwrap();
+                let sidecar = xmp::own_sidecar(&a).unwrap();
                 let copy = super::MadeCopy::in_a_test(b"x".to_vec(), sidecar);
                 super::save_copy_with_sidecar(&copy, &b, None)
             })
         };
         let written = || {
-            (std::fs::read_dir(&dir).unwrap().flatten()).any(|e| {
+            (fs::read_dir(&dir).unwrap().flatten()).any(|e| {
                 e.file_name().to_string_lossy().starts_with(".glimt-tmp-")
                     && e.metadata().is_ok_and(|m| m.len() == 1)
             })
@@ -4646,9 +4490,9 @@ mod tests {
         assert!(!b.exists(), "saved while the sidecar was held");
         drop(lock);
         saver.join().unwrap().unwrap();
-        let side = std::fs::read_to_string(crate::metadata::xmp::sidecar(&b)).unwrap();
+        let side = fs::read_to_string(xmp::sidecar(&b)).unwrap();
         assert_eq!(side, "a's");
-        assert_eq!(std::fs::read(&b).unwrap(), b"x");
+        assert_eq!(fs::read(&b).unwrap(), b"x");
     }
 
     /// "a.png" and "a.webp", saved turned at the same time, each keep their own pixels and format.
@@ -4656,10 +4500,7 @@ mod tests {
     fn saves_same_names_at_once() {
         let dir = temp_dir();
         let (png, webp) = (dir.join("a.png"), dir.join("a.webp"));
-        assert_ne!(
-            crate::files::file_io::tmp_path(&png),
-            crate::files::file_io::tmp_path(&webp)
-        );
+        assert_ne!(file_io::tmp_path(&png), file_io::tmp_path(&webp));
         image::RgbImage::from_pixel(1200, 800, image::Rgb([255, 0, 0]))
             .save(&png)
             .unwrap();
@@ -4690,8 +4531,8 @@ mod tests {
     fn files_without_unique_inodes_are_told_apart() {
         let dir = temp_dir();
         let (a, b, link) = (dir.join("a.jpg"), dir.join("b.jpg"), dir.join("link.jpg"));
-        std::fs::write(&a, "x").unwrap();
-        std::fs::write(&b, "x").unwrap();
+        fs::write(&a, "x").unwrap();
+        fs::write(&b, "x").unwrap();
         std::os::unix::fs::symlink("a.jpg", &link).unwrap();
         let disk_identity = |p: &Path| super::disk_identity_from_inode(p, (1, 0));
         assert_ne!(disk_identity(&a), disk_identity(&b));
@@ -4723,12 +4564,12 @@ mod tests {
     fn names_differing_in_case_are_one_file_where_case_is_ignored() {
         let dir = temp_dir();
         let (lower, upper) = (dir.join("a.jpg"), dir.join("a.JPG"));
-        std::fs::write(&lower, "x").unwrap();
+        fs::write(&lower, "x").unwrap();
         let stamp = (1, 1_700_000_000, 0);
         let same = || super::same_named((Err(upper.clone()), stamp), (Err(lower.clone()), stamp));
         assert!(same());
         assert!(!super::case_folded(&lower, &dir.join("b.jpg")));
-        std::fs::write(&upper, "y").unwrap();
+        fs::write(&upper, "y").unwrap();
         assert!(!same());
     }
 
@@ -4740,8 +4581,8 @@ mod tests {
         use crate::metadata::xmp::{lock_sidecar, sidecar, update_locked_sidecar};
         let dir = temp_dir();
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
-        std::fs::write(&a, "old").unwrap();
-        std::fs::write(sidecar(&a), "old side").unwrap();
+        fs::write(&a, "old").unwrap();
+        fs::write(sidecar(&a), "old side").unwrap();
         let (go, went) = mpsc::channel::<()>();
         let (done, moved) = mpsc::channel();
         let mover = {
@@ -4751,13 +4592,13 @@ mod tests {
             threads::spawn_in_a_test(move || {
                 went.recv().unwrap();
                 let _lock = lock_sidecar(&a);
-                std::fs::rename(&a, &b).unwrap();
-                std::fs::rename(sidecar(&a), sidecar(&b)).unwrap();
+                fs::rename(&a, &b).unwrap();
+                fs::rename(sidecar(&a), sidecar(&b)).unwrap();
                 done.send(()).unwrap();
             })
         };
-        let step = |lock: &crate::metadata::xmp::SidecarLock| {
-            let leave = crate::files::file_io::IfMissing::LeaveMissing;
+        let step = |lock: &xmp::SidecarLock| {
+            let leave = file_io::IfMissing::LeaveMissing;
             update_locked_sidecar(lock, &a, leave, |_| {
                 Some(crate::metadata::xmp_packet::Packet::for_test("new side"))
             })?;
@@ -4766,11 +4607,11 @@ mod tests {
             let _ = moved.recv_timeout(Duration::from_millis(200));
             Ok(Box::new(|_: &_, _| Ok(())) as super::SidecarUndo)
         };
-        let read = crate::files::file_io::fingerprint(&a).unwrap();
+        let read = file_io::fingerprint(&a).unwrap();
         let replaced = super::replace_with_sidecar_locked(&a, &a, read, b"new".to_vec(), step);
         mover.join().unwrap();
         assert!(replaced.is_ok(), "{replaced:?}");
-        assert_eq!(std::fs::read_to_string(&b).unwrap(), "new");
-        assert_eq!(std::fs::read_to_string(sidecar(&b)).unwrap(), "new side");
+        assert_eq!(fs::read_to_string(&b).unwrap(), "new");
+        assert_eq!(fs::read_to_string(sidecar(&b)).unwrap(), "new side");
     }
 }

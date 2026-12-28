@@ -1573,6 +1573,24 @@ pub(crate) fn run_background_until(
     run_background_until_woken(app, ctx, done, std::time::Duration::from_millis(20))
 }
 
+/// Each a black image in `dir`, `side` pixels wide and high.
+pub(crate) fn save_images(dir: &std::path::Path, side: u32, names: &[&str]) {
+    for name in names {
+        image::RgbImage::new(side, side)
+            .save(dir.join(name))
+            .unwrap();
+    }
+}
+
+/// `files` picked now, with their fingerprints.
+pub(crate) fn with_fingerprints(
+    files: Vec<std::path::PathBuf>,
+) -> crate::files::file_io::PickedFingerprints {
+    crate::files::file_io::PickedFiles::new(files)
+        .wait_for_fingerprints()
+        .1
+}
+
 /// `run_background_until`, and the test fails at its caller when `done` never held.
 #[track_caller]
 pub(crate) fn wait_until(

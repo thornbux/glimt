@@ -1238,8 +1238,7 @@ pub fn exif_index(
 
 #[cfg(test)]
 mod tests {
-    use crate::support::test_support::app_on;
-    use crate::support::test_support::{broken, exif_with_every_row, temp_dir, wait_until};
+    use crate::support::test_support::{app_on, broken, exif_with_every_row, temp_dir, wait_until};
     use crate::support::threads;
     use crate::ui::actions::Action;
     use std::fs;

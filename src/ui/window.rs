@@ -751,9 +751,12 @@ extern "C" fn on_termination_signal(_signal: libc::c_int) {
 #[cfg(test)]
 mod tests {
     use crate::files::file_io;
-    use crate::support::test_support::{app_on, contract_folder, wait_until};
-    use crate::support::test_support::{open_now, temp_dir};
+    use crate::files::file_ops;
+    use crate::support::test_support::{
+        app_on, contract_folder, open_now, save_images, temp_dir, wait_until,
+    };
     use crate::support::threads;
+    use eframe::egui;
     use std::fs;
     use std::sync::mpsc;
     use std::thread;
@@ -797,7 +800,7 @@ mod tests {
     #[test]
     fn window_title_from_the_template() {
         let dir = temp_dir();
-        image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
+        save_images(&dir, 4, &["a.png"]);
         let (mut app, ctx) = app_on(&dir);
         assert_eq!(app.title_text(), "a.png - Glimt");
         app.config.window_title = "%app%: %name% in %folder%".into();
@@ -959,7 +962,7 @@ mod tests {
             app.config.save_orientation = true;
             app.viewing.set_turn((1, false), a.clone());
             // Other work changes a.png, and files are written meanwhile.
-            let any_work = crate::files::file_ops::Waits::ForAnyWork;
+            let any_work = file_ops::Waits::ForAnyWork;
             let held = app
                 .hold_back_while_writing(vec![a.clone()], any_work)
                 .unwrap();
@@ -1023,8 +1026,8 @@ mod tests {
     /// close waits for a `ui` that never comes, and `--remote quit` does not quit.
     #[test]
     fn a_close_without_ui_meets_the_guard() {
-        use crate::files::file_ops::OperationReport;
         use eframe::egui::{RawInput, ViewportCommand, ViewportEvent, ViewportId, ViewportInfo};
+        use file_ops::OperationReport;
         let dir = contract_folder();
         let (mut app, ctx) = app_on(&dir);
         // As winit on Wayland reports a covered window: not minimized, and occlusion unknown.
@@ -1183,7 +1186,7 @@ mod tests {
     fn the_exit_takes_a_report_sent_after_the_guard() {
         let dir = contract_folder();
         let (mut app, ctx) = app_on(&dir);
-        let report = crate::files::file_ops::OperationReport {
+        let report = file_ops::OperationReport {
             folder_made: Some(dir.join("sub")),
             ..Default::default()
         };
@@ -1199,14 +1202,14 @@ mod tests {
     /// The panels do not.
     #[test]
     fn a_window_on_the_screen_keeps_the_pointer() {
-        let ctx = eframe::egui::Context::default();
+        let ctx = egui::Context::default();
         let pass = |window: bool| {
             let _ = ctx.run_ui(Default::default(), |ui| {
-                eframe::egui::CentralPanel::default().show(ui, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
                     crate::ui::menus::DrawShown::show_label(ui, super::ShownText::from("image"))
                 });
                 if window {
-                    eframe::egui::Window::new("Help").show(ui.ctx(), |ui| {
+                    egui::Window::new("Help").show(ui.ctx(), |ui| {
                         crate::ui::menus::DrawShown::show_label(ui, super::ShownText::from("text"))
                     });
                 }
@@ -1281,9 +1284,9 @@ mod tests {
             let out = ctx.run_ui(Default::default(), |ui| {
                 app.hide_still_pointer(ui.ctx(), true)
             });
-            let delay = out.viewport_output[&eframe::egui::ViewportId::ROOT].repaint_delay;
+            let delay = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
             (
-                out.platform_output.cursor_icon == eframe::egui::CursorIcon::None,
+                out.platform_output.cursor_icon == egui::CursorIcon::None,
                 delay,
             )
         };
@@ -1312,7 +1315,7 @@ mod tests {
 
     /// One pass of `logic` as eframe runs it, with the desktop's close when `close`. Returns
     /// whether the pass asked for the window to close.
-    fn close_pass(app: &mut crate::App, ctx: &eframe::egui::Context, close: bool) -> bool {
+    fn close_pass(app: &mut crate::App, ctx: &egui::Context, close: bool) -> bool {
         use eframe::egui::{RawInput, ViewportCommand, ViewportEvent, ViewportId, ViewportInfo};
         let info = ViewportInfo {
             events: if close {
@@ -1332,9 +1335,9 @@ mod tests {
     }
 
     /// It fails once the returned sender sends.
-    fn failing_write(app: &mut crate::App, ctx: &eframe::egui::Context) -> mpsc::Sender<()> {
+    fn failing_write(app: &mut crate::App, ctx: &egui::Context) -> mpsc::Sender<()> {
         let (go, wait) = mpsc::channel::<()>();
-        let kept = crate::files::file_ops::Names::Kept;
+        let kept = file_ops::Names::Kept;
         assert!(app.run_in_background(ctx, Vec::new(), kept, move || {
             let _ = wait.recv();
             let failure = "Could not crop the image: test";

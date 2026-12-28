@@ -683,8 +683,10 @@ impl crate::App {
 
 #[cfg(test)]
 mod tests {
-    use crate::support::test_support::{TempDir, temp_dir};
-    use crate::support::test_support::{app_on, run_background_until, wait_until};
+    use crate::support::test_support::{
+        TempDir, app_on, run_background_until, temp_dir, wait_until,
+    };
+    use crate::ui::actions;
     use std::collections::HashSet;
     use std::ffi::OsString;
     use std::time::{Duration, Instant};
@@ -926,7 +928,7 @@ mod tests {
     /// round, and End goes on from the start.
     #[test]
     fn left_and_right_go_through_the_images_shown() {
-        use crate::ui::actions::Action;
+        use actions::Action;
         let names: Vec<String> = (0..12).map(|i| format!("{i:02}.png")).collect();
         let d = folder_of(&names.iter().map(String::as_str).collect::<Vec<_>>());
         let (mut app, ctx) = app_on(&d);
@@ -976,7 +978,7 @@ mod tests {
     /// and the tick waits for its decode.
     #[test]
     fn after_left_the_next_slide_is_read_ahead_and_awaited() {
-        use crate::ui::actions::Action;
+        use actions::Action;
         let names: Vec<String> = (0..12).map(|i| format!("{i:02}.png")).collect();
         let d = folder_of(&names.iter().map(String::as_str).collect::<Vec<_>>());
         let (mut app, ctx) = app_on(&d);
@@ -1017,7 +1019,7 @@ mod tests {
     /// bound. One is 33 MB at 4K.
     #[test]
     fn left_many_times_keeps_the_images_decoded_within_the_bound() {
-        use crate::ui::actions::Action;
+        use actions::Action;
         let names: Vec<String> = (0..60).map(|i| format!("{i:02}.png")).collect();
         let d = folder_of(&names.iter().map(String::as_str).collect::<Vec<_>>());
         let (mut app, ctx) = app_on(&d);

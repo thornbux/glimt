@@ -1864,7 +1864,7 @@ pub(crate) fn clipboard_key(e: &egui::Event) -> Option<egui::Key> {
 #[cfg(test)]
 mod tests {
     use super::{ALL, Action, Target};
-    use crate::support::test_support::{change_shared_settings, temp_dir};
+    use crate::support::test_support::{change_shared_settings, save_images, temp_dir};
     use std::fs;
 
     /// A new action fails here until it is in `SCRIPT_ACTIONS` or in the list below, which names
@@ -2056,7 +2056,7 @@ mod tests {
         let dir = temp_dir();
         for &action in OPENS_A_VIEW {
             fs::create_dir_all(&dir).unwrap();
-            image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
+            save_images(&dir, 4, &["a.png"]);
             let (mut app, ctx) = app_on(&dir);
             let frame = |app: &mut crate::App| {
                 drop(ctx.run_ui(Default::default(), |ui| app.frame_ui(ui)));
@@ -2594,9 +2594,7 @@ mod tests {
     fn no_window_reads_its_keys_past_a_dialog() {
         use eframe::egui;
         let dir = temp_dir();
-        for name in ["a.png", "b.png"] {
-            image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
-        }
+        save_images(&dir, 2, &["a.png", "b.png"]);
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
         let listed = |a: &crate::App| !a.list.files().is_empty();
         crate::support::test_support::wait_until(&mut app, &ctx, listed);
@@ -2690,9 +2688,7 @@ mod tests {
     fn only_the_range_keys_extend_the_selection_with_shift() {
         use eframe::egui;
         let dir = temp_dir();
-        for name in ["a.png", "b.png", "c.png", "d.png"] {
-            image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
-        }
+        save_images(&dir, 4, &["a.png", "b.png", "c.png", "d.png"]);
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
         let listed = |a: &crate::App| a.list.files().len() == 4;
         crate::support::test_support::wait_until(&mut app, &ctx, listed);

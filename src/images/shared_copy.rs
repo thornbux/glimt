@@ -2401,6 +2401,7 @@ mod tests {
     use crate::support::test_support::{broken, temp_dir};
     use std::collections::HashSet;
     use std::fs;
+    use std::io;
     use std::path::Path;
 
     #[test]
@@ -3688,7 +3689,7 @@ mod tests {
                 has(b"<tiff:Orientation>6</tiff:Orientation>"),
                 "{name}: no XMP one"
             );
-            let reader = image::ImageReader::new(std::io::Cursor::new(&copy));
+            let reader = image::ImageReader::new(io::Cursor::new(&copy));
             let mut decoder = (reader.with_guessed_format().unwrap().into_decoder()).unwrap();
             assert_eq!(
                 decoder.icc_profile().unwrap(),
@@ -3847,7 +3848,7 @@ mod tests {
         let mut file = fs::File::create(path).unwrap();
         file.set_len(size).unwrap();
         for (at, bytes) in parts {
-            file.seek(std::io::SeekFrom::Start(*at)).unwrap();
+            file.seek(io::SeekFrom::Start(*at)).unwrap();
             file.write_all(bytes).unwrap();
         }
     }
@@ -3992,8 +3993,8 @@ mod tests {
             at: u64,
             size: u64,
         }
-        impl std::io::Read for EmptyChunks {
-            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        impl io::Read for EmptyChunks {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
                 let chunk = b"\0\0\0\0IDAT\0\0\0\0";
                 let n = buf.len().min(self.size.saturating_sub(self.at) as usize);
                 for (i, byte) in buf[..n].iter_mut().enumerate() {
@@ -4007,14 +4008,14 @@ mod tests {
                 Ok(n)
             }
         }
-        impl std::io::Seek for EmptyChunks {
-            fn seek(&mut self, to: std::io::SeekFrom) -> std::io::Result<u64> {
+        impl io::Seek for EmptyChunks {
+            fn seek(&mut self, to: io::SeekFrom) -> io::Result<u64> {
                 self.at = match to {
-                    std::io::SeekFrom::Start(at) => Some(at),
-                    std::io::SeekFrom::Current(by) => self.at.checked_add_signed(by),
-                    std::io::SeekFrom::End(by) => self.size.checked_add_signed(by),
+                    io::SeekFrom::Start(at) => Some(at),
+                    io::SeekFrom::Current(by) => self.at.checked_add_signed(by),
+                    io::SeekFrom::End(by) => self.size.checked_add_signed(by),
                 }
-                .ok_or_else(|| std::io::Error::other("before the start"))?;
+                .ok_or_else(|| io::Error::other("before the start"))?;
                 Ok(self.at)
             }
         }
@@ -4054,7 +4055,7 @@ mod tests {
         // The first read takes the main image's first scan, but not the gain map after it.
         let first_read = exif::jpeg_scan_start(&jpeg).unwrap() as u64 + 16;
         for data in broken(&jpeg) {
-            let file = std::io::Cursor::new(&data);
+            let file = io::Cursor::new(&data);
             if let Ok(head) = super::jpeg_without_scans(file, data.len() as u64, first_read) {
                 let _ = super::walk(&head);
             }
@@ -4067,7 +4068,7 @@ mod tests {
                 let Some(head) = data.get(..12) else {
                     continue;
                 };
-                let mut file = std::io::Cursor::new(&data);
+                let mut file = io::Cursor::new(&data);
                 file.set_position(12);
                 let head = head.try_into().unwrap();
                 let size = data.len() as u64;

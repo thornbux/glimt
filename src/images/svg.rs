@@ -642,7 +642,8 @@ fn digit_of_reason(why: DecodeFailure) -> u8 {
 #[cfg(test)]
 mod tests {
     use crate::files::external;
-    use crate::support::test_support::{broken, temp_dir};
+    use crate::images::decode;
+    use crate::support::test_support::{broken, save_images, temp_dir};
     use std::fs;
     use std::time::{Duration, Instant};
 
@@ -691,7 +692,7 @@ mod tests {
             let started = Instant::now();
             let why = super::draw_in_child(&file, Some([1920, 1080]), limit).unwrap_err();
             let ended = why.cause == "SVG needs too much memory to draw"
-                || why.why == crate::images::decode::DecodeFailure::TimedOut;
+                || why.why == decode::DecodeFailure::TimedOut;
             assert!(ended, "{name}: {why}");
             assert!(
                 started.elapsed() < 2 * limit,
@@ -715,7 +716,7 @@ mod tests {
         );
         assert!(errors.contains(super::OUT_OF_TIME_MARK), "{errors}");
         let why = super::read_child_answer(out.unwrap_or_default(), &errors, ended).unwrap_err();
-        let timed_out = crate::images::decode::DecodeFailure::TimedOut;
+        let timed_out = decode::DecodeFailure::TimedOut;
         assert_eq!(why.why, timed_out, "{why}");
         // Red at a quarter of its strength, through two groups at half opacity.
         let few = svg("<g opacity=\"0.5\"><g opacity=\"0.5\">\
@@ -871,7 +872,7 @@ mod tests {
     #[test]
     fn reads_what_a_drawing_child_wrote() {
         use super::Ended::{Failed, TimedOut, Well};
-        use crate::images::decode::DecodeFailure;
+        use decode::DecodeFailure;
         let mut out = b"running 1 test\n".to_vec();
         out.extend(super::PICTURE_MARK);
         for n in [2u32, 1, 0, 0] {
@@ -962,7 +963,7 @@ mod tests {
             .save(dir.join("big.png"))
             .unwrap();
         // The child draws in a decode job, which counts the pictures it reads (`draw`).
-        let _job = crate::images::decode::start_decode_job();
+        let _job = decode::start_decode_job();
         let resolver = super::svg_images();
         let opts = resvg::usvg::Options {
             resources_dir: Some(dir.clone()),
@@ -978,7 +979,7 @@ mod tests {
         // A JPEG and an SVG linked by file are still drawn, told by their bytes from what was read
         // and checked, whatever their names say.
         let fresh = super::svg_images();
-        image::RgbImage::new(4, 4).save(dir.join("p.jpg")).unwrap();
+        save_images(&dir, 4, &["p.jpg"]);
         fs::copy(dir.join("p.jpg"), dir.join("p.dat")).unwrap();
         let sub = "<svg xmlns='http://www.w3.org/2000/svg' width='4' height='4'/>";
         crate::files::file_io::create_file(&dir.join("sub.svg"), sub).unwrap();
@@ -1033,7 +1034,7 @@ mod tests {
         // by a timing that a busy machine running every test at once can miss.
         let why = super::load(&file, None).err().unwrap();
         assert_eq!(why.cause, "SVG whose entities would grow too large");
-        assert_eq!(why.why, crate::images::decode::DecodeFailure::TooLarge);
+        assert_eq!(why.why, decode::DecodeFailure::TooLarge);
         let fine = "<?xml version=\"1.0\"?><!DOCTYPE svg [<!ENTITY ns \"http://www.w3.org/2000/svg\">]>\
                     <svg xmlns=\"&ns;\" width=\"10\" height=\"10\"><desc>a &amp; b</desc></svg>";
         let file = dir.join("fine.svg");
@@ -1110,7 +1111,7 @@ mod tests {
         let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100000\" height=\"50000\">\
                    <rect width=\"100000\" height=\"50000\" fill=\"red\"/></svg>";
         fs::write(&file, svg).unwrap();
-        let (frames, orig, _) = crate::images::decode::decode(&file, [64, 64], true, 0).unwrap();
+        let (frames, orig, _) = decode::decode(&file, [64, 64], true, 0).unwrap();
         let [w, h] = frames[0].0.resolution();
         assert!(w <= 64 && h <= 33, "{w}×{h}");
         assert!(orig[0] >= 8192 && orig[1] >= 4096, "{orig:?}");

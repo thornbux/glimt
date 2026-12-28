@@ -1227,7 +1227,19 @@ mod tests {
     use crate::support::threads;
     use std::fs;
     use std::io;
+    use std::path::PathBuf;
     use std::time::Duration;
+
+    fn one_page_of(image: PathBuf) -> super::PrintJob {
+        super::PrintJob {
+            paths: vec![image],
+            layout: super::Layout::new(super::PAPERS[0].2, 1),
+            caption: None,
+            two_sided: false,
+            rotate: false,
+            copies: 1,
+        }
+    }
 
     /// A printer's name comes from the CUPS server, which may be another computer's.
     #[test]
@@ -1566,14 +1578,7 @@ mod tests {
         fs::write(&secret, "keep").unwrap();
         std::os::unix::fs::symlink(&secret, &link).unwrap();
         let (mut app, ctx) = app_on(&dir);
-        let job = super::PrintJob {
-            paths: vec![png],
-            layout: super::Layout::new(super::PAPERS[0].2, 1),
-            caption: None,
-            two_sided: false,
-            rotate: false,
-            copies: 1,
-        };
+        let job = one_page_of(png);
         let at_pick = file_io::fingerprint(&link);
         app.print(&ctx, job, super::PrintTo::File(link.clone(), at_pick));
         let told = app.notices.recv_timeout(Duration::from_secs(5));
@@ -1592,14 +1597,7 @@ mod tests {
         image::RgbImage::new(4, 4).save(&png).unwrap();
         let (mut app, ctx) = app_on(&dir);
         let mut print_to = |at_pick| {
-            let job = super::PrintJob {
-                paths: vec![png.clone()],
-                layout: super::Layout::new(super::PAPERS[0].2, 1),
-                caption: None,
-                two_sided: false,
-                rotate: false,
-                copies: 1,
-            };
+            let job = one_page_of(png.clone());
             app.print(&ctx, job, super::PrintTo::File(pdf.clone(), at_pick));
             let told = app.notices.recv_timeout(Duration::from_secs(5));
             told.unwrap()
@@ -1626,14 +1624,7 @@ mod tests {
         image::RgbImage::new(4, 4).save(&jpg).unwrap();
         let before = fs::read(&jpg).unwrap();
         let (mut app, ctx) = app_on(&dir);
-        let job = super::PrintJob {
-            paths: vec![jpg.clone()],
-            layout: super::Layout::new(super::PAPERS[0].2, 1),
-            caption: None,
-            two_sided: false,
-            rotate: false,
-            copies: 1,
-        };
+        let job = one_page_of(jpg.clone());
         app.print(&ctx, job, super::PrintTo::File(jpg.clone(), None));
         let told = app.notices.recv_timeout(Duration::from_secs(5));
         assert!(told.is_ok());
@@ -1647,14 +1638,7 @@ mod tests {
         let png = dir.join("a.png");
         image::RgbImage::new(4, 4).save(&png).unwrap();
         let (mut app, ctx) = app_on(&dir);
-        let job = super::PrintJob {
-            paths: vec![png],
-            layout: super::Layout::new(super::PAPERS[0].2, 1),
-            caption: None,
-            two_sided: false,
-            rotate: false,
-            copies: 1,
-        };
+        let job = one_page_of(png);
         let pdf = dir.join("no such folder").join("a.pdf");
         app.print(&ctx, job, super::PrintTo::File(pdf, None));
         let told = app.notices.recv_timeout(Duration::from_secs(5));
@@ -1676,7 +1660,7 @@ mod tests {
     /// When an added format for PDFs lists it. Another listed name is still refused.
     #[test]
     fn prints_over_a_listed_pdf() {
-        let to = |name: &str| super::PrintTo::File(std::path::PathBuf::from(name), None);
+        let to = |name: &str| super::PrintTo::File(PathBuf::from(name), None);
         assert!(!to("first.pdf").is_listed_by(|_| true));
         assert!(!to("FIRST.PDF").is_listed_by(|_| true));
         assert!(to("a.jpg").is_listed_by(|_| true));
