@@ -20,8 +20,6 @@ and versions follow [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - Find Duplicates no longer offers a file as its own copy when a share is away for a moment.
-- Text in the info panel that could not be saved stays there, and is saved the next time you leave
-  the field. It counted as saved, and was never written.
 - A Rename Many of so many files that its log could not be read back does not start. Ended halfway,
   it left photos with hidden names.
 - A file dialog that fails to open is told, with its reason. It was taken for Cancel.
