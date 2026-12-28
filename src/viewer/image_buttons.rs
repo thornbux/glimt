@@ -1,25 +1,22 @@
 //! The buttons over the image: Previous and Next at its sides, and the zoom at the bottom in full
-//! screen, shown while the pointer moves (the setting `image_buttons`).
+//! screen, shown while the pointer moves (`image_buttons`).
 
 use crate::support::test_hooks::noted;
 use crate::ui::actions::Action;
 use crate::ui::menus::{PaintShown, ShownTip, tip_of};
 use eframe::egui;
 
-/// How long the buttons stay once the pointer is still, as long as the pointer does in full screen.
+/// In seconds, as long as the pointer stays in full screen.
 const SHOWN_FOR: f32 = 2.0;
-/// The width and height of a button.
 const SIZE: f32 = 48.0;
-/// The room between a button and the edge of the image area.
 const MARGIN: f32 = 16.0;
 
 impl crate::App {
-    /// Draws the buttons over the image area `area` while the pointer moves in it or is on one of
-    /// them, and returns the action of the one clicked. The zoom's lie `above_bottom` over the
-    /// bottom, which leaves the film strip its place, and only in full screen, as the toolbar has
-    /// them in the window. An end of the list has no button that way, but its place still takes the
-    /// click: the second of two quick clicks can come after the first reached the end, and would
-    /// then turn full screen on, as a double click on the image does.
+    /// Draws the buttons while the pointer moves in `area` or is on one of them, and returns the
+    /// action of the one clicked. The zoom's lie `above_bottom`, which leaves the film strip its
+    /// place. An end of the list has no button that way, but its place still takes the click: the
+    /// second of two quick clicks can come after the first reached the end, and would turn full
+    /// screen on as a double click.
     pub(super) fn image_buttons(
         &self,
         ui: &egui::Ui,
@@ -67,8 +64,7 @@ impl crate::App {
         let pointed_at = (buttons.iter()).find(|&&(_, at, _)| place(at).contains(pointer));
         let is_on_drawn = pointed_at.is_some_and(|&(_, _, is_drawn)| is_drawn);
         let left = SHOWN_FOR - ui.input(|i| i.pointer.time_since_last_movement());
-        // A pointer at rest on a place without a button lets the others go, but the place still
-        // takes the click, as a click is no movement (#442).
+        // A click is no movement, so a place without a button takes it also at rest (#442).
         let are_shown = left > 0.0 || is_on_drawn;
         if !are_shown && pointed_at.is_none() {
             return None;
@@ -80,7 +76,6 @@ impl crate::App {
         let mut clicked = None;
         for (action, at, is_drawn) in buttons {
             let is_drawn = is_drawn && are_shown;
-            // Tab goes only to what is drawn.
             let focus = match is_drawn {
                 true => egui::Sense::FOCUSABLE,
                 false => egui::Sense::empty(),
@@ -132,9 +127,8 @@ mod tests {
         Event, Pos2, RawInput, Rect, Shape, ViewportCommand, ViewportId, pos2, vec2,
     };
 
-    /// The buttons show while the pointer moves over the image and stay under a pointer that is on
-    /// one, the zoom's in full screen alone. The ends of the list lack one, a click changes the
-    /// image, also a zoomed one, and two quick clicks do not turn full screen on.
+    /// The buttons show while the pointer moves and stay under one that is on them, and two quick
+    /// clicks do not turn full screen on.
     #[test]
     fn buttons_show_while_the_pointer_moves() {
         let dir = temp_dir();
@@ -143,7 +137,7 @@ mod tests {
         }
         let (mut app, ctx) = app_on(&dir);
         assert!(run_background_until(&mut app, &ctx, |a| !a.working()));
-        // Draws a frame at `time`. Returns the buttons in it, and whether it toggled full screen.
+        // Returns the buttons drawn at `time`, and whether the frame toggled full screen.
         let draw = |app: &mut crate::App, time: f64, fullscreen: bool, events: Vec<Event>| {
             let input = RawInput {
                 events,
@@ -165,7 +159,6 @@ mod tests {
         let next = pos2(800.0 - 40.0, 300.0);
         assert_eq!(draw(&mut app, 1.0, false, vec![]).0, [false; 3]);
         let _ = draw(&mut app, 2.0, false, moved(300.0, 200.0));
-        // At the first image there is none before it.
         assert_eq!(draw(&mut app, 2.1, false, vec![]).0, [false, true, false]);
         assert_eq!(draw(&mut app, 4.1, false, vec![]).0, [false; 3]);
         // On a button they stay.

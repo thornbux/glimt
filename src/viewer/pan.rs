@@ -1,6 +1,6 @@
-//! Pan view (Ctrl+J), as Geeqie's timeline: the images of the list by day, under a heading for
-//! each day, oldest first, or as a calendar of the months that have images. The days come from
-//! the file dates, or from the EXIF dates.
+//! Pan view (Ctrl+J), as Geeqie's timeline: the images of the list by day, oldest first, or as a
+//! calendar of the months that have images. The days come from the file dates, or from the EXIF
+//! dates.
 
 use crate::support::format::{ShownText, count, thousands};
 use crate::support::lang::tr;
@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Instant;
 
-/// The months' names, translated where they are shown.
+/// Translated where they are shown.
 const MONTHS: [&str; 12] = [
     "January",
     "February",
@@ -36,22 +36,22 @@ const MONTHS: [&str; 12] = [
 /// A day ("2024-05-06", or "No date") and the list indices of its images, in time order.
 pub type Day = (String, Vec<usize>);
 
-/// What a file's day is read from: its EXIF date with 0, or "" with its modification time.
-/// Either sorts the files in time order.
+/// A file's EXIF date with 0, or "" with its modification time. Either sorts the files in time
+/// order.
 type DateKey = (String, i64);
 
-/// The date of each file name read so far, `None` for a file without one.
+/// `None` for a file without a date.
 type KnownDates = HashMap<OsString, Option<DateKey>>;
 
-/// A row of the view: a day's heading, or a row of its thumbnails from this one on.
+/// A day's heading, or a row of its thumbnails from this one on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Row {
     Heading(usize),
     Cells(usize, usize),
 }
 
-/// A month of the calendar: the weekday of its first day (Monday 0), its number of days, and for
-/// each day with images the index of that day in the timeline.
+/// The weekday of a month's first day (Monday 0), its number of days, and for each day with images
+/// the index of that day in the timeline.
 #[derive(Debug, PartialEq)]
 pub struct Month {
     pub year: i32,
@@ -62,55 +62,44 @@ pub struct Month {
 }
 
 impl Month {
-    /// Weeks it spans: rows of seven days.
     pub fn weeks(&self) -> u32 {
         (self.first_weekday + self.day_count).div_ceil(7)
     }
 }
 
-/// The pan view's window (Ctrl+J). Closed, the days being made for it are not read on.
 #[derive(Default)]
 pub(crate) struct PanView {
-    /// Days from the EXIF dates instead of the file dates.
     uses_exif_dates: bool,
-    /// The days, and the version of the file list they are for (`List::version`).
+    /// The days, and the version of the list they are for.
     days: Option<(Vec<pan::Day>, usize)>,
-    /// The days read so far, and with the last of them the dates the reading knows.
+    /// The last answer also holds the dates read.
     days_rx: Receiving<(Vec<pan::Day>, Option<KnownDates>)>,
-    /// The dates read, by file name, as the `exif:` index keeps its text. A list that changes
-    /// (a rename, a refresh, a sort) then reads only the names that are new to it. While the
-    /// days are read, the reading thread holds the dates and gives them back with its last
-    /// days. A name that a file operation in Glimt touched loses its date (`forget_date_of`),
-    /// and F5 forgets them all.
-    /// shortcut: a file changed under its name by another program keeps its date until F5;
-    /// follow the folder's changes if that matters.
+    /// The dates read, so that a changed list reads only the names new to it. While the days are
+    /// read, the reading thread holds them. A name that a file operation touched loses its date
+    /// (`forget_date_of`), and F5 forgets them all.
+    /// shortcut: a file changed under its name by another program keeps its date until F5; follow
+    /// the folder's changes if that matters.
     known_dates: KnownDates,
-    /// The names whose dates were forgotten while the reading thread held the dates. They are
-    /// taken out of the dates it gives back, and the days are then made again.
+    /// The names whose dates were forgotten while the reading thread held the dates. They are taken
+    /// out of what it gives back, and the days are made again.
     forgotten_while_reading: Vec<OsString>,
-    /// Set when the days being made are no longer wanted: the thread stops reading.
     stop_reading_days: Arc<AtomicBool>,
-    /// The files deleted while the days are being read, as sorted places in the list the days
-    /// are read from. The second number is the list version the days will be for: the version
-    /// read from when the reading starts, and after each delete the version after it. The days
-    /// that come are moved through the deletes to the list as it is now, in one pass however
-    /// many deletes there were.
+    /// The files deleted while the days are being read, as sorted places in the list the days are
+    /// read from, and the list version the days will be for. The days that come are moved through
+    /// the deletes in one pass, however many there were.
     removed_while_reading: (Vec<usize>, usize),
-    /// The rows, their height, and the number of columns and the cell size they were laid out
-    /// for. `None` makes them again at the next frame.
+    /// The rows, their height, and the number of columns and the cell size they were laid out for.
     rows: Vec<(f32, pan::Row)>,
     height: f32,
     laid_for: Option<(usize, egui::Vec2)>,
-    /// The calendar instead of the timeline, its months, and a day picked there for the
-    /// timeline to scroll to.
+    /// The calendar instead of the timeline, its months, and a day picked there for the timeline to
+    /// scroll to.
     shows_calendar: bool,
     months: Vec<pan::Month>,
     scroll_to_day: Option<usize>,
 }
 
 impl PanView {
-    /// The view's tabs (Timeline, Calendar), EXIF date, and how many images and days, for the
-    /// list at `version`.
     fn tabs(&mut self, ui: &mut egui::Ui, version: usize) {
         ui.horizontal(|ui| {
             crate::ui::menus::choice(ui, &mut self.shows_calendar, false, tr("Timeline"));
@@ -120,8 +109,7 @@ impl PanView {
             {
                 self.forget_dates();
             }
-            // Days of an older list are not shown while new ones are made: they point
-            // at other images now.
+            // Days of an older list point at other images now.
             match self.days.as_ref().filter(|d| d.1 == version) {
                 Some((days, _)) => {
                     let n = days.iter().filter(|d| d.0 != "No date").count();
@@ -134,21 +122,19 @@ impl PanView {
                 }
                 None => ui.spinner(),
             };
-            // Still being read: the days shown are those read so far.
             if self.days.is_some() && self.days_rx.is_some() {
                 ui.spinner();
             }
         });
     }
 
-    /// Follows the list from version `old` to `version`, made without the sorted places
-    /// `removed`. The days keep their images at the new places, so a delete does not make the
-    /// view read every file's date again. Days of another version are left alone, and they are
-    /// made again as before.
+    /// Follows the list from version `old` to `version`, made without the sorted places `removed`,
+    /// so that a delete does not make the view read every file's date again. Days of another
+    /// version are left alone.
     pub(crate) fn follow(&mut self, removed: &[usize], old: usize, version: usize) {
         if self.days_rx.is_some() {
-            // A delete while the days are being read lets the reading go on, because in a
-            // large folder it takes minutes. The days it sends are moved through the delete.
+            // The reading goes on, because in a large folder it takes minutes. The days it sends
+            // are moved through the delete.
             if self.removed_while_reading.1 != old {
                 return;
             }
@@ -164,10 +150,8 @@ impl PanView {
         (self.laid_for, self.scroll_to_day) = (None, None);
     }
 
-    /// Lays the rows out again when the number of columns or the cell size differs from the
-    /// one they were laid out for. A thumbnail size or the names under thumbnails can change
-    /// the cell's height while the columns stay, and rows of the old height would then put
-    /// each cell over the next row.
+    /// Lays the rows out again when the number of columns or the cell size changed. A thumbnail
+    /// size or the names under the thumbnails can change the height while the columns stay.
     fn lay_out(&mut self, columns: usize, heading: f32, cell: egui::Vec2) {
         let Some((days, _)) = self.days.as_ref() else {
             return;
@@ -178,8 +162,7 @@ impl PanView {
         }
     }
 
-    /// Takes the days read so far and moves them through the deletes made since the reading
-    /// started. `known` comes with the last days, and it holds the dates the reading knows.
+    /// `known` comes with the last days.
     fn take_days(&mut self, mut days: Vec<Day>, known: Option<KnownDates>) {
         remove_from_days(&mut days, &self.removed_while_reading.0);
         self.months = months(&days);
@@ -199,10 +182,7 @@ impl PanView {
         }
     }
 
-    /// Forgets the date of the file named `name`, because a file operation gave the name
-    /// another file, or none, or changed the file. The next days read it again. Before, a
-    /// Rename Many that swapped names put each file under the date of the one that had its
-    /// name.
+    /// Forgets the date of a name that a file operation gave another file, or changed the file of.
     pub(crate) fn forget_date_of(&mut self, name: &OsStr) {
         match self.days_rx.is_some() {
             true => self.forgotten_while_reading.push(name.to_owned()),
@@ -210,16 +190,14 @@ impl PanView {
         }
     }
 
-    /// Makes the days again, because a file in the list was changed under its name, and its
-    /// date with it. A list that changed makes them again on its own.
+    /// For a file changed under its name, and its date with it. A changed list needs no call.
     pub(crate) fn make_days_again(&mut self) {
         if self.days_rx.is_none() {
             self.days = None;
         }
     }
 
-    /// Drops the days and the dates read, and stops the reading. The dates belong to another
-    /// folder, or are of the other kind (EXIF or file dates), after this.
+    /// The dates are of another folder, or of the other kind (EXIF or file dates), after this.
     pub(crate) fn forget_dates(&mut self) {
         self.days = None;
         self.days_rx.clear();
@@ -236,11 +214,9 @@ impl Drop for PanView {
 }
 
 impl crate::App {
-    /// The pan view (Ctrl+J): the images of the list by day. A click shows one, a double click
-    /// also closes the view.
+    /// A click shows an image, and a double click also closes the view.
     pub(crate) fn pan_view(&mut self, ctx: &egui::Context) {
-        // The thumbnail workers make the cells drawn last frame (a frame late is soon enough);
-        // this frame's are noted as they are drawn.
+        // The thumbnail workers make the cells drawn last frame, which is soon enough.
         let mut view: Vec<_> = (self.list.take_pan_thumbs().into_iter())
             .map(|i| self.path(i))
             .collect();
@@ -276,8 +252,8 @@ impl crate::App {
                     (show, close) = (clicked, double);
                 }
             });
-        // Its cells' thumbnails are let go here too: the file list, which also does it, may be
-        // hidden (Hide File List). Kept are the same as there, so the two never undo each other.
+        // The file list, which also does it, may be hidden. Kept are the same as there, so the two
+        // never undo each other.
         self.trim_thumbs(self.thumbs.list_rows());
         if let Some(i) = show {
             self.show_file(ctx, i);
@@ -287,15 +263,11 @@ impl crate::App {
         }
     }
 
-    /// The Pan view's days made in the background when the list changed, also only its order,
-    /// and taken as they come.
     fn pan_days(&mut self, ctx: &egui::Context, pan: &mut PanView) {
-        // The days again when the list changed, also only its order; only the visible rows are
-        // drawn.
+        // Also when only the list's order changed.
         let stale = (pan.days.as_ref()).is_none_or(|d| d.1 != self.list.version());
-        // Days still being made for a list that changed are stopped, so the new list's start
-        // soon instead of after every old file is read. The reading gives back the dates it
-        // read, and the new list's reading starts from them.
+        // Stopped, so that the new list's days start soon. The reading gives back the dates it
+        // read, and the next one starts from them.
         if pan.days_rx.is_some() && pan.removed_while_reading.1 != self.list.version() {
             pan.stop_reading_days.store(true, Ordering::Relaxed);
         }
@@ -303,8 +275,6 @@ impl crate::App {
         if stale && pan.days_rx.is_none() && !self.list.has_unchecked_entries() {
             self.start_reading_days(ctx, pan);
         }
-        // The days so far, the last ones sent; days for a list that changed meanwhile are taken
-        // as old, and made again.
         let mut gone = false;
         loop {
             match pan.days_rx.next() {
@@ -316,8 +286,7 @@ impl crate::App {
                 }
             }
         }
-        // The thread broke: what it had found stays, or no days for this list, so they are not
-        // made again at once; the user told.
+        // The thread broke. What it had found stays, so that the days are not made again at once.
         if gone {
             if pan.days.as_ref().is_none_or(|d| d.1 != self.list.version()) {
                 pan.days = Some((Vec::new(), self.list.version()));
@@ -327,8 +296,6 @@ impl crate::App {
         }
     }
 
-    /// Starts reading the days of the list as it is now in the background. `pan_days` takes
-    /// them as they come.
     fn start_reading_days(&mut self, ctx: &egui::Context, pan: &mut PanView) {
         let (tx, rx) = mpsc::channel();
         let (dir, files, exif, known) = (
@@ -338,7 +305,6 @@ impl crate::App {
             std::mem::take(&mut pan.known_dates),
         );
         let ctx = ctx.clone();
-        // The days are read from the list as it is now, which no file has left yet.
         pan.removed_while_reading = (Vec::new(), self.list.version());
         let pointer = Working::new(&self.busy);
         pan.stop_reading_days = Arc::default();
@@ -352,8 +318,7 @@ impl crate::App {
         pan.days_rx = Receiving::of(rx);
     }
 
-    /// The timeline: each day's heading and its images in rows of cells, only the rows in view
-    /// drawn. The image clicked, and whether it was a double click (which closes the view).
+    /// Draws the rows in view. Returns the image clicked, and whether it was a double click.
     fn pan_timeline(
         &mut self,
         ui: &mut egui::Ui,
@@ -367,7 +332,7 @@ impl crate::App {
         let Some((days, _)) = pan.days.as_ref() else {
             return (None, false);
         };
-        // The files in the order the view shows them, made only for a Shift+click.
+        // Made only for a Shift+click.
         let order = || days.iter().flat_map(|d| d.1.iter().copied()).collect();
         let mut area = egui::ScrollArea::vertical().auto_shrink(false);
         if let Some(d) = pan.scroll_to_day.take()
@@ -411,9 +376,7 @@ impl crate::App {
                             let at = top + egui::vec2(j as f32 * cell.x, y);
                             let rect = egui::Rect::from_min_size(at, cell);
                             self.list.note_pan_thumb(i);
-                            // A click selects as in the list: Ctrl adds the file, Shift the
-                            // range between in the view's own order, and a plain click shows
-                            // the file alone.
+                            // Shift selects the range in the view's own order.
                             let (r, go_to) = self.file_cell(ui, i, rect, Some(&order));
                             if go_to.is_some() {
                                 show = go_to;
@@ -429,8 +392,8 @@ impl crate::App {
         (show, close)
     }
 
-    /// The calendar of the Pan view: the months with images, a week to a row, each day with its
-    /// first image and how many it has. Only the months in view are drawn. The day clicked.
+    /// Draws the months in view, each day with its first image and how many it has. Returns the day
+    /// clicked.
     pub(crate) fn pan_calendar(
         &mut self,
         ui: &mut egui::Ui,
@@ -501,8 +464,7 @@ impl crate::App {
         picked
     }
 
-    /// One day of the calendar in `rect`: a faint square, or with images the first one, the day
-    /// and how many. The day's index in `days` if it was clicked.
+    /// Returns the day's index in `days` if it was clicked.
     fn calendar_day(
         &mut self,
         ui: &mut egui::Ui,
@@ -545,7 +507,7 @@ impl crate::App {
         }
         self.list.note_pan_thumb(first);
         self.paint_thumb(ui, first, rect.shrink(4.0));
-        // The day and the number of images, on dark so they read on any picture.
+        // On dark, so that they read on any picture.
         let p = ui.painter();
         let dark = egui::Color32::from_black_alpha(170);
         for (text, align, corner) in [
@@ -569,10 +531,9 @@ impl crate::App {
     }
 }
 
-/// The images of `files` in `dir` by day, their dates read on all cores. Only the names that
-/// `known` lacks are read. `found` gets the days so far every half second, and at the end all
-/// of them with the dates known then, so a large folder shows what is read while the rest is.
-/// When `stop` is set, the last call comes with no days.
+/// The images of `files` in `dir` by day. Only the dates that `known` lacks are read. `found` gets
+/// the days so far every half second, and at the end all of them with the dates known then. When
+/// `stop` is set, the last call comes with no days.
 pub fn timeline(
     dir: &Path,
     files: &[OsString],
@@ -582,8 +543,8 @@ pub fn timeline(
     found: impl FnMut(Vec<Day>, Option<KnownDates>),
 ) {
     if uses_exif_dates {
-        // EXIF writes "2024:05:06 07:08:09", which sorts as it is.
-        // A date that is no day (the blank "    :  :  " of a camera that had none) is none.
+        // EXIF writes "2024:05:06 07:08:09", which sorts as it is. The blank "    :  :  " of a
+        // camera that had no date is none.
         let date = |p: &Path| {
             let date = crate::metadata::exif::date(p, false)?;
             parse_date(&date).map(|_| (date, 0))
@@ -613,9 +574,8 @@ pub fn timeline(
     read_days(dir, files, known, stop, found, time, day);
 }
 
-/// Reads `key` of each file that `known` lacks, a few thousand at a time on all cores. It gives
-/// `found` the days of the files known so far every half second, and at the end all of them
-/// with `known`, or no days when `stop` was set.
+/// Reads `key` of each file that `known` lacks, a few thousand at a time on all cores. `found` as
+/// in `timeline`.
 fn read_days(
     dir: &Path,
     files: &[OsString],
@@ -625,7 +585,7 @@ fn read_days(
     key: impl Fn(&Path) -> Option<DateKey> + Sync,
     mut day: impl FnMut(&DateKey) -> String,
 ) {
-    // The first reading reads every name, without a copy of the list.
+    // The first reading needs no copy of the list.
     let missing: Cow<[OsString]> = match known.is_empty() {
         true => Cow::Borrowed(files),
         false => (files.iter())
@@ -649,9 +609,8 @@ fn read_days(
     found(by_day(files, &known, &mut day), Some(known));
 }
 
-/// `f` of the path of every file, in parallel. Each thread reuses one path: Glimt's allocator
-/// has a single arena, so allocating in every thread would make them wait for each other; for
-/// the same reason they are two at most then (small_alloc_threads).
+/// `f` of the path of every file, in parallel. Glimt's allocator has a single arena, so each thread
+/// reuses one path, and they are two at most then (`small_alloc_threads`).
 fn map_files_in_parallel<T: Send>(
     dir: &Path,
     files: &[OsString],
@@ -665,14 +624,13 @@ fn map_files_in_parallel<T: Send>(
             let mut path = dir.to_path_buf();
             let mut out = Vec::with_capacity(part.len());
             for name in part {
-                // Left (the window closed, another folder): nothing more is read for no one.
                 if stop.load(Ordering::Relaxed) {
                     out.push(None);
                     continue;
                 }
                 path.push(name);
-                // A file that breaks its reader has no date: a whole part lost would give the
-                // files after it the dates of others.
+                // A file that breaks its reader has no date. A whole part lost would give the files
+                // after it the dates of others.
                 let found = crate::support::threads::catch_panic(|| f(&path));
                 out.push(found.flatten());
                 path.pop();
@@ -682,8 +640,8 @@ fn map_files_in_parallel<T: Send>(
     )
 }
 
-/// The files of `files` whose date is known, in time order, those without a date last, cut
-/// into days by `day`. A file whose date is not read yet is left out.
+/// The files in time order, those without a date last, cut into days by `day`. A file whose date is
+/// not read yet is left out.
 fn by_day(
     files: &[OsString],
     known: &KnownDates,
@@ -705,9 +663,8 @@ fn by_day(
     days
 }
 
-/// The rows of `days` with `columns` thumbnails to a row, each with its top; and the height of
-/// them all. Made again only when the number of columns or the cell size changes
-/// (`PanView::lay_out`).
+/// The rows of `days` with `columns` thumbnails to a row, each with its top, and the height of them
+/// all.
 pub fn layout(days: &[Day], columns: usize, heading: f32, cell: f32) -> (Vec<(f32, Row)>, f32) {
     let (mut rows, mut y) = (Vec::new(), 0.0);
     for (d, (_, list)) in days.iter().enumerate() {
@@ -721,8 +678,8 @@ pub fn layout(days: &[Day], columns: usize, heading: f32, cell: f32) -> (Vec<(f3
     (rows, y)
 }
 
-/// The year, month and day of a date "2024-05-06" or EXIF's "2024:05:06 07:08:09"; `None` for
-/// one that is no day, such as the 0000:00:00 of a camera with its clock never set.
+/// From "2024-05-06" or EXIF's "2024:05:06 07:08:09". `None` for no day, such as the 0000:00:00 of
+/// a clock never set.
 fn parse_date(date: &str) -> Option<(i32, u32, u32)> {
     let mut parts = date.get(..10)?.split(['-', ':']).map(str::parse::<u32>);
     let (Some(Ok(y)), Some(Ok(m)), Some(Ok(day))) = (parts.next(), parts.next(), parts.next())
@@ -733,7 +690,7 @@ fn parse_date(date: &str) -> Option<(i32, u32, u32)> {
     ok.then_some((y as i32, m, day))
 }
 
-/// The months of `days` that have images, oldest first; "No date" has none.
+/// Oldest first. "No date" has none.
 pub fn months(days: &[Day]) -> Vec<Month> {
     let mut out: Vec<Month> = Vec::new();
     for (d, (date, _)) in days.iter().enumerate() {
@@ -754,7 +711,7 @@ pub fn months(days: &[Day]) -> Vec<Month> {
     out
 }
 
-/// The weekday of a date, Monday 0 to Sunday 6 (Sakamoto's method).
+/// Monday 0 to Sunday 6 (Sakamoto's method).
 fn weekday(y: i32, m: u32, d: u32) -> u32 {
     const T: [i32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
     let y = if m < 3 { y - 1 } else { y };
@@ -762,8 +719,7 @@ fn weekday(y: i32, m: u32, d: u32) -> u32 {
     ((sunday0 + 6) % 7) as u32
 }
 
-/// Removes the sorted places `removed` from the days, moves the images after them to their new
-/// places, and drops a day left empty.
+/// Removes the sorted places `removed`, moves the images after them, and drops a day left empty.
 fn remove_from_days(days: &mut Vec<Day>, removed: &[usize]) {
     for day in days.iter_mut() {
         day.1.retain(|i| removed.binary_search(i).is_err());
@@ -775,8 +731,7 @@ fn remove_from_days(days: &mut Vec<Day>, removed: &[usize]) {
 }
 
 /// Adds the sorted places `removed`, in the list left after the files `gone` were removed, to
-/// `gone`, which holds sorted places in the list before any of them was. Returns the new `gone`,
-/// sorted.
+/// `gone`, which holds places in the list before any of them was.
 fn add_removed(gone: &[usize], removed: &[usize]) -> Vec<usize> {
     let (mut all, mut j) = (gone.to_vec(), 0);
     for &r in removed {
@@ -804,8 +759,7 @@ mod tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
 
-    /// A taller cell with the same number of columns lays the rows out again at the new pitch,
-    /// as names turned on under the thumbnails do.
+    /// A taller cell with the same number of columns lays the rows out again.
     #[test]
     fn the_rows_follow_the_cell_size() {
         let mut pan = PanView::default();
@@ -818,8 +772,7 @@ mod tests {
         assert_eq!(pan.height, 26.0 + 2.0 * 118.0);
     }
 
-    /// A delete keeps the days of the files left, at their new places, and a day left empty
-    /// goes. Days of another version of the list are not touched.
+    /// A delete keeps the days of the files left, at their new places.
     #[test]
     fn the_days_follow_a_delete() {
         let mut pan = PanView::default();
@@ -834,8 +787,7 @@ mod tests {
         assert_eq!(pan.days.as_ref().map(|d| d.1), Some(6));
     }
 
-    /// A delete while the days are still being read keeps the reading going, and the days it
-    /// sends afterwards come at the new places, through every delete made meanwhile.
+    /// The days sent after a delete come at the new places, through every delete made meanwhile.
     #[test]
     fn the_days_being_read_follow_a_delete() {
         let mut pan = PanView::default();
@@ -845,8 +797,8 @@ mod tests {
         pan.follow(&[2], 5, 6);
         pan.follow(&[2], 6, 7);
         assert_eq!(pan.days, Some((vec![], 7)));
-        // Places 0 and 2 of the list left are 0 and 4 of the list read, before and after the
-        // two deleted first.
+        // Places 0 and 2 of the list left are 0 and 4 of the list read, before and after the two
+        // deleted first.
         pan.follow(&[0, 2], 7, 8);
         assert_eq!(pan.removed_while_reading, (vec![0, 2, 3, 4], 8));
         let read = vec![
@@ -865,11 +817,8 @@ mod tests {
         assert_eq!(pan.removed_while_reading.1, 8);
     }
 
-    /// A Shift+click in the timeline selects the cells between in the view's own order, the
-    /// days, never the files between in the list's order. A right-click there leaves the
-    /// selection as it is, as the view has no menu of the selection. Before, the list sorted by
-    /// name a, b, c with the days b, c, a gave a, b and c for a Shift+click on c from a, and a
-    /// right-click on b made it the only file selected.
+    /// A Shift+click selects the cells between in the view's own order, not the list's, and a
+    /// right-click leaves the selection as it is.
     #[test]
     fn a_shift_click_in_the_timeline_takes_the_views_order() {
         let dir = crate::support::test_support::temp_dir();
@@ -885,7 +834,7 @@ mod tests {
         ];
         pan.days = Some((days, app.list.version()));
         let cell = app.cell();
-        // A frame of the timeline with `events`, which returns where the timeline starts.
+        // Returns where the timeline starts.
         let mut frame = |app: &mut crate::App, mut events: Vec<egui::Event>, shift: bool| {
             let modifiers = egui::Modifiers {
                 shift,
@@ -921,7 +870,7 @@ mod tests {
             frame(app, vec![press(true)], shift);
             frame(app, vec![press(false)], shift);
         };
-        // From the shown a, the third day, Shift+click c, the second day.
+        // From the shown a, the third day, to c, the second day.
         click(&mut app, at(1.0), egui::PointerButton::Primary, true);
         let selected: Vec<usize> = app.list.selected().iter().copied().collect();
         assert_eq!(selected, [0, 2]);
@@ -930,8 +879,7 @@ mod tests {
         assert_eq!(selected, [0, 2]);
     }
 
-    /// A delete in the window keeps Pan view's days for the new list, so they are not read
-    /// again for every file.
+    /// A delete in the window does not read every file's date again.
     #[test]
     fn a_delete_keeps_the_days() {
         let dir = crate::support::test_support::temp_dir();
@@ -948,14 +896,12 @@ mod tests {
         assert_eq!(pan.days, Some((days, app.list.version())));
     }
 
-    /// Stopped, nothing more is read: every file after gets no value.
     #[test]
     fn each_stops_when_told() {
         let files: Vec<OsString> = (0..4).map(|i| i.to_string().into()).collect();
         let stop = AtomicBool::new(false);
         let count = AtomicUsize::new(0);
         let got = map_files_in_parallel(Path::new("/"), &files, &stop, |_| {
-            // The first file read sets the flag: the rest are left.
             stop.store(true, Ordering::Relaxed);
             Some(count.fetch_add(1, Ordering::Relaxed))
         });
@@ -966,7 +912,7 @@ mod tests {
         );
     }
 
-    /// A file whose reader panics gets no value; the others keep their own.
+    /// A file whose reader panics gets no value, and the others keep their own.
     #[test]
     fn each_keeps_places_past_a_panic() {
         let files: Vec<OsString> = (0..9).map(|i| i.to_string().into()).collect();
@@ -1000,7 +946,7 @@ mod tests {
         timeline(&dir, &names, false, KnownDates::new(), &stop, |d, known| {
             sent.push((d, known.is_some()))
         });
-        // One call with them all; an empty list gets its call too, so the view never waits.
+        // An empty list gets its call too, so the view never waits.
         assert_eq!(sent.len(), 1);
         let (days, done) = sent.pop().unwrap();
         assert!(done);
@@ -1009,7 +955,7 @@ mod tests {
             empty.push((d, known.is_some()))
         });
         assert_eq!(empty, [(Vec::new(), true)]);
-        // b is years older; a and c on one day, in time order; the missing file last.
+        // b is years older. a and c are on one day, in time order. The missing file is last.
         let lists: Vec<&[usize]> = days.iter().map(|d| d.1.as_slice()).collect();
         assert_eq!(lists, [&[1][..], &[0, 2], &[3]]);
         assert_eq!(days[2].0, "No date");
@@ -1019,8 +965,7 @@ mod tests {
         assert_eq!(height, 3.0 * 20.0 + 4.0 * 100.0);
     }
 
-    /// A list that changed reads only the names new to it, and the days still have every file.
-    /// Before, a rename in a folder of 500,000 files read every file's date again.
+    /// A list that changed reads only the names new to it.
     #[test]
     fn a_rename_reads_only_the_new_name() {
         let names = |n: &[&str]| n.iter().map(OsString::from).collect::<Vec<_>>();
@@ -1064,8 +1009,7 @@ mod tests {
         assert!(known.is_some_and(|k| k.contains_key(&OsString::from("x"))));
     }
 
-    /// The Pan view hands the dates it read to the next reading when the list changes, so a
-    /// rename in the window reads one file, and another folder starts without them.
+    /// The dates read follow a changed list, and another folder starts without them.
     #[test]
     fn the_dates_read_follow_the_list() {
         let dir = crate::support::test_support::temp_dir();
@@ -1089,16 +1033,14 @@ mod tests {
         assert_eq!(pan.known_dates.len(), 3);
         app.rename_in_list(&ctx, vec![(0, "x.png".into())]);
         read(&mut app, &mut pan);
-        // The old name is kept with the new one: the dates were carried, not read anew.
+        // The old name is kept with the new one, so the dates were carried, not read anew.
         assert_eq!(pan.known_dates.len(), 4);
         app.pan_view = Some(pan);
         app.forget_old_list(&ctx);
         assert!(app.pan_view.as_ref().unwrap().known_dates.is_empty());
     }
 
-    /// A name that a file operation touched loses its date, also while the dates are read, and
-    /// a file changed under its name gets its new day. F5 forgets every date. Before, a file
-    /// renamed onto another's name, or saved turned, kept the date the name had.
+    /// A name that a file operation touched loses its date, also while the dates are read.
     #[test]
     fn a_file_operation_forgets_the_dates_of_its_names() {
         let dir = crate::support::test_support::temp_dir();
@@ -1135,8 +1077,7 @@ mod tests {
         // a.png renamed to x.png while the dates are being read.
         let mut reading = app.pan_view.take().unwrap();
         reading.forget_dates();
-        // Started without taking its answer, which `pan_days` would take at once when the
-        // reading was quick, and the rename would then not come while the dates are read.
+        // Without taking its answer, which `pan_days` would do at once when the reading was quick.
         app.start_reading_days(&ctx, &mut reading);
         assert!(reading.days_rx.is_some());
         app.pan_view = Some(reading);
@@ -1157,7 +1098,6 @@ mod tests {
         assert!(pan(&app).known_dates.is_empty());
     }
 
-    /// Days in either form; the blank date and the never set clock are none.
     #[test]
     fn reads_days() {
         assert_eq!(parse_date("2024:05:06 07:08:09"), Some((2024, 5, 6)));
@@ -1167,7 +1107,6 @@ mod tests {
         assert_eq!(parse_date("No date"), None);
     }
 
-    /// Months with their weekdays and leap years; days in two months, and one without a date.
     #[test]
     fn makes_months() {
         let day = |s: &str| (s.to_owned(), vec![0]);

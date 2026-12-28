@@ -12,10 +12,9 @@ use eframe::egui;
 use std::path::Path;
 use std::path::PathBuf;
 
-/// The part being chosen of the image `path`, as fractions (0–1) of the image as shown, turned;
-/// `None` until a drag. Held by its path and with the copy as it was shown (`copy_as`), not by a
-/// place in the list: a list read again, or a file deleted before it, would make that place
-/// another image's. Another image, turn or page shown ends it.
+/// The part being chosen of the image `path`, as fractions (0–1) of the image as shown, `None`
+/// until a drag. Held by path, not by a place in the list, which another image can take. Another
+/// image, turn or page shown ends it.
 pub struct Crop {
     path: PathBuf,
     copy_as: crate::images::save::CopyAs,
@@ -24,21 +23,18 @@ pub struct Crop {
 }
 
 impl crate::App {
-    /// Whether `crop` is still of what is shown: the image area shows the image and not the
-    /// grid, the same file, and shown the same in every way a copy takes from the view (turns,
-    /// Auto Rotate, the page …), compared whole so a way added later cannot be left out of the
-    /// check, as Auto Rotate first was. A part behind the grid is never saved, whatever way the
-    /// grid came back.
+    /// Whether `crop` is still of what is shown: the image and not the grid, the same file, shown
+    /// the same way. The way is compared whole (`copy_as`), so that one added later cannot be left
+    /// out.
     fn crop_shown(&self, crop: &Crop) -> bool {
         !self.panel.is_area_grid_shown()
             && self.is_file(self.list.shown(), &crop.path)
             && self.shown_copy() == crop.copy_as
     }
 
-    /// Edit → Crop: choose a part of the shown image. Not for a video, nor before the image
-    /// is decoded.
+    /// Not for a video, nor before the image is decoded.
     pub(crate) fn start_crop(&mut self) {
-        // The part is chosen over the image, so a crop from the grid in the image area opens it.
+        // The part is chosen over the image.
         self.panel.open_from_grid();
         let shown = self.list.shown();
         #[cfg(feature = "video")]
@@ -56,8 +52,7 @@ impl crate::App {
         }
     }
 
-    /// Over the shown image at `bounds` on screen, `pixels` large as shown: a drag chooses the
-    /// part, drawn with the rest darkened, its size in pixels, and a bar to save or cancel.
+    /// A drag chooses the part, over the image at `bounds` on screen, `pixels` large as shown.
     pub(crate) fn crop_input(
         &mut self,
         ctx: &egui::Context,
@@ -144,8 +139,7 @@ impl crate::App {
         }
     }
 
-    /// Save the part chosen as a new file beside the image, in the background; the folder is
-    /// read again to show it.
+    /// Saves the part as a new file beside the image, in the background.
     pub(crate) fn save_crop(&mut self, ctx: &egui::Context) {
         let Some(crop) = self.viewing.take_crop().filter(|c| self.crop_shown(c)) else {
             return;
@@ -174,8 +168,8 @@ impl crate::App {
             });
             Some(match saved {
                 Ok((new, sidecar_failed)) => {
-                    // The copy gets the marks and stars of the original, as it got its
-                    // sidecar, unless it was stripped.
+                    // The copy gets the marks and stars of the original, as it got its sidecar,
+                    // unless it was stripped.
                     let _ = report_tx.send(OperationReport {
                         read_again: crate::model::listing_thread::ListingReads::Whole,
                         moved: FilesMoved::ByTheJob(
@@ -197,8 +191,8 @@ impl crate::App {
     }
 }
 
-/// `part` (fractions of the image) in whole pixels of an image `pixels` large: x, y, width,
-/// height, at least one pixel, within the image.
+/// `part` (fractions of the image) as x, y, width and height in whole pixels, at least one, within
+/// the image.
 fn part_pixels(part: egui::Rect, [w, h]: [usize; 2]) -> [u32; 4] {
     let (w, h) = (w as f32, h as f32);
     let x = (part.left() * w).round().clamp(0.0, w - 1.0);
@@ -212,8 +206,7 @@ fn part_pixels(part: egui::Rect, [w, h]: [usize; 2]) -> [u32; 4] {
 mod tests {
     use eframe::egui;
 
-    /// Enter saves the part being chosen, but not while a text field has the focus, because
-    /// the Enter then belongs to the field.
+    /// Enter in a text field belongs to the field.
     #[test]
     fn enter_in_a_text_field_does_not_save_the_crop() {
         let dir = crate::support::test_support::temp_dir();
@@ -225,7 +218,7 @@ mod tests {
             part: None,
         };
         app.viewing.start_crop(crop);
-        // Enter is pressed and let go in one frame, so the next press is not a repeat.
+        // Pressed and let go in one frame, so the next press is not a repeat.
         let enter = |app: &mut crate::App, typing: bool| {
             let event = |pressed| egui::Event::Key {
                 key: egui::Key::Enter,
@@ -254,8 +247,7 @@ mod tests {
         assert!(!app.viewing.is_cropping());
     }
 
-    /// G for the grid in the image area ends a crop, so the Enter that opens an image from the
-    /// grid never saves a part chosen before. Crop chosen in the grid opens the image.
+    /// The Enter that opens an image from the grid never saves a part chosen before.
     #[test]
     fn the_grid_ends_a_crop() {
         let dir = crate::support::test_support::temp_dir();
@@ -269,13 +261,12 @@ mod tests {
         app.viewing.start_crop(crop);
         app.run(&ctx, crate::ui::actions::Action::ImageAreaGrid);
         assert!(!app.viewing.is_cropping());
-        // And Crop chosen in the grid opens the image, where the part is chosen.
+        // Crop chosen in the grid opens the image.
         app.start_crop();
         assert!(app.panel.is_area_grid_on() && !app.panel.is_area_grid_shown());
     }
 
-    /// Esc (or Q) back to the grid from an image opened from it ends a crop of that image.
-    /// Before, the crop stayed behind the grid, and the next Enter there saved the part.
+    /// Esc (or Q) back to the grid ends a crop, so that the next Enter there does not save it.
     #[test]
     fn going_back_to_the_grid_ends_a_crop() {
         let dir = crate::support::test_support::temp_dir();
@@ -293,8 +284,7 @@ mod tests {
         assert!(app.panel.is_area_grid_shown() && !app.viewing.is_cropping());
     }
 
-    /// A crop is of what is shown only while the image area shows its image. Behind the grid
-    /// it is not, however the grid came back, so its part is never saved from there.
+    /// A part behind the grid is never saved, however the grid came back.
     #[test]
     fn a_crop_behind_the_grid_is_not_shown() {
         let dir = crate::support::test_support::temp_dir();
@@ -311,7 +301,6 @@ mod tests {
         assert!(!app.crop_shown(&crop));
     }
 
-    /// A part in whole pixels, inside the image and never empty.
     #[test]
     fn rounds_the_part_to_pixels() {
         let r =
@@ -330,7 +319,6 @@ mod tests {
         );
     }
 
-    /// A crop's copy gets the stars of the original, as its sidecar does.
     #[cfg(feature = "marks")]
     #[test]
     fn a_crop_gets_the_stars_of_its_image() {
@@ -361,7 +349,6 @@ mod tests {
             .get(&new)
             .1
             == 4));
-        // Copied, not moved: the original keeps its stars.
         assert_eq!(app.marks.get(&a).1, 4);
     }
 }

@@ -1,5 +1,5 @@
-//! File → Save As: the shown image saved again, smaller or in another format, through the file
-//! dialog; never over the image itself.
+//! File → Save As: the shown image saved again, smaller or in another format, never over the image
+//! itself.
 
 #[cfg(feature = "video")]
 use crate::files::external::is_video;
@@ -21,7 +21,7 @@ use eframe::egui;
 use std::path::Path;
 use std::path::PathBuf;
 
-/// What the Save As dialog asks; kept from one use to the next while Glimt runs.
+/// Kept from one use to the next while Glimt runs.
 #[derive(Clone, Copy)]
 pub struct SaveAsChoices {
     /// `None`: as the original.
@@ -48,7 +48,7 @@ impl Default for SaveAsChoices {
 }
 
 impl SaveAsChoices {
-    /// The longest side asked for, if smaller than the image's `long` side.
+    /// `None` when it is not smaller than the image's `long` side.
     fn long_side(&self, long: usize) -> Option<u32> {
         let side = match self.size_mode {
             1 => self.longest_side,
@@ -59,28 +59,24 @@ impl SaveAsChoices {
     }
 }
 
-/// The dialog open, for the image `path` as shown (`copy_as`), `original_size` pixels large.
+/// The dialog open, for the image `path`, `original_size` pixels large.
 pub struct SaveAs {
     path: PathBuf,
-    /// The image shown, with its fingerprint taken while the dialog and the chooser are open.
     picked: PickedFiles,
     copy_as: CopyAs,
     original_size: [usize; 2],
     choice: SaveAsChoices,
-    /// The format the image is saved in "as the original", or `None` until it is looked up.
+    /// `None` until it is looked up.
     original_format: Option<Format>,
-    /// The look-up of `original_format`, in the background, because a WebP file is read for it,
-    /// and the image may be on a share that stopped answering. Save… waits for it, so it keeps
-    /// the busy pointer until the dialog has taken its answer.
+    /// In the background, because a WebP file is read for it, and the image may be on a share that
+    /// stopped answering. Save… waits for it, so it keeps the busy pointer.
     original_format_answer: Receiving<(Format, Working)>,
-    /// Whether Save… was clicked. A click while `original_format` is still looked up waits
-    /// here for the answer, so it is not forgotten.
+    /// A click while `original_format` is still looked up waits here for the answer.
     is_save_asked: bool,
 }
 
 impl SaveAs {
-    /// Notes a click on Save… (`clicked`). Returns the format to save in once Save… was clicked
-    /// and the format is known, and `None` until then.
+    /// Notes a click on Save…. Returns the format once Save… was clicked and the format is known.
     fn format_once_asked(&mut self, clicked: bool) -> Option<Format> {
         self.is_save_asked |= clicked;
         (self.choice.format.or(self.original_format)).filter(|_| self.is_save_asked)
@@ -88,7 +84,6 @@ impl SaveAs {
 }
 
 impl crate::App {
-    /// File → Save As (Ctrl+Shift+S): the dialog for the shown image.
     pub(crate) fn start_save_as(&mut self, ctx: &egui::Context) {
         let shown = self.list.shown();
         #[cfg(feature = "video")]
@@ -107,7 +102,7 @@ impl crate::App {
             [w, h]
         };
         let mut choice = self.save_as_choices;
-        // The quality starts at the one in Preferences for its format, as soon as it is known.
+        // As soon as the format is known.
         if let Some(format) = choice.format {
             choice.quality = self.quality_in_preferences(format);
         }
@@ -128,7 +123,6 @@ impl crate::App {
         });
     }
 
-    /// Returns the quality that Preferences gives for saving in `format`.
     fn quality_in_preferences(&self, format: Format) -> u8 {
         match format {
             Format::WebPLossy => self.config.webp_quality,
@@ -136,11 +130,9 @@ impl crate::App {
         }
     }
 
-    /// The shown image as a copy saves it: turned as it is shown (by hand, and by its EXIF with
-    /// Auto Rotate), the page shown, at the qualities in Preferences; whole, in its own format,
-    /// with its metadata. Crop and Save As start from it, so neither can leave out a part of how
-    /// the image is shown, as the page was. It carries the fingerprint of the file the picture
-    /// was decoded from, so that every copy is made of that file and of no other.
+    /// The shown image as a copy saves it: turned as shown, the page shown, whole. Crop and Save As
+    /// start from it, so neither can leave out a part of how the image is shown. It carries the
+    /// fingerprint of the file the picture was decoded from, so that a copy is made of no other.
     pub(crate) fn shown_copy(&self) -> CopyAs {
         let (turns, mirrored) = self.viewing.turn();
         CopyAs {
@@ -158,7 +150,6 @@ impl crate::App {
         }
     }
 
-    /// The Save As dialog: format, size, quality and metadata; Save… asks where.
     pub(crate) fn save_as_dialog(&mut self, ctx: &egui::Context) {
         let Some(mut dialog) = self.save_as.take() else {
             return;
@@ -215,10 +206,9 @@ impl crate::App {
         }
     }
 
-    /// Save As's file chosen, `to`, with the fingerprint of the file there when it was picked:
-    /// the copy of the image `picked` saved there in the background, the folder read again. An
-    /// image that is no longer the one picked is not saved, nor is a file at `to` that is no
-    /// longer the one the chooser let it replace written over.
+    /// Saves the copy at `to` in the background. An image that is no longer the one picked is not
+    /// saved, nor is a file at `to` that is no longer the one the chooser let it replace written
+    /// over.
     pub(crate) fn save_as_to(
         &mut self,
         ctx: &egui::Context,
@@ -241,9 +231,8 @@ impl crate::App {
                 });
             Some(match saved {
                 Ok((new, sidecar_failed)) => {
-                    // Saved over a file the dialog let it replace, maybe one in the list. The
-                    // copy gets the marks and stars of the original, as it got its sidecar,
-                    // unless it was stripped.
+                    // Maybe over a file in the list. The copy gets the marks and stars of the
+                    // original, as it got its sidecar, unless it was stripped.
                     let _ = report_tx.send(OperationReport {
                         read_again: crate::model::listing_thread::ListingReads::Whole,
                         overwritten: vec![new.clone()],
@@ -266,7 +255,6 @@ impl crate::App {
     }
 }
 
-/// Save As's format, size and quality, in a grid.
 fn save_as_fields(ui: &mut egui::Ui, dialog: &mut SaveAs) {
     // "…" while the original's format is still looked up.
     let original_format = dialog.original_format;
@@ -337,7 +325,6 @@ fn save_as_fields(ui: &mut egui::Ui, dialog: &mut SaveAs) {
         });
 }
 
-/// A format's name in Save As.
 fn format_name(f: Format) -> ShownText {
     match f {
         Format::Jpeg => ShownText::untranslated("JPEG"),
@@ -349,10 +336,8 @@ fn format_name(f: Format) -> ShownText {
 
 #[cfg(test)]
 mod tests {
-    /// The copy of the image as shown carries the fingerprint of the file the shown picture was
-    /// decoded from, so that Crop, Copy Image, Save As and the frames refuse a file that has
-    /// taken its name since. Before, nothing checked this wiring: with no fingerprint, every
-    /// copy was made of whatever file had the name.
+    /// The copy carries the fingerprint of the file shown, so that one that took its name is
+    /// refused.
     #[test]
     fn the_shown_copy_is_made_only_of_the_file_shown() {
         use crate::support::test_support::{app_on, contract_folder, run_background_until};
@@ -364,15 +349,13 @@ mod tests {
         assert!(run_background_until(&mut app, &ctx, decoded));
         let path = app.path(shown);
         assert!(crate::images::save::shown_image(&path, &app.shown_copy()).is_ok());
-        // Another picture takes the name of the one shown.
         let other = dir.join("other.png");
         image::RgbImage::new(6, 3).save(&other).unwrap();
         std::fs::rename(&other, &path).unwrap();
         assert!(crate::images::save::shown_image(&path, &app.shown_copy()).is_err());
     }
 
-    /// A click on Save… while the original's format is still looked up (a share that answers
-    /// slowly) is kept, and saves once the answer comes. It was forgotten without a word.
+    /// A click on Save… while the format is still looked up is kept.
     #[test]
     fn save_waits_for_the_original_format() {
         use crate::support::test_support::{app_on, contract_folder, run_background_until};
@@ -394,8 +377,8 @@ mod tests {
         );
     }
 
-    /// Save As does not save a copy of a photo that took the name of the image shown while its
-    /// dialog and the chooser were open, and tells why.
+    /// Save As does not save a photo that took the name of the image shown meanwhile, and tells
+    /// why.
     #[test]
     fn saves_only_the_image_picked() {
         use crate::support::test_support::{app_on, contract_folder, run_background_until};
@@ -415,9 +398,8 @@ mod tests {
         assert!(told.contains("changed"), "{told}");
     }
 
-    /// The look-up of the image's format for Save As keeps the busy pointer until the dialog
-    /// has taken its answer, as Save… waits for it. Before, it had none, so `--remote … --wait`
-    /// could answer while it still ran.
+    /// The look-up keeps the busy pointer until its answer is taken, so that `--remote … --wait`
+    /// does not answer while it runs.
     #[test]
     fn the_format_look_up_keeps_the_busy_pointer() {
         use crate::support::test_support::{app_on, contract_folder, run_background_until};

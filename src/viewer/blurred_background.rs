@@ -1,16 +1,16 @@
-//! A blurred, dark copy of the image behind it, in place of the background colour (the setting
-//! `blurred_background`). The copy is some 64 pixels wide, made beside the histogram in the
-//! decode worker, and the graphics card stretches it.
+//! A blurred, dark copy of the image behind it, in place of the background colour
+//! (`blurred_background`). It is made small in the decode worker, and the graphics card stretches
+//! it.
 
 use crate::viewer::view::paint_turned;
 use eframe::egui;
 
-/// The longest side of the copy, in pixels.
+/// In pixels.
 const LONGEST: usize = 64;
-/// How bright the copy is drawn, of 255: a quarter, so that the image stands out from it.
+/// Of 255. At a quarter the image stands out from it.
 const BRIGHTNESS: u8 = 64;
 
-/// The copy of an image drawn behind it, the image's size and how the view turns it.
+/// The copy of an image, the image's size and how the view turns it.
 #[derive(Clone)]
 struct Backdrop {
     texture: egui::TextureHandle,
@@ -19,7 +19,7 @@ struct Backdrop {
 }
 
 impl Backdrop {
-    /// Draws it over the whole of `area`, cut at the sides, as opaque as `opacity`.
+    /// Draws it over the whole of `area`, cut at the sides.
     fn paint(&self, ui: &egui::Ui, area: egui::Rect, opacity: f32) {
         let size = egui::vec2(self.size[0] as f32, self.size[1] as f32);
         let turned = if self.turn.0 % 2 == 1 {
@@ -42,8 +42,7 @@ pub(crate) struct Backdrops {
 }
 
 impl Backdrops {
-    /// Makes `now` the copy drawn, `None` for an image that has none. Another image's copy
-    /// becomes the one before.
+    /// Makes `now` the copy drawn, `None` for an image that has none.
     fn show(&mut self, now: Option<Backdrop>) {
         let id = |b: &Option<Backdrop>| b.as_ref().map(|b| b.texture.id());
         if id(&self.now) != id(&now) {
@@ -52,7 +51,7 @@ impl Backdrops {
         self.now = now;
     }
 
-    /// Draws the copy over `area`, `fade` of the way (0 to 1) from the one before.
+    /// Draws the copy, `fade` of the way (0 to 1) from the one before.
     fn paint(&self, ui: &egui::Ui, area: egui::Rect, fade: Option<f32>) {
         if let (Some(t), Some(before)) = (fade, &self.before) {
             // With no copy to cover it, the one before goes as its image does (`paint_shown`).
@@ -70,11 +69,9 @@ impl Backdrops {
 }
 
 impl crate::App {
-    /// Draws the blurred copy of the shown image over `area`, before the image is drawn. The
-    /// background colour stays with the setting off, with `several` images on screen, and for
-    /// an image that is transparent, which the copy would shine through. While the shown image
-    /// is decoded the copy before stays, as long as something stands in for the image, its
-    /// thumbnail or the image before (`placeholder`).
+    /// Draws the copy before the image is drawn. The background colour stays with `several` images
+    /// on screen, and for a transparent image, which the copy would shine through. During a decode
+    /// the copy before stays as long as something stands in for the image (`placeholder`).
     pub(super) fn paint_blurred_background(
         &mut self,
         ui: &mut egui::Ui,
@@ -109,8 +106,8 @@ impl crate::App {
     }
 }
 
-/// Returns a small, blurred copy of `img`. It looks at no more than 8×8 pixels for each of its
-/// own, so a large image takes no longer than a small one.
+/// It looks at no more than 8×8 pixels for each of its own, so a large image takes no longer than a
+/// small one.
 pub(crate) fn small_blurred(img: &egui::ColorImage) -> egui::ColorImage {
     let [w, h] = img.resolution();
     let longest = w.max(h).max(1);
@@ -168,8 +165,7 @@ mod tests {
 
     const AREA: Rect = Rect::from_min_max(pos2(0.0, 0.0), pos2(800.0, 600.0));
 
-    /// The copy is small, keeps the image's shape and its colours in their places, and an image
-    /// of one pixel, or a line, has one too.
+    /// Also an image of one pixel, or a line, has a copy.
     #[test]
     fn the_copy_is_small_and_keeps_the_colours_in_place() {
         let half = |x: usize| if x < 600 { Color32::RED } else { Color32::BLUE };
@@ -192,7 +188,7 @@ mod tests {
         }
     }
 
-    /// The rectangle of texture `id` in what `add` draws in 800×600 points, and its opacity.
+    /// The rectangle of texture `id` in what `add` draws, and its opacity.
     fn drawn(
         ctx: &egui::Context,
         id: TextureId,
@@ -212,9 +208,8 @@ mod tests {
         })
     }
 
-    /// With the setting on, the copy covers the area behind the one image shown, and stays
-    /// until another image is decoded. None is drawn with the setting off, with several panes,
-    /// behind a transparent image, or behind a video that has no frame yet.
+    /// No copy with several panes, behind a transparent image, or behind a video that has no frame
+    /// yet. It stays during a decode.
     #[test]
     fn the_copy_covers_the_area_of_one_opaque_image() {
         let dir = temp_dir();
@@ -234,7 +229,7 @@ mod tests {
         let first = copy_of(&app, 0);
         assert_eq!(drawn(&mut app, first), None, "off by default");
         app.config.blurred_background = true;
-        // It is no larger than it takes to cover the area, also when it is turned.
+        // No larger than it takes to cover the area, also when it is turned.
         for (turns, shorter_side) in [(0, 800.0), (1, 600.0)] {
             let at = drawn(&mut app, first).unwrap();
             assert!(at.expand(0.1).contains_rect(AREA), "{turns} turns: {at}");
@@ -260,8 +255,7 @@ mod tests {
         assert_eq!(drawn(&mut app, transparent), None, "a transparent image");
     }
 
-    /// In a fade the new copy comes over the one before, which goes by itself when the new
-    /// image has none.
+    /// The copy before goes by itself when the new image has none.
     #[test]
     fn a_fade_goes_from_the_copy_before() {
         let ctx = egui::Context::default();
