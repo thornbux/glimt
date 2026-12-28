@@ -527,6 +527,7 @@ mod tests {
     use FileIs::{AtNewName, Back};
     use StepFailed::{MayHaveBeenDone, SurelyNot};
     use Transfer::{Copy, Move};
+    use std::io;
 
     /// Each row: a sidecar that is a link or not, its photo copied or moved, how the sidecar's step
     /// failed, and then its step and what is done after the failure. Risk: a sidecar left at its
@@ -561,7 +562,7 @@ mod tests {
     fn what_is_done_after_a_sidecar_could_not_follow() {
         use SidecarAfter::{FinishedToward, Stays};
         let stays = |is_beside| Stays { is_beside };
-        let error = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        let error = io::Error::from(io::ErrorKind::PermissionDenied);
         let (refused, in_doubt) = (WayBack::Refused(&error), WayBack::MayHaveBeenDone(&error));
         type Row<'a> = (
             Transfer,
@@ -661,7 +662,7 @@ mod tests {
         let (file, to) = (Path::new("/o/a.jpg"), Path::new("/n/a.jpg"));
         let (side, at) = (Path::new("/o/s.xmp"), Path::new("/n/s.xmp"));
         let (followed_side, followed_at) = (Path::new("/o/f.xmp"), Path::new("/n/f.xmp"));
-        let error = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        let error = io::Error::from(io::ErrorKind::PermissionDenied);
         let names = |text: &ShownText, path: &Path| text.contains(&*escaped_name(path));
         let way_backs = [
             WayBack::Went,
@@ -792,7 +793,7 @@ mod tests {
         use InTheUndo::{Dropped, Kept, MovedBack};
         use PhotoOutcome::{AtNewName as PutThere, Broke, WentBack};
         let (at_move, now) = ((Some((1, 2)), 5, (6, 0)), (Some((1, 2)), 5, (7, 0)));
-        let error = || std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        let error = || io::Error::from(io::ErrorKind::PermissionDenied);
         let told = || vec![ShownText::from("a sidecar left behind")];
         let stayed = PhotoOutcome::Stayed;
         let (from, to) = (Path::new("/o/a.jpg"), Path::new("/n/a.jpg"));

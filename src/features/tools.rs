@@ -490,14 +490,17 @@ pub fn filled_in(word: &CommandWord, file_codes: &[&str], file: &Path) -> std::f
 
 #[cfg(test)]
 mod tests {
+    use crate::files::external;
+    use crate::support::test_support::{broken, temp_dir};
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::time::{Duration, Instant};
+
     #[test]
     fn survives_broken_desktop_files() {
         let seed = b"[Desktop Entry]\nName=Stamp\nExec=stamp %f \"a b\" %%\nType=Application\n";
-        for bytes in crate::support::test_support::broken(seed) {
-            super::parse(
-                &String::from_utf8_lossy(&bytes),
-                std::path::Path::new("/tmp"),
-            );
+        for bytes in broken(seed) {
+            super::parse(&String::from_utf8_lossy(&bytes), Path::new("/tmp"));
         }
     }
 
@@ -528,7 +531,7 @@ mod tests {
     #[test]
     fn survives_broken_globs() {
         let seed = b"# comment\n50:image/jpeg:*.jpg\n50:image/x-canon-cr2:*.cr2:cs\n10:a/b:*.x\n";
-        for bytes in crate::support::test_support::broken(seed) {
+        for bytes in broken(seed) {
             super::globs(&String::from_utf8_lossy(&bytes));
         }
     }
@@ -550,9 +553,9 @@ mod tests {
         assert_eq!(types.len(), 5);
         // Spaces around the types are not part of them.
         let spaced = "[Desktop Entry]\nName=S\nExec=s\nMimeType=image/png; image/jpeg ;\n";
-        let spaced = super::parse(spaced, std::path::Path::new("/tmp")).unwrap();
+        let spaced = super::parse(spaced, Path::new("/tmp")).unwrap();
         assert_eq!(spaced.types, ["image/png", "image/jpeg"]);
-        let dir = std::path::Path::new("/tmp");
+        let dir = Path::new("/tmp");
         let raw = super::parse(
             "[Desktop Entry]\nName=R\nExec=r\nMimeType=image/x-canon-cr2;\n",
             dir,
@@ -560,27 +563,24 @@ mod tests {
         let raw = raw.unwrap();
         assert_eq!(raw.types, ["image/x-canon-cr2"]);
         let any = super::parse("[Desktop Entry]\nName=A\nExec=a\n", dir).unwrap();
-        assert!(any.accepts(std::path::Path::new("/x/notes.weird")));
+        assert!(any.accepts(Path::new("/x/notes.weird")));
         let images = super::parse("[Desktop Entry]\nName=I\nExec=i\nMimeType=image/*\n", dir);
         let images = images.unwrap();
         // The database of this computer: a JPEG is an image everywhere it is installed, and no type
         // is known for a made-up extension.
         if super::mime_types().contains_key("jpg") {
-            assert!(images.accepts(std::path::Path::new("/x/a.JPG")));
-            assert!(!raw.accepts(std::path::Path::new("/x/a.jpg")));
+            assert!(images.accepts(Path::new("/x/a.JPG")));
+            assert!(!raw.accepts(Path::new("/x/a.jpg")));
         }
-        assert!(!images.accepts(std::path::Path::new("/x/a.no-such-type")));
-        assert!(!images.accepts(std::path::Path::new("/x/no-extension")));
+        assert!(!images.accepts(Path::new("/x/a.no-such-type")));
+        assert!(!images.accepts(Path::new("/x/no-extension")));
     }
 
     /// The files where %F stands, %% as a %, other field codes left out.
     #[test]
     fn builds_the_command_line() {
         let words = super::command_words("printf %% %i 100%% %F");
-        let files = [
-            std::path::PathBuf::from("/a.jpg"),
-            std::path::PathBuf::from("/b c.jpg"),
-        ];
+        let files = [PathBuf::from("/a.jpg"), PathBuf::from("/b c.jpg")];
         let args = super::arguments(&words, &files);
         assert_eq!(args, ["printf", "%", "100%", "/a.jpg", "/b c.jpg"]);
     }
@@ -609,11 +609,11 @@ mod tests {
     /// is moved.
     #[test]
     fn old_folders_and_headers_are_told() {
-        let dir = crate::support::test_support::temp_dir();
-        std::fs::create_dir_all(dir.join("plugins")).unwrap();
-        std::fs::create_dir_all(dir.join("decoders")).unwrap();
-        std::fs::write(dir.join("plugins/notes.txt"), "not a desktop file").unwrap();
-        std::fs::write(dir.join("decoders/jp2.desktop"), "[Glimt Format]\n").unwrap();
+        let dir = temp_dir();
+        fs::create_dir_all(dir.join("plugins")).unwrap();
+        fs::create_dir_all(dir.join("decoders")).unwrap();
+        fs::write(dir.join("plugins/notes.txt"), "not a desktop file").unwrap();
+        fs::write(dir.join("decoders/jp2.desktop"), "[Glimt Format]\n").unwrap();
         let found = [
             (
                 dir.join("formats/old.desktop"),
@@ -636,11 +636,11 @@ mod tests {
     /// The folders' old names, plugins and decoders, are not read.
     #[test]
     fn the_users_folder_hides_the_systems() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (user, system) = (dir.join("user"), dir.join("system"));
         let write = |folder: &Path, name: &str, text: &str| {
-            std::fs::create_dir_all(folder).unwrap();
-            std::fs::write(folder.join(name), text).unwrap();
+            fs::create_dir_all(folder).unwrap();
+            fs::write(folder.join(name), text).unwrap();
         };
         write(&user.join("tools"), "both.desktop", "the user's");
         write(&system.join("tools"), "both.desktop", "the system's");
@@ -682,7 +682,7 @@ mod tests {
                 ("%F", false)
             ]
         );
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let text = "[Desktop Entry]\nName=Mark\nExec=sh -c \"echo \\$0 >> log\" %f\n\
                     [Desktop Action x]\nName=Other\n";
         let tool = parse(text, &dir).unwrap();
@@ -694,7 +694,7 @@ mod tests {
         // Once for each file, in the folder given.
         let files = [dir.join("a b.jpg"), dir.join("c.jpg")];
         tool.run(&files, &dir, &RunningTools::default()).unwrap();
-        let log = std::fs::read_to_string(dir.join("log")).unwrap();
+        let log = fs::read_to_string(dir.join("log")).unwrap();
         assert_eq!(
             log.lines().collect::<Vec<_>>(),
             files.clone().map(|f| f.display().to_string())
@@ -710,30 +710,30 @@ mod tests {
         // One that leaves a program running in the background with its errors open: done once the
         // tool itself has ended.
         let helper = "[Desktop Entry]\nName=Helper\nExec=sh -c \"sleep 5 & exit 0\"\n";
-        let start = std::time::Instant::now();
+        let start = Instant::now();
         let ran = parse(helper, &dir)
             .unwrap()
             .run(&files, &dir, &RunningTools::default());
         assert_eq!(ran, Ok(()));
-        assert!(start.elapsed() < std::time::Duration::from_secs(3));
+        assert!(start.elapsed() < Duration::from_secs(3));
         // One that does not end, stopped from the menu: ended with what it started, and told.
         let endless = "[Desktop Entry]\nName=Endless\nExec=sh -c \"sleep 30; sleep 30\"\n";
         let endless = parse(endless, &dir).unwrap();
         let running = RunningTools::default();
-        let start = std::time::Instant::now();
+        let start = Instant::now();
         let stopping = {
             let running = running.clone();
             crate::support::threads::spawn_in_a_test(move || {
                 while lock_even_if_poisoned(&running).is_empty() {
-                    std::thread::sleep(std::time::Duration::from_millis(10));
+                    std::thread::sleep(Duration::from_millis(10));
                 }
                 let (_, pid) = lock_even_if_poisoned(&running).remove(0);
-                crate::files::external::stop_process_group(pid);
+                external::stop_process_group(pid);
             })
         };
         assert_eq!(endless.run(&files, &dir, &running), Err("stopped".into()));
         stopping.join().unwrap();
-        assert!(start.elapsed() < std::time::Duration::from_secs(5));
+        assert!(start.elapsed() < Duration::from_secs(5));
     }
 
     /// A tool, and an application that Open With or Play Video starts, so that Glimt's own reading
@@ -741,7 +741,7 @@ mod tests {
     #[test]
     fn a_program_started_on_files_is_noted() {
         use crate::model::listing::PROGRAMS_STARTED;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let tool = parse("[Desktop Entry]\nName=T\nExec=true %f\n", &dir).unwrap();
         let before = PROGRAMS_STARTED.get();
         let files = [dir.join("a.jpg"), dir.join("b.jpg")];
@@ -751,8 +751,7 @@ mod tests {
             before + 2,
             "a tool, once for each file"
         );
-        let ran =
-            crate::files::external::run_telling("true", crate::files::external::command("true"));
+        let ran = external::run_telling("true", external::command("true"));
         assert_eq!(ran, Ok(()));
         assert_eq!(
             PROGRAMS_STARTED.get(),

@@ -237,6 +237,7 @@ fn today() -> String {
 #[cfg(test)]
 mod tests {
     use super::{Answer, CURL_OPTIONS, Version, answer_to, version_in};
+    use crate::support::test_support::{app_on, broken, temp_dir};
 
     const SAMPLE: &str = "{\"version\": \"0.118.0\"}\n";
 
@@ -278,7 +279,7 @@ mod tests {
     #[test]
     fn survives_broken_release_json() {
         assert_eq!(version_in(SAMPLE), Some("0.118.0"));
-        for broken in crate::support::test_support::broken(SAMPLE.as_bytes()) {
+        for broken in broken(SAMPLE.as_bytes()) {
             let _ = answer_to(&String::from_utf8_lossy(&broken), "0.117.0");
         }
     }
@@ -286,8 +287,8 @@ mod tests {
     /// Or a newer one after it is not.
     #[test]
     fn a_dismissed_version_is_offered_again_only_when_newer() {
-        let dir = crate::support::test_support::temp_dir();
-        let (mut app, _ctx) = crate::support::test_support::app_on(&dir);
+        let dir = temp_dir();
+        let (mut app, _ctx) = app_on(&dir);
         assert_eq!(app.update_to_offer(), None);
         app.update_check.found = Version::parse("0.200.0");
         assert_eq!(app.update_to_offer(), Version::parse("0.200.0"));

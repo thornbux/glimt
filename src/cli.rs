@@ -386,6 +386,9 @@ fn action_list() -> String {
 #[cfg(test)]
 mod tests {
     use super::Start;
+    use crate::support::test_support::temp_dir;
+    use std::ffi::OsString;
+    use std::fs;
 
     /// It is printed under its heading. Exit 1 stays a problem in the settings file, as scripts
     /// read it.
@@ -404,11 +407,7 @@ mod tests {
     /// In front of the file or folder. The rest is left as it was.
     #[test]
     fn parses_start_options() {
-        let args = |a: &[&str]| {
-            a.iter()
-                .map(Into::into)
-                .collect::<Vec<std::ffi::OsString>>()
-        };
+        let args = |a: &[&str]| a.iter().map(Into::into).collect::<Vec<OsString>>();
         let (s, rest) = Start::parse(args(&[
             "--fullscreen",
             "--layout",
@@ -489,7 +488,7 @@ mod tests {
     /// command line that is not there is still a problem.
     #[test]
     fn checks_a_settings_file_that_is_not_there_yet() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let none = dir.join("config");
         assert_eq!(
             super::config_check(&none, false),
@@ -499,12 +498,12 @@ mod tests {
             ))
         );
         assert!(super::config_check(&none, true).is_err());
-        std::fs::write(&none, "thumbnails=true\n").unwrap();
+        fs::write(&none, "thumbnails=true\n").unwrap();
         assert_eq!(
             super::config_check(&none, false),
             Ok(format!("{}: OK", none.display()))
         );
-        std::fs::write(&none, "thumbnail=true\n").unwrap();
+        fs::write(&none, "thumbnail=true\n").unwrap();
         assert_eq!(super::config_check(&none, true).unwrap_err().len(), 1);
     }
 
@@ -512,11 +511,7 @@ mod tests {
     /// line.
     #[test]
     fn files_follow_two_dashes() {
-        let args = |a: &[&str]| {
-            a.iter()
-                .map(Into::into)
-                .collect::<Vec<std::ffi::OsString>>()
-        };
+        let args = |a: &[&str]| a.iter().map(Into::into).collect::<Vec<OsString>>();
         let (s, rest) = Start::parse(args(&["--slideshow", "--", "-h", "--x.jpg"])).unwrap();
         assert!(s.slideshow && s.files_only);
         assert_eq!(rest, args(&["-h", "--x.jpg"]));
@@ -534,11 +529,7 @@ mod tests {
     /// the options.
     #[test]
     fn start_options_after_the_files_are_read() {
-        let args = |a: &[&str]| {
-            a.iter()
-                .map(Into::into)
-                .collect::<Vec<std::ffi::OsString>>()
-        };
+        let args = |a: &[&str]| a.iter().map(Into::into).collect::<Vec<OsString>>();
         let (s, rest) =
             Start::parse(args(&["a.jpg", "--fullscreen", "b", "--fade", "long"])).unwrap();
         assert!(s.fullscreen && s.fade == Some(2));
@@ -560,14 +551,10 @@ mod tests {
     /// a file named "--kiosk" starts a kiosk that only `--remote quit` ends.
     #[test]
     fn a_file_named_like_an_option_is_a_file() {
-        let args = |a: &[&str]| {
-            a.iter()
-                .map(Into::into)
-                .collect::<Vec<std::ffi::OsString>>()
-        };
-        let dir = crate::support::test_support::temp_dir();
+        let args = |a: &[&str]| a.iter().map(Into::into).collect::<Vec<OsString>>();
+        let dir = temp_dir();
         for name in ["--kiosk", "--layout"] {
-            std::fs::write(dir.join(name), b"").unwrap();
+            fs::write(dir.join(name), b"").unwrap();
         }
         let (s, rest) = Start::parse_in(args(&["a.jpg", "--kiosk", "--layout"]), &dir).unwrap();
         assert!(!s.kiosk && s.layout.is_none());

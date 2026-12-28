@@ -2624,11 +2624,21 @@ fn fade_scrolled_edges<R>(ui: &egui::Ui, scrolled: &egui::scroll_area::ScrollAre
 #[cfg(test)]
 mod tests {
     use super::Panel;
+    use crate::files::file_io;
+    use crate::model::listing;
+    use crate::support::test_support::{
+        TempDir, assert_panel_slides, draw_until_answered, temp_dir, test_config,
+    };
+    use std::ffi::OsStr;
+    use std::fs;
+    use std::path::Path;
+    use std::sync::mpsc;
+    use std::thread;
 
     /// A folder of a test's own with `a.png` and `sub/b.png`.
-    fn small_tree() -> crate::support::test_support::TempDir {
-        let d = crate::support::test_support::temp_dir();
-        std::fs::create_dir_all(d.join("sub")).unwrap();
+    fn small_tree() -> TempDir {
+        let d = temp_dir();
+        fs::create_dir_all(d.join("sub")).unwrap();
         for file in ["a.png", "sub/b.png"] {
             image::RgbImage::new(2, 2).save(d.join(file)).unwrap();
         }
@@ -2666,7 +2676,7 @@ mod tests {
         assert!(run_background_until(&mut app, &ctx, lists_both));
         let config = crate::files::config::Config {
             include_subfolders: true,
-            ..crate::support::test_support::test_config()
+            ..test_config()
         };
         let (mut app, ctx) = app_starting_on(&d, config);
         assert!(app.folder.subfolders_this_session());
@@ -2736,8 +2746,8 @@ mod tests {
     /// Risk: it opens empty, or with the folder that was open the last time it was drawn.
     #[test]
     fn the_path_field_opens_with_the_open_folder() {
-        let dir = crate::support::test_support::temp_dir();
-        std::fs::create_dir_all(dir.join("summer")).unwrap();
+        let dir = temp_dir();
+        fs::create_dir_all(dir.join("summer")).unwrap();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir.join("summer"));
         let field = eframe::egui::Id::unique("path field");
         let shown = |app: &mut crate::App| {
@@ -2763,7 +2773,7 @@ mod tests {
     #[test]
     fn a_long_folder_name_is_cut_to_the_room() {
         let ctx = eframe::egui::Context::default();
-        let path = std::path::Path::new("/run/gvfs/smb-share:server=nas.local,share=photographs");
+        let path = Path::new("/run/gvfs/smb-share:server=nas.local,share=photographs");
         let field = eframe::egui::Id::unique("a field of the test");
         let (mut used, mut click_room, mut wanted) = (f32::INFINITY, 0.0, 0.0);
         for _ in 0..2 {
@@ -2830,7 +2840,7 @@ mod tests {
     fn the_first_folders_of_a_path_say_what_they_are() {
         let ctx = eframe::egui::Context::default();
         ctx.enable_accesskit();
-        let path = std::path::Path::new("/home/someone/pictures/summer");
+        let path = Path::new("/home/someone/pictures/summer");
         let field = eframe::egui::Id::unique("a field of the test");
         let mut nodes = Vec::new();
         for _ in 0..2 {
@@ -2858,13 +2868,13 @@ mod tests {
     /// It draws nothing once it is out.
     #[test]
     fn the_side_panel_slides_and_then_rests() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
         let ctx_for_panel = ctx.clone();
         // The image, its thumbnail, the sizes and dates asked for and the folder's size are in
         // first.
-        crate::support::test_support::draw_until_answered(
+        draw_until_answered(
             &mut app,
             &ctx,
             |app, ui| app.side_panel(&ctx_for_panel, ui, true),
@@ -2875,9 +2885,7 @@ mod tests {
                     && app.status_bar.folder_total().is_some()
             },
         );
-        crate::support::test_support::assert_panel_slides(|ui, is_shown| {
-            app.side_panel(&ui.ctx().clone(), ui, is_shown)
-        });
+        assert_panel_slides(|ui, is_shown| app.side_panel(&ui.ctx().clone(), ui, is_shown));
     }
 
     #[test]
@@ -2951,16 +2959,16 @@ mod tests {
     #[test]
     fn another_windows_sort_folders_show_after_a_change() {
         use crate::files::config::{sort_folders_changed, sort_folders_from, sort_folders_text};
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
         let (other, mine) = (dir.join("other"), dir.join("mine"));
         let file = crate::files::config::sort_folders_path().unwrap();
-        let change = |add: Option<&std::path::Path>, remove: Option<&std::path::Path>| {
+        let change = |add: Option<&Path>, remove: Option<&Path>| {
             let edit = |old: &[u8]| {
                 let dirs = sort_folders_changed(sort_folders_from(old), add, remove);
                 (sort_folders_text(&dirs), ())
             };
-            crate::files::file_io::edit_shared(&file, edit).unwrap();
+            file_io::edit_shared(&file, edit).unwrap();
         };
         change(Some(&other), None);
         app.change_sort_folders(Some(&mine), None);
@@ -2969,10 +2977,10 @@ mod tests {
             shown.contains(&other) && shown.contains(&mine)
         };
         let shown = crate::support::test_support::run_background_until(&mut app, &ctx, has_both);
-        crate::files::file_io::wait_for_queued_writes();
+        file_io::wait_for_queued_writes();
         change(None, Some(&other));
         change(None, Some(&mine));
-        std::fs::remove_dir_all(&dir).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
         assert!(
             shown,
             "the other window's folder is not in the sort manager"
@@ -3015,7 +3023,7 @@ mod tests {
     /// and a second G hides the grid.
     #[test]
     fn the_image_area_grid_opens_and_goes_back() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
         use crate::ui::actions::Action::{ImageAreaGrid, LeaveFullScreen};
         app.run(&ctx, LeaveFullScreen);
@@ -3036,7 +3044,7 @@ mod tests {
     /// Risk: it tells about the image shown before G while the arrows move on in the grid.
     #[test]
     fn the_status_bar_tells_about_the_shown_image_under_the_grid() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         for name in ["a.png", "b.png", "c.png", "d.png"] {
             image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
         }
@@ -3062,7 +3070,7 @@ mod tests {
         frame(&mut app);
         frame(&mut app);
         let told = app.image_in_status_bar();
-        std::fs::remove_dir_all(dir).unwrap();
+        fs::remove_dir_all(dir).unwrap();
         assert_eq!(
             told.0, 3,
             "the status bar tells about another image than the shown one"
@@ -3072,7 +3080,7 @@ mod tests {
     /// Risk: it tells about the file now at the pane's old place.
     #[test]
     fn the_status_bar_tells_about_the_shown_image_after_a_file_left_the_list() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         for name in ["a.png", "b.png", "c.png", "d.png"] {
             image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
         }
@@ -3095,7 +3103,7 @@ mod tests {
         app.remove_indices(&ctx, &[0]);
         app.status_bar.start_frame();
         let told = app.image_in_status_bar().0;
-        std::fs::remove_dir_all(dir).unwrap();
+        fs::remove_dir_all(dir).unwrap();
         assert_eq!(app.list.shown(), 1);
         assert_eq!(
             told, 1,
@@ -3108,7 +3116,7 @@ mod tests {
     #[test]
     fn unticking_every_shown_type_leaves_the_files_out_once_the_bar_is_drawn() {
         use crate::support::test_support::{click_at, middle_of, texts_drawn};
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         for name in ["a.png", "b.png", "c.png", "d.png"] {
             image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
         }
@@ -3132,7 +3140,7 @@ mod tests {
         frame(&mut app, click_at(middle_of(&texts, "Images")));
         frame(&mut app, Vec::new());
         let left = app.list.files().len();
-        std::fs::remove_dir_all(dir).unwrap();
+        fs::remove_dir_all(dir).unwrap();
         assert_eq!(left, 0, "the images were not left out");
     }
 
@@ -3142,7 +3150,7 @@ mod tests {
         use crate::files::jobs::JobWrites::Copies;
         use crate::support::test_support::{app_on, click_at, middle_of, texts_drawn};
         use eframe::egui;
-        let (mut app, ctx) = app_on(std::path::Path::new("/none"));
+        let (mut app, ctx) = app_on(Path::new("/none"));
         let mut start = |activity: &'static str| {
             let job = app.start_job_of(activity, 3, Copies, Vec::new()).unwrap();
             let stop = job.offer_stop();
@@ -3197,7 +3205,7 @@ mod tests {
     /// As wide, and shorter by the name's line, so more rows fit.
     #[test]
     fn a_cell_without_its_name_is_shorter() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
         let named = app.cell();
         app.run(&ctx, crate::ui::actions::Action::GridNames);
@@ -3212,7 +3220,7 @@ mod tests {
     /// Esc, which stops it, goes back to the grid.
     #[test]
     fn a_slideshow_from_the_grid_shows_the_images() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
         use crate::ui::actions::Action::{ImageAreaGrid, LeaveFullScreen, Slideshow};
         app.run(&ctx, ImageAreaGrid);
@@ -3257,11 +3265,11 @@ mod tests {
         let ctx = eframe::egui::Context::default();
         let mut thumbs =
             super::Thumbs::new(&ctx, 0, (&Default::default(), &Default::default()), false);
-        let name = std::ffi::OsStr::new("a.jpg");
-        thumbs.ask(name, "a.jpg".into(), std::path::Path::new("/"), None);
+        let name = OsStr::new("a.jpg");
+        thumbs.ask(name, "a.jpg".into(), Path::new("/"), None);
         let old = thumbs.last_request_number;
         thumbs.forget(name);
-        thumbs.ask(name, "a.jpg".into(), std::path::Path::new("/"), None);
+        thumbs.ask(name, "a.jpg".into(), Path::new("/"), None);
         let new = thumbs.last_request_number;
         assert!(
             thumbs.answered(name, new).is_some(),
@@ -3273,7 +3281,7 @@ mod tests {
         );
         // In the other order, the old answer neither shows nor ends the new request.
         thumbs.forget(name);
-        thumbs.ask(name, "a.jpg".into(), std::path::Path::new("/"), None);
+        thumbs.ask(name, "a.jpg".into(), Path::new("/"), None);
         assert!(thumbs.answered(name, new).is_none());
         assert!(thumbs.answered(name, thumbs.last_request_number).is_some());
     }
@@ -3285,9 +3293,9 @@ mod tests {
         let ctx = eframe::egui::Context::default();
         let mut thumbs =
             super::Thumbs::new(&ctx, 0, (&Default::default(), &Default::default()), false);
-        let name = std::ffi::OsStr::new("a.jpg");
+        let name = OsStr::new("a.jpg");
         let (first, second) = (std::num::NonZeroU64::new(1), std::num::NonZeroU64::new(2));
-        thumbs.ask(name, "a.jpg".into(), std::path::Path::new("/"), first);
+        thumbs.ask(name, "a.jpg".into(), Path::new("/"), first);
         let identity = thumbs.answered(name, thumbs.last_request_number).unwrap();
         let image = eframe::egui::ColorImage::new([1, 1], vec![eframe::egui::Color32::RED]);
         let texture = ctx.load_texture("t", image, Default::default());
@@ -3298,9 +3306,9 @@ mod tests {
         // An identity not known, as after Glimt's own write, takes it for the same file.
         assert!(thumbs.thumbnail_of(name, None).is_some());
         assert!(thumbs.thumbnail_of(name, second).is_none());
-        thumbs.ask(name, "a.jpg".into(), std::path::Path::new("/"), second);
+        thumbs.ask(name, "a.jpg".into(), Path::new("/"), second);
         let asked = thumbs.last_request_number;
-        thumbs.ask(name, "a.jpg".into(), std::path::Path::new("/"), second);
+        thumbs.ask(name, "a.jpg".into(), Path::new("/"), second);
         assert_eq!(thumbs.last_request_number, asked, "asked for twice");
     }
 
@@ -3308,9 +3316,9 @@ mod tests {
     #[test]
     fn sizes_and_dates_come_from_the_background() {
         use crate::support::test_support::{app_on, run_background_until};
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
-        let size = std::fs::metadata(dir.join("a.png")).unwrap().len();
+        let size = fs::metadata(dir.join("a.png")).unwrap().len();
         let (mut app, ctx) = app_on(&dir);
         assert_eq!(app.file_details(0), None);
         let known = |a: &crate::App| a.list.sizes_and_dates().values().any(Option::is_some);
@@ -3323,15 +3331,15 @@ mod tests {
     fn sizes_and_dates_answer_the_newest_first() {
         use super::{QUESTIONS_WAITING, answer_newest_first, size_and_date};
         use std::ffi::OsString;
-        let (asked, questions) = std::sync::mpsc::channel();
-        let (found, answers) = std::sync::mpsc::channel();
+        let (asked, questions) = mpsc::channel();
+        let (found, answers) = mpsc::channel();
         let count = QUESTIONS_WAITING + 100;
         for k in 0..count {
             let name = OsString::from(k.to_string());
             asked.send((name, std::env::temp_dir())).unwrap();
         }
         drop(asked);
-        let gate = crate::model::listing::ReadsFirst::for_files_anywhere(&Default::default());
+        let gate = listing::ReadsFirst::for_files_anywhere(&Default::default());
         let ctx = eframe::egui::Context::default();
         answer_newest_first(&questions, &found, &ctx, gate, size_and_date);
         drop(found);
@@ -3348,13 +3356,13 @@ mod tests {
     #[test]
     fn a_failed_look_is_no_size_and_no_date() {
         use super::{answer_newest_first, size_and_date};
-        let (asked, questions) = std::sync::mpsc::channel();
-        let (found, answers) = std::sync::mpsc::channel();
-        let dir = crate::support::test_support::temp_dir();
+        let (asked, questions) = mpsc::channel();
+        let (found, answers) = mpsc::channel();
+        let dir = temp_dir();
         let gone = dir.join("gone");
         asked.send(("gone", gone)).unwrap();
         drop(asked);
-        let gate = crate::model::listing::ReadsFirst::for_files_anywhere(&Default::default());
+        let gate = listing::ReadsFirst::for_files_anywhere(&Default::default());
         let ctx = eframe::egui::Context::default();
         answer_newest_first(&questions, &found, &ctx, gate, size_and_date);
         drop(found);
@@ -3379,7 +3387,7 @@ mod tests {
         use std::sync::Arc;
         use std::sync::atomic::{AtomicUsize, Ordering};
         use std::time::{Duration, Instant};
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let mut names: Vec<String> = (1..7).map(|i| format!("alpha{i}.png")).collect();
         names.push("omega.png".into());
         for name in &names {
@@ -3437,15 +3445,15 @@ mod tests {
                     ..Default::default()
                 };
                 let _ = ctx.run_ui(input, |ui| app.frame_ui(ui));
-                std::thread::sleep(Duration::from_millis(10));
+                thread::sleep(Duration::from_millis(10));
                 clock += frame_time.as_secs_f64();
             }
             // The frame's own requests come from this thread and are no wake.
             let wakes = Arc::new(AtomicUsize::new(0));
             let counted = Arc::clone(&wakes);
-            let this_thread = std::thread::current().id();
+            let this_thread = thread::current().id();
             ctx.set_request_repaint_callback(move |_| {
-                if std::thread::current().id() != this_thread {
+                if thread::current().id() != this_thread {
                     counted.fetch_add(1, Ordering::Relaxed);
                 }
             });
@@ -3485,7 +3493,7 @@ mod tests {
                     if wakes.load(Ordering::Relaxed) != wakes_seen {
                         passed = frame_time;
                     }
-                    std::thread::sleep(Duration::from_millis(1));
+                    thread::sleep(Duration::from_millis(1));
                 }
                 clock += passed.as_secs_f64();
                 app.slideshow.let_time_pass(passed);

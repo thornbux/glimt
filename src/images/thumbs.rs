@@ -366,6 +366,10 @@ fn should_mark_failed(path: &Path, why: crate::images::decode::DecodeFailure) ->
 
 #[cfg(test)]
 mod tests {
+    use crate::files::file_io;
+    use crate::support::test_support::{broken, temp_dir};
+    use std::fs;
+    use std::path::Path;
     use std::time::UNIX_EPOCH;
 
     /// The cache is shared with file managers, so what it deletes is checked too: the thumbnail of
@@ -392,12 +396,12 @@ mod tests {
 
     #[test]
     fn cleans_only_thumbnails_of_files_gone() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (cache, photos) = (dir.join("cache"), dir.join("photos"));
-        std::fs::create_dir_all(&photos).unwrap();
-        std::fs::write(photos.join("kept.png"), "x").unwrap();
+        fs::create_dir_all(&photos).unwrap();
+        fs::write(photos.join("kept.png"), "x").unwrap();
         let img = image::RgbaImage::new(2, 2);
-        let thumb = |name: &str, of: &std::path::Path| {
+        let thumb = |name: &str, of: &Path| {
             let uri = format!("file://{}", super::uri_path(of));
             super::write_thumbnail(&cache.join("normal").join(name), &img, &uri, (1, 1)).unwrap();
         };
@@ -409,10 +413,10 @@ mod tests {
         // An older Glimt's failure markers go whole, and this one's and other programs' stay.
         let fail = cache.join("fail");
         for folder in ["glimt-0.1.0", "gnome-thumbnail-factory"] {
-            std::fs::create_dir_all(fail.join(folder)).unwrap();
-            std::fs::write(fail.join(folder).join("x.png"), "x").unwrap();
+            fs::create_dir_all(fail.join(folder)).unwrap();
+            fs::write(fail.join(folder).join("x.png"), "x").unwrap();
         }
-        std::fs::create_dir_all(cache.join(super::FAILED_DIR)).unwrap();
+        fs::create_dir_all(cache.join(super::FAILED_DIR)).unwrap();
         assert_eq!(
             super::remove_orphaned_thumbnails_in(&cache, &Default::default()),
             (2, 5)
@@ -421,7 +425,7 @@ mod tests {
             !fail.join("glimt-0.1.0").exists() && fail.join("gnome-thumbnail-factory").exists()
         );
         assert!(cache.join(super::FAILED_DIR).exists());
-        let left: Vec<_> = (std::fs::read_dir(cache.join("normal")).unwrap())
+        let left: Vec<_> = (fs::read_dir(cache.join("normal")).unwrap())
             .map(|e| e.unwrap().file_name().into_string().unwrap())
             .collect();
         for kept in ["kept.png", "unplugged.png", "unreadable.png"] {
@@ -435,13 +439,13 @@ mod tests {
         use crate::images::decode::DecodeFailure::{NotOfTheFile, OfTheFile, TimedOut, TooLarge};
         // A photo whose share went away for a moment, or whose program is not there, is tried
         // again; a broken one is not, nor one larger than Glimt decodes.
-        let jpg = std::path::Path::new("/a.jpg");
+        let jpg = Path::new("/a.jpg");
         assert!(!super::should_mark_failed(jpg, NotOfTheFile));
         assert!(super::should_mark_failed(jpg, OfTheFile));
         assert!(super::should_mark_failed(jpg, TooLarge));
         // One that ran out of time is tried once more, as a share may have woken slowly, and marked
         // when it runs out of time again.
-        let slow = std::path::Path::new("/glimt-test-timed-out-twice.mp4");
+        let slow = Path::new("/glimt-test-timed-out-twice.mp4");
         assert!(!super::should_mark_failed(slow, TimedOut));
         assert!(super::should_mark_failed(slow, TimedOut));
     }
@@ -458,12 +462,12 @@ mod tests {
             .unwrap()
             .write_image_data(&[0; 16])
             .unwrap();
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("file.png");
-        std::fs::write(&file, &png).unwrap();
+        fs::write(&file, &png).unwrap();
         assert_eq!(super::thumb_source(&file), Some("/home/u/a b.jpg".into()));
-        for bytes in crate::support::test_support::broken(&png) {
-            std::fs::write(&file, bytes).unwrap();
+        for bytes in broken(&png) {
+            fs::write(&file, bytes).unwrap();
             super::thumb_source(&file);
         }
     }
@@ -487,30 +491,30 @@ mod tests {
     /// Risk: what the link points to is emptied.
     #[test]
     fn a_planted_link_at_the_temporary_name_is_not_followed() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (file, victim) = (dir.join("abc.png"), dir.join("victim"));
-        std::fs::write(&victim, "keep").unwrap();
+        fs::write(&victim, "keep").unwrap();
         let tmp = file.with_extension(format!(
             "{}.{:?}.tmp",
-            crate::files::file_io::instance_tag(),
+            file_io::instance_tag(),
             std::thread::current().id()
         ));
         std::os::unix::fs::symlink(&victim, &tmp).unwrap();
         super::write_thumbnail(&file, &image::RgbaImage::new(2, 2), "file:///a.jpg", (7, 1))
             .unwrap();
-        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep");
+        assert_eq!(fs::read_to_string(&victim).unwrap(), "keep");
         assert!(file.is_file() && !tmp.exists());
     }
 
     /// Its folder is not synced, as a thumbnail lost in a power cut is made again.
     #[test]
     fn writes_and_reads_cache() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = super::cache_file(&dir, "normal", "file:///a%20b.jpg");
         let img = image::RgbaImage::from_pixel(4, 3, image::Rgba([1, 2, 3, 255]));
-        crate::files::file_io::FOLDERS_SYNCED.take();
+        file_io::FOLDERS_SYNCED.take();
         super::write_thumbnail(&file, &img, "file:///a%20b.jpg", (42, 9)).unwrap();
-        assert!(crate::files::file_io::FOLDERS_SYNCED.take().is_empty());
+        assert!(file_io::FOLDERS_SYNCED.take().is_empty());
         assert_eq!(super::read_cached(&file, (42, 9), 128).unwrap(), img);
         assert!(super::read_cached(&file, (43, 9), 128).is_none());
         assert!(super::read_cached(&file, (42, 10), 128).is_none());
@@ -524,7 +528,7 @@ mod tests {
             .unwrap()
             .write_image_data(&[0; 4])
             .unwrap();
-        std::fs::write(&file, &png).unwrap();
+        fs::write(&file, &png).unwrap();
         assert!(super::read_cached(&file, (42, 9), 128).is_some());
         // One larger than its size class is not used, however fresh.
         let large = image::RgbaImage::new(200, 200);
@@ -532,15 +536,12 @@ mod tests {
         assert!(super::read_cached(&file, (42, 9), 256).is_some());
         assert!(super::read_cached(&file, (42, 9), 128).is_none());
         assert_eq!(
-            super::uri_path(std::path::Path::new("/a b/(1)+æ.jpg")),
+            super::uri_path(Path::new("/a b/(1)+æ.jpg")),
             "/a%20b/(1)+%C3%A6.jpg"
         );
         // The cached file names its source, also with spaces and non-ASCII letters.
         let named = super::cache_file(&dir, "normal", "file:///x");
-        let uri = format!(
-            "file://{}",
-            super::uri_path(std::path::Path::new("/a b/æ.jpg"))
-        );
+        let uri = format!("file://{}", super::uri_path(Path::new("/a b/æ.jpg")));
         super::write_thumbnail(&named, &img, &uri, (1, 1)).unwrap();
         assert_eq!(super::thumb_source(&named), Some("/a b/æ.jpg".into()));
     }
@@ -549,13 +550,13 @@ mod tests {
     /// frame that is gone.
     #[test]
     fn a_file_of_the_same_second_at_the_name_gets_its_own_thumbnail() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (cache, photo) = (dir.join("cache"), dir.join("burst.png"));
         let save = |size: u32, colour: [u8; 4]| {
             image::RgbaImage::from_pixel(size, size, image::Rgba(colour))
                 .save(&photo)
                 .unwrap();
-            let file = std::fs::File::options().write(true).open(&photo).unwrap();
+            let file = fs::File::options().write(true).open(&photo).unwrap();
             file.set_modified(UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000))
                 .unwrap();
         };
@@ -569,11 +570,11 @@ mod tests {
     /// It is not decoded again until it changes.
     #[test]
     fn marks_failed_files() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let cache = dir.join("cache");
         let broken = dir.join("broken.png");
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(&broken, b"not a picture").unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(&broken, b"not a picture").unwrap();
         // With Auto Rotate off too: whether a file can be read does not depend on it.
         let make = || super::thumbnail_in(Some(cache.clone()), &broken, false, true, false);
         assert!(make().unwrap_err() != "no thumbnail could be made before");
@@ -588,13 +589,10 @@ mod tests {
     fn escapes_a_path_as_glib_does() {
         let printable: String = (b' '..=b'~').map(char::from).collect();
         assert_eq!(
-            super::uri_path(std::path::Path::new(&format!("/{printable}"))),
+            super::uri_path(Path::new(&format!("/{printable}"))),
             "/%20!%22%23$%25&'()*+,-./0123456789:%3B%3C=%3E%3F@ABCDEFGHIJKLMNOPQRSTUVWXYZ\
              %5B%5C%5D%5E_%60abcdefghijklmnopqrstuvwxyz%7B%7C%7D~"
         );
-        assert_eq!(
-            super::uri_path(std::path::Path::new("/a\u{7f}\té")),
-            "/a%7F%09%C3%A9"
-        );
+        assert_eq!(super::uri_path(Path::new("/a\u{7f}\té")), "/a%7F%09%C3%A9");
     }
 }

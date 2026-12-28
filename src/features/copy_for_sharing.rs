@@ -610,6 +610,11 @@ fn save_choice(text: String) {
 
 #[cfg(test)]
 mod tests {
+    use crate::files::file_io;
+    use crate::support::test_support::{SimulatedShare, temp_dir};
+    use std::fs;
+    use std::time::Duration;
+
     /// Risk: another photo took the name while the dialog and the chooser were open, and is copied
     /// in its place.
     #[test]
@@ -617,9 +622,9 @@ mod tests {
         use crate::support::test_support::{app_on, contract_folder, run_background_until};
         let dir = contract_folder();
         let a = dir.join("a.png");
-        let picked = (a.clone(), crate::files::file_io::fingerprint(&a).unwrap());
-        let picked = crate::files::file_io::PickedFiles::recorded(vec![picked]);
-        std::fs::remove_file(&a).unwrap();
+        let picked = (a.clone(), file_io::fingerprint(&a).unwrap());
+        let picked = file_io::PickedFiles::recorded(vec![picked]);
+        fs::remove_file(&a).unwrap();
         image::RgbImage::new(3, 3).save(&a).unwrap();
         let (mut app, ctx) = app_on(&dir);
         app.copy_for_sharing(
@@ -640,16 +645,16 @@ mod tests {
     #[test]
     fn the_image_is_looked_at_after_it_is_read() {
         use crate::metadata::xmp::SIDECAR_READS;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let out = dir.join("out");
-        std::fs::create_dir_all(&out).unwrap();
+        fs::create_dir_all(&out).unwrap();
         let a = dir.join("a.png");
         image::RgbImage::new(4, 4).save(&a).unwrap();
         SIDECAR_READS.set(0);
         let reads_before_the_look = std::cell::Cell::new(None);
         let refuse = |_: &std::path::Path| {
             reads_before_the_look.set(Some(SIDECAR_READS.get()));
-            Err(crate::files::file_io::changed_meanwhile())
+            Err(file_io::changed_meanwhile())
         };
         let mut outcome = super::SharingOutcome::default();
         outcome.copy_into(
@@ -667,9 +672,9 @@ mod tests {
     /// copy.
     #[test]
     fn a_copy_takes_its_name_under_the_sidecars_lock() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let out = dir.join("out");
-        std::fs::create_dir_all(&out).unwrap();
+        fs::create_dir_all(&out).unwrap();
         let a = dir.join("a.png");
         image::RgbImage::new(4, 4).save(&a).unwrap();
         let target = out.join("a.png");
@@ -688,9 +693,9 @@ mod tests {
                 (outcome.copied, outcome.errors.len())
             }
         });
-        std::thread::sleep(std::time::Duration::from_millis(300));
+        std::thread::sleep(Duration::from_millis(300));
         assert!(!target.exists(), "copied while the sidecar's lock was held");
-        std::fs::write(crate::metadata::xmp::sidecar(&target), "another photo's").unwrap();
+        fs::write(crate::metadata::xmp::sidecar(&target), "another photo's").unwrap();
         drop(sidecar_lock);
         assert_eq!(copying.join().unwrap(), (0, 1));
         assert!(!target.exists());
@@ -714,25 +719,25 @@ mod tests {
     /// Risk: the window closes over the notice.
     #[test]
     fn copies_not_made_are_a_failed_write() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let png = dir.join("a.png");
         image::RgbImage::new(4, 4).save(&png).unwrap();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
         let folder = dir.join("no such folder");
         let kept = Default::default();
-        let picked = crate::files::file_io::PickedFiles::new(vec![png]);
+        let picked = file_io::PickedFiles::new(vec![png]);
         app.copy_for_sharing_into_real_folder(&ctx, picked, folder, (kept, super::Naming::Own));
-        let told = app.notices.recv_timeout(std::time::Duration::from_secs(5));
+        let told = app.notices.recv_timeout(Duration::from_secs(5));
         assert!(matches!(told, Ok(super::Told::FailedWrite(_))), "{told:?}");
     }
 
     /// As listed with subfolders. Without new names ticked, the second is left out and told.
     #[test]
     fn photos_of_one_name_get_new_names() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (a, b, out) = (dir.join("a/x.png"), dir.join("b/x.png"), dir.join("out"));
         for d in [&dir.join("a"), &dir.join("b"), &out] {
-            std::fs::create_dir_all(d).unwrap();
+            fs::create_dir_all(d).unwrap();
         }
         image::RgbImage::new(4, 4).save(&a).unwrap();
         image::RgbImage::new(5, 5).save(&b).unwrap();
@@ -752,7 +757,7 @@ mod tests {
             super::Naming::Own,
         );
         assert_eq!((skipped.copied, skipped.names_taken), (1, 1));
-        std::fs::remove_file(out.join("x.png")).unwrap();
+        fs::remove_file(out.join("x.png")).unwrap();
         let mut renamed = super::SharingOutcome::default();
         renamed.copy_into(
             (&a, &|_| Ok(())),
@@ -777,7 +782,7 @@ mod tests {
         assert!(renamed.text(&out, None).contains("1 file given new names"));
         // A sidecar left at the next name without its image keeps that name taken, so its keywords
         // never show on the copy.
-        std::fs::write(out.join("x-3.png.xmp"), "left").unwrap();
+        fs::write(out.join("x-3.png.xmp"), "left").unwrap();
         renamed.copy_into(
             (&b, &|_| Ok(())),
             (&out, &Default::default()),
@@ -798,13 +803,13 @@ mod tests {
     /// (#220).
     #[test]
     fn neutral_names_go_past_a_thousand_names_taken() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let out = dir.join("out");
-        std::fs::create_dir_all(&out).unwrap();
+        fs::create_dir_all(&out).unwrap();
         let a = dir.join("a.png");
         image::RgbImage::new(4, 4).save(&a).unwrap();
         for n in 1..=1000 {
-            std::fs::write(out.join(format!("image-{n}.png")), b"").unwrap();
+            fs::write(out.join(format!("image-{n}.png")), b"").unwrap();
         }
         for (job, can_be_read, most_looks) in [
             (1001, false, 40),
@@ -814,9 +819,9 @@ mod tests {
         ] {
             let mut outcome = super::SharingOutcome::default();
             if can_be_read {
-                std::fs::write(out.join("image-99999999999.png"), b"").unwrap();
+                fs::write(out.join("image-99999999999.png"), b"").unwrap();
             }
-            let share = crate::support::test_support::SimulatedShare::over(&dir);
+            let share = SimulatedShare::over(&dir);
             if !can_be_read {
                 share.fails(&out, libc::EIO);
             }
@@ -840,15 +845,15 @@ mod tests {
     /// of those names", which the user cannot find.
     #[test]
     fn a_name_with_only_a_sidecar_is_told_by_that_sidecar() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let out = dir.join("out");
-        std::fs::create_dir_all(&out).unwrap();
+        fs::create_dir_all(&out).unwrap();
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
         image::RgbImage::new(4, 4).save(&a).unwrap();
         image::RgbImage::new(4, 4).save(&b).unwrap();
         let leftover = out.join("a.png.xmp");
-        std::fs::write(&leftover, "left").unwrap();
-        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        fs::write(&leftover, "left").unwrap();
+        let share = SimulatedShare::over(&dir);
         share.fails(&out.join("b.png"), libc::EIO);
         let mut outcome = super::SharingOutcome::default();
         outcome.copy_into(
@@ -872,7 +877,7 @@ mod tests {
         );
         assert!(told.contains("move or delete it"), "{told}");
         assert!(told.contains("could not look at"), "{told}");
-        assert_eq!(std::fs::read_to_string(&leftover).unwrap(), "left");
+        assert_eq!(fs::read_to_string(&leftover).unwrap(), "left");
         assert!(!out.join("a.png").exists());
     }
 
@@ -880,14 +885,14 @@ mod tests {
     /// file. Risk: PXL_20231004_142355.png keeps the date in its name.
     #[test]
     fn copies_without_their_file_names_get_neutral_names() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let out = dir.join("out");
-        std::fs::create_dir_all(&out).unwrap();
+        fs::create_dir_all(&out).unwrap();
         let (a, b) = (dir.join("PXL_20231004_142355.png"), dir.join("b.png"));
         image::RgbImage::new(4, 4).save(&a).unwrap();
         image::RgbImage::new(5, 5).save(&b).unwrap();
-        std::fs::write(out.join("image-1.png"), b"someone else's").unwrap();
-        std::fs::write(out.join("image-2.png.xmp"), b"a leftover sidecar").unwrap();
+        fs::write(out.join("image-1.png"), b"someone else's").unwrap();
+        fs::write(out.join("image-2.png.xmp"), b"a leftover sidecar").unwrap();
         let mut outcome = super::SharingOutcome::default();
         outcome.copy_into(
             (&a, &|_| Ok(())),
@@ -906,7 +911,7 @@ mod tests {
             (2, 0, 0)
         );
         assert_eq!(
-            std::fs::read(out.join("image-1.png")).unwrap(),
+            fs::read(out.join("image-1.png")).unwrap(),
             b"someone else's"
         );
         assert!(!out.join("image-2.png").exists());

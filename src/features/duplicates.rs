@@ -1193,11 +1193,17 @@ fn block_matches(
 #[cfg(test)]
 mod tests {
     use super::{DeleteEnded, NotDeleted, RanTo, Removal};
+    use crate::files::file_io;
+    use crate::support::test_support::{TempDir, temp_dir};
     use crate::support::threads::lock_even_if_poisoned;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::thread;
+    use std::time::Instant;
     /// It says why, and the user's selection stays as it was.
     #[test]
     fn checked_files_the_search_hides_are_not_trashed() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
         app.list
             .set_files(["a.png", "b.png", "c.png"].map(Into::into).to_vec());
@@ -1220,7 +1226,7 @@ mod tests {
     /// or clears the user's selection.
     #[test]
     fn checked_files_no_longer_listed_are_told() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
         app.list
             .set_files(["c.png", "d.png"].map(Into::into).to_vec());
@@ -1251,22 +1257,22 @@ mod tests {
         find_duplicates.checked = [b.clone()].into();
         let groups = find_duplicates.kept_beside_checked();
         assert_eq!(groups.len(), 1, "the group is not looked at");
-        assert!(!crate::files::file_io::are_as_seen(&groups[0].1));
+        assert!(!file_io::are_as_seen(&groups[0].1));
     }
 
     /// The look at an unchecked file that is a link looks at the file the link points to, whose
     /// bytes the search compared. Risk: the copy, now the only one of the original, is trashed.
     #[test]
     fn a_copy_whose_original_behind_a_link_was_edited_is_not_trashed() {
-        let dir = crate::support::test_support::temp_dir();
-        std::fs::create_dir_all(dir.join("elsewhere")).unwrap();
+        let dir = temp_dir();
+        fs::create_dir_all(dir.join("elsewhere")).unwrap();
         let (original, copy, link) = (
             dir.join("elsewhere/original.png"),
             dir.join("copy.png"),
             dir.join("link.png"),
         );
-        std::fs::write(&original, "the same bytes").unwrap();
-        std::fs::write(&copy, "the same bytes").unwrap();
+        fs::write(&original, "the same bytes").unwrap();
+        fs::write(&copy, "the same bytes").unwrap();
         std::os::unix::fs::symlink(&original, &link).unwrap();
         let progress = super::Progress::default();
         let paths = vec![copy.clone(), link.clone()];
@@ -1275,9 +1281,9 @@ mod tests {
         let mut find_duplicates = super::FindDuplicates::new();
         (find_duplicates.groups, find_duplicates.seen) = (groups, seen);
         find_duplicates.checked = [copy.clone()].into();
-        std::fs::write(&original, "edited by its own path").unwrap();
+        fs::write(&original, "edited by its own path").unwrap();
         let groups = find_duplicates.kept_beside_checked();
-        assert!(!crate::files::file_io::are_as_seen(&groups[0].1));
+        assert!(!file_io::are_as_seen(&groups[0].1));
     }
 
     /// By what the delete judged of each file, not by how many files it handled. Risk: the user
@@ -1334,15 +1340,15 @@ mod tests {
         egui::Context,
         super::FindDuplicates,
         [PathBuf; 2],
-        crate::support::test_support::TempDir,
+        TempDir,
     ) {
         use crate::support::test_support::{app_on, contract_folder, run_background_until};
         let whole = contract_folder();
         let dir = whole.join("copies");
-        std::fs::create_dir_all(&dir).unwrap();
+        fs::create_dir_all(&dir).unwrap();
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
         image::RgbImage::new(3, 3).save(&a).unwrap();
-        std::fs::copy(&a, &b).unwrap();
+        fs::copy(&a, &b).unwrap();
         let (mut app, ctx) = app_on(&dir);
         assert!(run_background_until(&mut app, &ctx, |a| !a
             .folder
@@ -1454,8 +1460,8 @@ mod tests {
             (removals.into_iter()).flat_map(|removal| changes.map(|change| (removal, change)))
         {
             let change = |file: &Path| match new_bytes {
-                Some(bytes) => std::fs::write(file, bytes),
-                None => std::fs::remove_file(file),
+                Some(bytes) => fs::write(file, bytes),
+                None => fs::remove_file(file),
             };
             let (mut app, ctx, found, files, _dir) = copies_found();
             if is_before {
@@ -1534,10 +1540,10 @@ mod tests {
     #[test]
     fn a_copy_the_trash_refused_stays_when_its_original_was_edited() {
         use crate::support::test_support::{SimulatedShare, app_on, run_background_until};
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
         image::RgbImage::new(3, 3).save(&a).unwrap();
-        std::fs::copy(&a, &b).unwrap();
+        fs::copy(&a, &b).unwrap();
         let (mut app, ctx) = app_on(&dir);
         assert!(run_background_until(&mut app, &ctx, |a| !a
             .folder
@@ -1561,7 +1567,7 @@ mod tests {
             "no question: {:?}",
             app.notice.text()
         );
-        std::fs::write(&a, "edited").unwrap();
+        fs::write(&a, "edited").unwrap();
         let (found, picked) = app.asked_targets().unwrap();
         app.notice.clear();
         app.delete_now(&ctx, Removal::ForGood, found, picked);
@@ -1644,14 +1650,14 @@ mod tests {
     #[test]
     fn a_delete_and_its_undo_reach_the_result() {
         use crate::support::test_support::{app_on, run_background_until};
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let pid = std::process::id();
         let (a, b) = (
             dir.join(format!("a{pid}.png")),
             dir.join(format!("b{pid}.png")),
         );
         image::RgbImage::new(3, 3).save(&a).unwrap();
-        std::fs::copy(&a, &b).unwrap();
+        fs::copy(&a, &b).unwrap();
         let (mut app, ctx) = app_on(&dir);
         assert!(run_background_until(&mut app, &ctx, |a| !a
             .folder
@@ -1708,7 +1714,7 @@ mod tests {
             ["No copy is left of 1 group."]
         );
         assert_eq!(told(&all, super::By::Size), ["No file is left of 1 group."]);
-        std::fs::remove_dir_all(a.parent().and_then(Path::parent).unwrap()).unwrap();
+        fs::remove_dir_all(a.parent().and_then(Path::parent).unwrap()).unwrap();
     }
 
     /// Risk: a Stop in the window also ends a copy started elsewhere (#427).
@@ -1771,7 +1777,7 @@ mod tests {
     /// Every other file keeps its result, and the count of files done still reaches the total.
     #[test]
     fn a_broken_file_costs_only_itself() {
-        let paths: Vec<std::path::PathBuf> = (0..40).map(|i| format!("/p/{i}").into()).collect();
+        let paths: Vec<PathBuf> = (0..40).map(|i| format!("/p/{i}").into()).collect();
         let p = super::Progress::default();
         let got = super::on_all_cores(&paths, &p, super::Step::Sizes, |path| {
             match path.ends_with("7") {
@@ -1786,13 +1792,13 @@ mod tests {
 
     #[test]
     fn compares_the_bytes() {
-        let dir = crate::support::test_support::temp_dir();
-        let files: Vec<std::path::PathBuf> = ["a", "b", "c"].iter().map(|n| dir.join(n)).collect();
-        std::fs::write(&files[0], vec![7u8; 100_000]).unwrap();
-        std::fs::write(&files[1], vec![7u8; 100_000]).unwrap();
+        let dir = temp_dir();
+        let files: Vec<PathBuf> = ["a", "b", "c"].iter().map(|n| dir.join(n)).collect();
+        fs::write(&files[0], vec![7u8; 100_000]).unwrap();
+        fs::write(&files[1], vec![7u8; 100_000]).unwrap();
         let mut other = vec![7u8; 100_000];
         other[99_999] = 8;
-        std::fs::write(&files[2], other).unwrap();
+        fs::write(&files[2], other).unwrap();
         let groups = super::same_contents(files.clone(), &super::Progress::default());
         assert_eq!(groups, [files[..2].to_vec()]);
     }
@@ -1800,11 +1806,11 @@ mod tests {
     /// Through a bind mount or a hard link. Risk: "all but the first" checks its only copy.
     #[test]
     fn one_file_reached_twice_is_one_file() {
-        let dir = crate::support::test_support::temp_dir();
-        let files: Vec<std::path::PathBuf> = ["a", "b", "c"].iter().map(|n| dir.join(n)).collect();
-        std::fs::write(&files[0], vec![7u8; 1000]).unwrap();
-        std::fs::hard_link(&files[0], &files[1]).unwrap();
-        std::fs::write(&files[2], vec![7u8; 1000]).unwrap();
+        let dir = temp_dir();
+        let files: Vec<PathBuf> = ["a", "b", "c"].iter().map(|n| dir.join(n)).collect();
+        fs::write(&files[0], vec![7u8; 1000]).unwrap();
+        fs::hard_link(&files[0], &files[1]).unwrap();
+        fs::write(&files[2], vec![7u8; 1000]).unwrap();
         let p = super::Progress::default();
         let (groups, _) = super::find(files.clone(), super::By::Checksum, false, false, &p);
         assert_eq!(groups, [vec![files[0].clone(), files[2].clone()]]);
@@ -1813,16 +1819,16 @@ mod tests {
     /// The reads look at Cancel, and the window no longer waits for the thread's answer.
     #[test]
     fn stop_leaves_at_once() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("a");
-        std::fs::write(&file, vec![7u8; 100_000]).unwrap();
+        fs::write(&file, vec![7u8; 100_000]).unwrap();
         let p = super::Progress::default();
         assert!(super::checksum(&file, &p).is_some());
         assert!(super::same_bytes(&file, &file, &p));
         p.is_cancelled.store(true, Ordering::Relaxed);
         assert!(super::checksum(&file, &p).is_none());
         assert!(!super::same_bytes(&file, &file, &p));
-        std::fs::remove_dir_all(dir).unwrap();
+        fs::remove_dir_all(dir).unwrap();
         let mut find_duplicates = FindDuplicates::new();
         let (_tx, rx) = std::sync::mpsc::channel();
         find_duplicates.groups_rx = Receiving::of(rx);
@@ -1842,10 +1848,10 @@ mod tests {
     /// window has taken the groups.
     #[test]
     fn the_sizes_come_with_the_groups() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
         image::RgbImage::new(3, 3).save(&a).unwrap();
-        std::fs::copy(&a, &b).unwrap();
+        fs::copy(&a, &b).unwrap();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
         let mut find_duplicates = FindDuplicates::new();
         app.start_find(&ctx, &mut find_duplicates);
@@ -1857,13 +1863,13 @@ mod tests {
             panic!("no groups");
         };
         drop(pointer);
-        let start = std::time::Instant::now();
+        let start = Instant::now();
         while app.busy.load(Ordering::Relaxed) > 0 && start.elapsed().as_secs() < 5 {
-            std::thread::yield_now();
+            thread::yield_now();
         }
         assert_eq!(app.busy.load(Ordering::Relaxed), 0);
         assert_eq!(groups.len(), 1);
-        let size = std::fs::metadata(&a).unwrap().len();
+        let size = fs::metadata(&a).unwrap().len();
         assert_eq!((sizes[&a], sizes[&b]), (size, size));
     }
 
@@ -1930,10 +1936,10 @@ mod tests {
         let mut grouped = vec![false; 8];
         let mut found = Vec::new();
         let on = std::sync::Mutex::new(Vec::new());
-        let here = std::thread::current().id();
+        let here = thread::current().id();
         group_block(&ks, 2, &mut grouped, &mut found, |k, _| {
             if k > 4 {
-                lock_even_if_poisoned(&on).push(std::thread::current().id());
+                lock_even_if_poisoned(&on).push(thread::current().id());
             }
             match k {
                 0 => vec![4],
@@ -2017,7 +2023,7 @@ mod tests {
     #[ignore]
     fn similarity_at_scale() {
         let dir = std::env::var("GLIMT_PHOTOS").expect("GLIMT_PHOTOS, a folder of photos");
-        let photos: Vec<image::RgbaImage> = (walkdir_images(std::path::Path::new(&dir)).iter())
+        let photos: Vec<image::RgbaImage> = (walkdir_images(Path::new(&dir)).iter())
             .filter_map(|p| image::open(p).ok())
             .map(|i| i.thumbnail(256, 256).to_rgba8())
             .filter(|i| i.width().min(i.height()) > 32)
@@ -2042,7 +2048,7 @@ mod tests {
                 .collect();
             let paths: Vec<PathBuf> = (0..n).map(|i| format!("/p/{i}").into()).collect();
             for percent in [95, 90, 85] {
-                let start = std::time::Instant::now();
+                let start = Instant::now();
                 let groups = similar(paths.clone(), sigs.clone(), percent, &Progress::default());
                 println!(
                     "{n:>7} {percent}%: {:>6.0} ms, {} groups",
@@ -2059,11 +2065,11 @@ mod tests {
     #[ignore]
     fn find_similar_at_scale() {
         let dir = std::env::var("GLIMT_PHOTOS").expect("GLIMT_PHOTOS, a folder of photos");
-        let paths = walkdir_images(std::path::Path::new(&dir));
+        let paths = walkdir_images(Path::new(&dir));
         let n = paths.len();
         // Saved to the cache the first time and read from it the second.
         for _ in 0..2 {
-            let start = std::time::Instant::now();
+            let start = Instant::now();
             let (groups, _) = find(
                 paths.clone(),
                 By::Similar(90),
@@ -2081,9 +2087,9 @@ mod tests {
     }
 
     /// The JPEG and PNG files in `dir` and below.
-    fn walkdir_images(dir: &std::path::Path) -> Vec<PathBuf> {
+    fn walkdir_images(dir: &Path) -> Vec<PathBuf> {
         let mut out = Vec::new();
-        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        for e in fs::read_dir(dir).into_iter().flatten().flatten() {
             let p = e.path();
             if p.is_dir() {
                 out.extend(walkdir_images(&p));
@@ -2099,12 +2105,12 @@ mod tests {
     /// And no other, and ends in the last of them.
     #[test]
     fn a_search_makes_the_passes_the_window_shows() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let files: Vec<PathBuf> = ["a.png", "b.png"].iter().map(|n| dir.join(n)).collect();
         image::RgbaImage::from_pixel(8, 8, image::Rgba([9, 0, 0, 255]))
             .save(&files[0])
             .unwrap();
-        std::fs::copy(&files[0], &files[1]).unwrap();
+        fs::copy(&files[0], &files[1]).unwrap();
         for (by, _) in ALL {
             let p = Progress::default();
             find(files.clone(), by, false, false, &p);
@@ -2119,8 +2125,8 @@ mod tests {
 
     #[test]
     fn finds_duplicates() {
-        let dir = crate::support::test_support::temp_dir();
-        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        let dir = temp_dir();
+        fs::create_dir_all(dir.join("sub")).unwrap();
         let (a, b, c, d) = (
             dir.join("a.png"),
             dir.join("sub/a.png"),
@@ -2130,7 +2136,7 @@ mod tests {
         let gradient =
             image::RgbaImage::from_fn(64, 48, |x, _| image::Rgba([x as u8 * 4, 0, 0, 255]));
         gradient.save(&a).unwrap();
-        std::fs::copy(&a, &b).unwrap();
+        fs::copy(&a, &b).unwrap();
         // c looks like a but is another file; d is something else.
         image::RgbaImage::from_fn(64, 48, |x, y| {
             image::Rgba([x as u8 * 4, (y == 0) as u8, 0, 255])

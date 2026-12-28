@@ -357,17 +357,19 @@ fn names_left_for_the_next_start(
 
 #[cfg(test)]
 mod tests {
+    use crate::support::test_support::{SimulatedShare, temp_dir};
+
     /// As a FAT card mounted with an iso8859-1 charset gives. It reads the listing as any other,
     /// and goes through hidden names. Risk: the look at the new name finds the file itself, and the
     /// rename is refused as a name that exists already (#383).
     #[test]
     fn a_case_only_rename_of_a_name_that_is_not_utf8_is_a_swap() {
         use std::os::unix::ffi::OsStrExt;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let name = |bytes: &[u8]| dir.join(std::ffi::OsStr::from_bytes(bytes));
         let (from, to) = (name(b"\xe9IMG.JPG"), name(b"\xe9img.jpg"));
         std::fs::write(&from, "photo").unwrap();
-        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        let share = SimulatedShare::over(&dir);
         share.folds_case();
         let swap = super::is_a_swap(std::slice::from_ref(&from), &[to], &[]);
         // The fold answers looks, which count no rule.

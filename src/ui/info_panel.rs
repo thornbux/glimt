@@ -1035,22 +1035,34 @@ pub(crate) fn read_keyword_tree() -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    use crate::files::file_io;
+    use crate::files::jobs;
+    use crate::model::listing;
+    use crate::support::test_support::{
+        SimulatedShare, assert_panel_slides, contract_folder, draw_until_answered, open_now,
+        saved_lists_held, temp_dir, unlisted, unlisted_with,
+    };
     use crate::support::test_support::{app_on, run_background_until};
+    use std::fs;
     use std::path::Path;
+    use std::slice;
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::Duration;
     use std::time::Instant;
 
     /// Written to the tree's file meanwhile.
     #[test]
     fn another_windows_keywords_show_after_a_change() {
         let id = std::process::id();
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, ctx) = app_on(&dir);
         let (other, mine) = (format!("GlimtTestOther{id}"), format!("GlimtTestMine{id}"));
         let file = crate::files::config::keyword_tree_path().unwrap();
         let change = |add: Vec<String>, remove: Option<String>| {
             let edit =
                 |old: &[u8]| crate::metadata::xmp::keyword_tree_file_changed(old, add, remove);
-            crate::files::file_io::edit_shared(&file, edit).unwrap();
+            file_io::edit_shared(&file, edit).unwrap();
         };
         change(vec![other.clone()], None);
         app.change_keyword_tree(vec![mine.clone()], None);
@@ -1059,17 +1071,17 @@ mod tests {
             tree.contains(&other) && tree.contains(&mine)
         };
         let shown = run_background_until(&mut app, &ctx, has_both);
-        crate::files::file_io::wait_for_queued_writes();
+        file_io::wait_for_queued_writes();
         change(Vec::new(), Some(other.clone()));
         change(Vec::new(), Some(mine.clone()));
-        std::fs::remove_dir_all(&dir).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
         assert!(shown, "the other window's keyword is not in the tree");
     }
 
     /// And they stay after the writer is done, so a later edit in the panel keeps them.
     #[test]
     fn added_keywords_show_in_the_panel_at_once() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
         let (mut app, ctx) = app_on(&dir);
         // The panel asks in each frame it is drawn, and takes the answer then.
@@ -1078,7 +1090,7 @@ mod tests {
             if app.info_panel.metadata_edit.is_some() {
                 break;
             }
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            thread::sleep(Duration::from_millis(10));
         }
         let targets = app.targets().unwrap();
         app.add_keywords_to_selected(&ctx, targets, vec!["beach".into()]);
@@ -1097,7 +1109,7 @@ mod tests {
     #[test]
     fn keywords_added_to_the_selected_keep_a_keyword_with_a_comma_whole() {
         use crate::metadata::xmp;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         for name in ["a.png", "b.png", "c.png"] {
             image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
         }
@@ -1110,7 +1122,7 @@ mod tests {
             if app.info_panel.metadata_edit.is_some() {
                 break;
             }
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            thread::sleep(Duration::from_millis(10));
         }
         assert_eq!(
             app.info_panel.metadata_edit.as_ref().unwrap().keywords,
@@ -1127,7 +1139,7 @@ mod tests {
             .iter()
             .map(|f| xmp::read(&dir.join(f)).keywords)
             .collect();
-        std::fs::remove_dir_all(&dir).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
         assert!(all_written, "the files have {on_disk:?}");
         assert_eq!(shown_keywords, (name, "Smith, John".to_owned()));
     }
@@ -1137,7 +1149,7 @@ mod tests {
     #[test]
     fn a_large_keyword_tree_is_laid_out_only_where_it_is_seen() {
         use eframe::egui;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
         let (mut app, ctx) = app_on(&dir);
         read_panel(&mut app, &ctx);
@@ -1158,7 +1170,7 @@ mod tests {
     /// image shown.
     #[test]
     fn an_answer_for_another_file_is_dropped() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         for name in ["a.png", "b.png"] {
             image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
         }
@@ -1167,14 +1179,14 @@ mod tests {
         let a = dir.join("a.png");
         assert_eq!(app.path(app.list.shown()), a);
         // A stand-in for the reader, whose answers the test sends.
-        let (answers, rx) = std::sync::mpsc::channel();
+        let (answers, rx) = mpsc::channel();
         app.info_panel.exif_answers = rx;
         app.show_file(&ctx, 1);
         app.request_and_take_exif(&ctx);
         answers
             .send(super::ExifRead {
                 path: a.clone(),
-                identity: crate::files::file_io::IdentityRead::in_a_test(a.clone(), None),
+                identity: file_io::IdentityRead::in_a_test(a.clone(), None),
                 rows: vec![("Camera", "late".into())],
                 all: Vec::new(),
                 meta: Default::default(),
@@ -1211,10 +1223,10 @@ mod tests {
         use super::{Drawn, KEPT_WHILE_READING, drawn, kept_for};
         let (a, b) = (Path::new("/p/a.jpg"), Path::new("/p/b.jpg"));
         let since = Instant::now();
-        let tiny = std::time::Duration::from_micros(1);
+        let tiny = Duration::from_micros(1);
         let last = since + KEPT_WHILE_READING - tiny;
         // The clock is past the end when the frame's moment is looked at.
-        std::thread::sleep(KEPT_WHILE_READING + tiny);
+        thread::sleep(KEPT_WHILE_READING + tiny);
         for now in [since, since + KEPT_WHILE_READING / 2, last] {
             assert_eq!(drawn(a, b, Some(since), now), Drawn::KeptWhileReading);
             assert_eq!(
@@ -1231,14 +1243,14 @@ mod tests {
     /// They cannot be edited meanwhile.
     #[test]
     fn a_read_that_does_not_answer_keeps_the_rows_before_a_moment() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         for name in ["a.png", "b.png"] {
             image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
         }
         let (mut app, ctx) = app_on(&dir);
         read_panel(&mut app, &ctx);
         // A stand-in for a reader that does not answer.
-        let (_answers, rx) = std::sync::mpsc::channel::<super::ExifRead>();
+        let (_answers, rx) = mpsc::channel::<super::ExifRead>();
         app.info_panel.exif_answers = rx;
         app.show_file(&ctx, 1);
         app.request_and_take_exif(&ctx);
@@ -1258,22 +1270,22 @@ mod tests {
     /// Risk: for one frame the rows are drawn but not as kept, with their GPS link enabled.
     #[test]
     fn the_rows_and_whether_they_are_kept_are_decided_at_one_moment() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         for name in ["a.png", "b.png"] {
             image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
         }
         let (mut app, ctx) = app_on(&dir);
         read_panel(&mut app, &ctx);
         // A stand-in for a reader that does not answer.
-        let (_answers, rx) = std::sync::mpsc::channel::<super::ExifRead>();
+        let (_answers, rx) = mpsc::channel::<super::ExifRead>();
         app.info_panel.exif_answers = rx;
         app.show_file(&ctx, 1);
-        let edge = std::time::Duration::from_millis(50);
+        let edge = Duration::from_millis(50);
         let since = Instant::now().checked_sub(super::KEPT_WHILE_READING - edge);
         app.info_panel.reading_since = since;
         app.request_and_take_exif(&ctx);
         // The time runs out after the drawing has begun.
-        std::thread::sleep(edge * 2);
+        thread::sleep(edge * 2);
         let b = dir.join("b.png");
         let drawn = app.info_panel.rows_drawn_for(&b).map(|(_, drawn)| drawn);
         assert_eq!(drawn, Some(super::Drawn::KeptWhileReading));
@@ -1283,14 +1295,14 @@ mod tests {
     #[cfg(feature = "accessibility")]
     #[test]
     fn the_rows_kept_of_the_image_before_are_disabled() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         for name in ["a.png", "b.png"] {
             image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
         }
         let (mut app, ctx) = app_on(&dir);
         read_panel(&mut app, &ctx);
         // A stand-in for a reader that does not answer.
-        let (_answers, rx) = std::sync::mpsc::channel::<super::ExifRead>();
+        let (_answers, rx) = mpsc::channel::<super::ExifRead>();
         app.info_panel.exif_answers = rx;
         let place = "59.9, 10.7";
         app.info_panel.exif = Some((dir.join("a.png"), vec![("GPS", place.into())]));
@@ -1317,14 +1329,14 @@ mod tests {
     #[cfg(feature = "accessibility")]
     #[test]
     fn the_exif_windows_fields_kept_of_the_image_before_are_disabled() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         for name in ["a.png", "b.png"] {
             image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
         }
         let (mut app, ctx) = app_on(&dir);
         read_panel(&mut app, &ctx);
         // A stand-in for a reader that does not answer.
-        let (_answers, rx) = std::sync::mpsc::channel::<super::ExifRead>();
+        let (_answers, rx) = mpsc::channel::<super::ExifRead>();
         app.info_panel.exif_answers = rx;
         let model = "Test Camera 1";
         app.info_panel.exif_all = vec![("Camera", "Model".into(), model.into())];
@@ -1353,19 +1365,17 @@ mod tests {
     /// It draws nothing once it is out.
     #[test]
     fn the_info_panel_slides_and_then_rests() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
         let (mut app, ctx) = app_on(&dir);
         // The image and its EXIF are in first.
-        crate::support::test_support::draw_until_answered(
+        draw_until_answered(
             &mut app,
             &ctx,
             |app, ui| app.info_panel(ui, true),
             |app| app.list.decodes_pending().is_empty() && app.info_panel.metadata_edit.is_some(),
         );
-        crate::support::test_support::assert_panel_slides(|ui, is_shown| {
-            app.info_panel(ui, is_shown)
-        });
+        assert_panel_slides(|ui, is_shown| app.info_panel(ui, is_shown));
     }
 
     /// As it does in each frame it is drawn.
@@ -1375,7 +1385,7 @@ mod tests {
             if app.info_panel.metadata_edit.is_some() {
                 return;
             }
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            thread::sleep(Duration::from_millis(10));
         }
         panic!("the panel never read the file");
     }
@@ -1384,7 +1394,7 @@ mod tests {
     /// keywords is saved onto the other photo.
     #[test]
     fn the_panel_reads_again_a_name_that_another_file_has_taken() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         for (name, keyword) in [("a.png", "first"), ("b.png", "second")] {
             image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
             crate::metadata::xmp::add_keywords(&dir.join(name), &[keyword.into()]).unwrap();
@@ -1401,14 +1411,14 @@ mod tests {
         let side = crate::metadata::xmp::sidecar;
         let (a, b, c) = (dir.join("a.png"), dir.join("b.png"), dir.join("c.png"));
         for (from, to) in [(&a, &c), (&b, &a), (&c, &b)] {
-            std::fs::rename(from, to).unwrap();
-            std::fs::rename(side(from), side(to)).unwrap();
+            fs::rename(from, to).unwrap();
+            fs::rename(side(from), side(to)).unwrap();
         }
         app.start_listing(&ctx);
         assert!(run_background_until(&mut app, &ctx, |a| a.list.identity(0) != before));
         let read_again = (0..500).any(|_| {
             app.request_and_take_exif(&ctx);
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            thread::sleep(Duration::from_millis(10));
             keywords(&app) == Some(vec!["second".to_owned()])
         });
         assert!(
@@ -1420,11 +1430,11 @@ mod tests {
     /// Risk: an edit typed while Rename Many swaps two names is saved to the other photo.
     #[test]
     fn an_edit_follows_its_photo_through_a_rename() {
-        let d = crate::support::test_support::contract_folder();
+        let d = contract_folder();
         let (a, b) = (d.join("a.png"), d.join("b.png"));
         // The fixture's sidecars only say whose they are, which is not XMP to write into.
         for p in [&a, &b] {
-            std::fs::remove_file(crate::metadata::xmp::sidecar(p)).unwrap();
+            fs::remove_file(crate::metadata::xmp::sidecar(p)).unwrap();
         }
         let (mut app, ctx) = app_on(&d);
         app.show_file(&ctx, 0);
@@ -1435,9 +1445,9 @@ mod tests {
         );
         app.rename_in_background(
             &ctx,
-            crate::support::test_support::unlisted(vec![a.clone(), b.clone()]),
+            unlisted(vec![a.clone(), b.clone()]),
             vec![b.clone(), a.clone()],
-            crate::files::file_io::PickedFiles::new(vec![a.clone(), b.clone()]),
+            file_io::PickedFiles::new(vec![a.clone(), b.clone()]),
         );
         app.info_panel.metadata_edit.as_mut().unwrap().comment = "Red".into();
         let comment = |p: &std::path::Path| crate::metadata::xmp::read(p).comment;
@@ -1449,7 +1459,7 @@ mod tests {
     /// was before the edit.
     #[test]
     fn an_edit_is_saved_when_its_image_is_left() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let a = dir.join("a.png");
         for p in [&a, &dir.join("b.png")] {
             image::RgbImage::new(4, 4).save(p).unwrap();
@@ -1462,12 +1472,12 @@ mod tests {
         read_panel(&mut app, &ctx);
         // A long sidecar job of another file holds the one sidecar thread, so the save of the edit
         // cannot land before the panel reads the image again.
-        let (release, released) = std::sync::mpsc::channel::<()>();
+        let (release, released) = mpsc::channel::<()>();
         let other = vec![(dir.join("c.png"), ())];
         app.write_sidecars(
             &ctx,
             "Other",
-            crate::support::test_support::unlisted_with(other),
+            unlisted_with(other),
             move |_, _| released.recv().map_or(Ok(()), |()| Err(Default::default())),
             |_, _| None,
         );
@@ -1487,7 +1497,7 @@ mod tests {
             if shows_a(&app) {
                 break;
             }
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            thread::sleep(Duration::from_millis(10));
         }
         assert!(shows_a(&app), "the panel never read the image again");
         let edit = app.info_panel.metadata_edit.as_ref().unwrap();
@@ -1497,7 +1507,7 @@ mod tests {
     /// As another window or a Lightroom import writes them.
     #[test]
     fn an_edit_in_the_panel_keeps_keywords_written_meanwhile() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("a.png");
         image::RgbImage::new(4, 4).save(&file).unwrap();
         let (mut app, ctx) = app_on(&dir);
@@ -1518,20 +1528,20 @@ mod tests {
     /// opened before the listing ended. Risk: the keyword is lost.
     #[test]
     fn an_edit_read_from_a_saved_row_is_saved_when_another_folder_opens() {
-        let _lists = crate::support::test_support::saved_lists_held();
-        let dir = crate::support::test_support::temp_dir();
+        let _lists = saved_lists_held();
+        let dir = temp_dir();
         let other = dir.with_extension("other");
         for d in [&dir, &other] {
-            let _ = std::fs::remove_dir_all(d);
-            std::fs::create_dir_all(d).unwrap();
+            let _ = fs::remove_dir_all(d);
+            fs::create_dir_all(d).unwrap();
         }
         image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
         image::RgbImage::new(4, 4)
             .save(other.join("c.png"))
             .unwrap();
         let (mut app, ctx) = app_on(&dir);
-        let dir = crate::model::listing::real_dir(&dir);
-        let other = crate::model::listing::real_dir(&other);
+        let dir = listing::real_dir(&dir);
+        let other = listing::real_dir(&other);
         let file = dir.join("a.png");
         app.set_remember_file_lists(true);
         app.refresh(&ctx);
@@ -1544,9 +1554,9 @@ mod tests {
         // The listing saves after it sent its list, so the test waits for the file.
         let saved = || {
             (0..250).find_map(|_| {
-                crate::files::file_io::wait_for_queued_writes();
+                file_io::wait_for_queued_writes();
                 crate::model::saved_list::read(&key).or_else(|| {
-                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    thread::sleep(Duration::from_millis(20));
                     None
                 })
             })
@@ -1554,7 +1564,7 @@ mod tests {
         assert!(saved().is_some());
         // The folder opened again shows its saved rows, and the panel reads the first one.
         let show_saved_rows = |app: &mut crate::App| {
-            crate::support::test_support::open_now(app, &ctx, dir.clone());
+            open_now(app, &ctx, dir.clone());
             app.take_saved_list(&ctx, saved().unwrap());
             assert!(app.list.has_unchecked_entries());
             app.info_panel.metadata_edit = None;
@@ -1571,7 +1581,7 @@ mod tests {
             !a.folder.is_listing() && !a.list.has_unchecked_entries()
         }));
         app.info_panel.metadata_edit.as_mut().unwrap().keywords = "beach".into();
-        crate::support::test_support::open_now(&mut app, &ctx, other.clone());
+        open_now(&mut app, &ctx, other.clone());
         assert!(run_background_until(&mut app, &ctx, |a| !a
             .folder
             .is_listing()));
@@ -1583,13 +1593,13 @@ mod tests {
         show_saved_rows(&mut app);
         app.info_panel.metadata_edit.as_mut().unwrap().keywords = "beach, sea".into();
         app.save_metadata_edit(&ctx);
-        crate::support::test_support::open_now(&mut app, &ctx, other.clone());
+        open_now(&mut app, &ctx, other.clone());
         sidecars_written(&mut app);
         assert_eq!(crate::metadata::xmp::read(&file).keywords, ["beach", "sea"]);
         app.set_remember_file_lists(false);
-        crate::files::file_io::wait_for_queued_writes();
+        file_io::wait_for_queued_writes();
         for d in [&dir, &other] {
-            std::fs::remove_dir_all(d).unwrap();
+            fs::remove_dir_all(d).unwrap();
         }
     }
 
@@ -1597,7 +1607,7 @@ mod tests {
     /// program put at the name.
     #[test]
     fn an_edit_whose_look_failed_takes_the_lists_identity() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
         let (mut app, ctx) = app_on(&dir);
         // The folder is read again only for a refusal (`ListIsOld`), not for the change.
@@ -1607,11 +1617,11 @@ mod tests {
             app.list.identity(0).is_some(),
             "the listing gave no identity"
         );
-        let share = crate::support::test_support::SimulatedShare::over(a.parent().unwrap());
+        let share = SimulatedShare::over(a.parent().unwrap());
         share.fails(&a, libc::EIO);
         read_panel(&mut app, &ctx);
         drop(share);
-        std::fs::rename(&a, dir.join("kept.png")).unwrap();
+        fs::rename(&a, dir.join("kept.png")).unwrap();
         image::RgbImage::new(2, 2).save(&a).unwrap();
         let before = app.folder.last_listed();
         app.info_panel.metadata_edit.as_mut().unwrap().keywords = "beach".into();
@@ -1619,7 +1629,7 @@ mod tests {
         assert!(run_background_until(&mut app, &ctx, |a| {
             !a.file_operations.is_writing_sidecars()
         }));
-        assert!(std::fs::symlink_metadata(crate::metadata::xmp::sidecar(&a)).is_err());
+        assert!(fs::symlink_metadata(crate::metadata::xmp::sidecar(&a)).is_err());
         let refused = |a: &crate::App| a.folder.last_listed() > before;
         assert!(
             run_background_until(&mut app, &ctx, refused),
@@ -1631,7 +1641,7 @@ mod tests {
     /// goes into the sidecar of a file another program put at the name (#348).
     #[test]
     fn an_edit_of_a_file_glimt_wrote_anew_keeps_the_identity_read() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
         let (mut app, ctx) = app_on(&dir);
         // The folder is read again only for a refusal (`ListIsOld`), not for the changes.
@@ -1645,50 +1655,50 @@ mod tests {
         image::RgbImage::new(3, 3)
             .save(dir.join("new.png"))
             .unwrap();
-        std::fs::rename(dir.join("new.png"), &a).unwrap();
-        app.files_changed(&ctx, std::slice::from_ref(&a));
+        fs::rename(dir.join("new.png"), &a).unwrap();
+        app.files_changed(&ctx, slice::from_ref(&a));
         read_panel(&mut app, &ctx);
         // Another program puts another file at the name before the listing.
-        std::fs::rename(&a, dir.join("kept.png")).unwrap();
+        fs::rename(&a, dir.join("kept.png")).unwrap();
         image::RgbImage::new(2, 2).save(&a).unwrap();
         app.info_panel.metadata_edit.as_mut().unwrap().keywords = "beach".into();
         app.save_metadata_edit(&ctx);
         assert!(run_background_until(&mut app, &ctx, |a| {
             !a.file_operations.is_writing_sidecars()
         }));
-        assert!(std::fs::symlink_metadata(crate::metadata::xmp::sidecar(&a)).is_err());
+        assert!(fs::symlink_metadata(crate::metadata::xmp::sidecar(&a)).is_err());
     }
 
     /// The file given at open has no identity in the list yet. Risk: a keyword goes into the
     /// sidecar of a file another program put at the name.
     #[test]
     fn an_edit_of_a_file_shown_before_its_listing_keeps_the_identity_read() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let start = dir.with_extension("start");
         for d in [&dir, &start] {
-            let _ = std::fs::remove_dir_all(d);
-            std::fs::create_dir_all(d).unwrap();
+            let _ = fs::remove_dir_all(d);
+            fs::create_dir_all(d).unwrap();
         }
         image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
         let (mut app, ctx) = app_on(&start);
         // The folder is read again only for a refusal (`ListIsOld`), not for the change.
         app.config.auto_refresh = false;
-        let a = crate::model::listing::real_dir(&dir).join("a.png");
-        crate::support::test_support::open_now(&mut app, &ctx, a.clone());
+        let a = listing::real_dir(&dir).join("a.png");
+        open_now(&mut app, &ctx, a.clone());
         assert_eq!(app.list.files(), ["a.png"]);
         assert!(app.folder.is_listing() && app.list.identity(0).is_none());
         read_panel(&mut app, &ctx);
         // Another program puts another file at the name before the listing is taken.
-        std::fs::rename(&a, dir.join("kept.png")).unwrap();
+        fs::rename(&a, dir.join("kept.png")).unwrap();
         image::RgbImage::new(2, 2).save(&a).unwrap();
         app.info_panel.metadata_edit.as_mut().unwrap().keywords = "beach".into();
         app.save_metadata_edit(&ctx);
         assert!(run_background_until(&mut app, &ctx, |a| {
             !a.file_operations.is_writing_sidecars() && !a.folder.is_listing()
         }));
-        assert!(std::fs::symlink_metadata(crate::metadata::xmp::sidecar(&a)).is_err());
+        assert!(fs::symlink_metadata(crate::metadata::xmp::sidecar(&a)).is_err());
         for d in [&dir, &start] {
-            std::fs::remove_dir_all(d).unwrap();
+            fs::remove_dir_all(d).unwrap();
         }
     }
 
@@ -1697,25 +1707,25 @@ mod tests {
     /// a photo on a card was opened is refused as of another file.
     #[test]
     fn an_edit_forgets_the_identity_read_when_the_listing_finds_none() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let start = dir.with_extension("start");
         for d in [&dir, &start] {
-            let _ = std::fs::remove_dir_all(d);
-            std::fs::create_dir_all(d).unwrap();
+            let _ = fs::remove_dir_all(d);
+            fs::create_dir_all(d).unwrap();
         }
         image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
         let (mut app, ctx) = app_on(&start);
         app.config.auto_refresh = false;
-        let a = crate::model::listing::real_dir(&dir).join("a.png");
-        crate::support::test_support::open_now(&mut app, &ctx, a.clone());
+        let a = listing::real_dir(&dir).join("a.png");
+        open_now(&mut app, &ctx, a.clone());
         read_panel(&mut app, &ctx);
         let read = app.info_panel.metadata_edit.as_ref().unwrap();
         assert!(read.file.identity().is_some(), "the read kept no identity");
         app.take_listed_files(&ctx, vec![("a.png".into(), None)], true);
         app.request_and_take_exif(&ctx);
         // The same picture under another inode.
-        std::fs::copy(&a, dir.join("copy.png")).unwrap();
-        std::fs::rename(dir.join("copy.png"), &a).unwrap();
+        fs::copy(&a, dir.join("copy.png")).unwrap();
+        fs::rename(dir.join("copy.png"), &a).unwrap();
         app.info_panel.metadata_edit.as_mut().unwrap().keywords = "beach".into();
         app.save_metadata_edit(&ctx);
         assert!(run_background_until(&mut app, &ctx, |a| {
@@ -1723,14 +1733,14 @@ mod tests {
         }));
         assert_eq!(crate::metadata::xmp::read(&a).keywords, ["beach"]);
         for d in [&dir, &start] {
-            std::fs::remove_dir_all(d).unwrap();
+            fs::remove_dir_all(d).unwrap();
         }
     }
 
     /// Risk: the panel sends both fields as it read them, and the empty one clears the description.
     #[test]
     fn an_alt_text_edit_in_the_panel_keeps_a_description_written_meanwhile() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("a.png");
         image::RgbImage::new(4, 4).save(&file).unwrap();
         let (mut app, ctx) = app_on(&dir);
@@ -1753,13 +1763,13 @@ mod tests {
     /// Such as by a tool that describes it.
     #[test]
     fn a_changed_shown_file_is_read_again_in_the_info_panel() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("a.png");
         image::RgbImage::new(4, 4).save(&file).unwrap();
         let (mut app, ctx) = app_on(&dir);
         read_panel(&mut app, &ctx);
         crate::metadata::xmp::add_keywords(&file, &["beach".into()]).unwrap();
-        app.files_changed(&ctx, std::slice::from_ref(&file));
+        app.files_changed(&ctx, slice::from_ref(&file));
         read_panel(&mut app, &ctx);
         assert_eq!(
             app.info_panel
@@ -1776,7 +1786,7 @@ mod tests {
     /// shown meanwhile ends the wait.
     #[test]
     fn a_reread_waits_for_the_panels_own_save() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("a.png");
         image::RgbImage::new(4, 4).save(&file).unwrap();
         image::RgbImage::new(4, 4).save(dir.join("b.png")).unwrap();
@@ -1791,17 +1801,17 @@ mod tests {
         // A long sidecar job of another file holds the one sidecar thread until `other` is dropped,
         // so the panel's own save waits behind it. A job that is only counted would let the save
         // end before the panel looked.
-        let (other, hold) = std::sync::mpsc::channel::<()>();
+        let (other, hold) = mpsc::channel::<()>();
         let b = vec![(dir.join("b.png"), ())];
         app.write_sidecars(
             &ctx,
             "Other",
-            crate::support::test_support::unlisted_with(b),
+            unlisted_with(b),
             move |_, _| hold.recv().map_or(Ok(()), |()| Err(Default::default())),
             |_, _| None,
         );
         app.info_panel.metadata_edit.as_mut().unwrap().keywords = "sea".into();
-        app.files_changed(&ctx, std::slice::from_ref(&file));
+        app.files_changed(&ctx, slice::from_ref(&file));
         app.request_and_take_exif(&ctx);
         assert!(
             app.info_panel.metadata_edit.is_some() && app.info_panel.reread_after_write.is_some()
@@ -1832,14 +1842,9 @@ mod tests {
         );
         // Another image shown while the wait runs ends it, and its own panel is read.
         let other = app
-            .start_job_of(
-                "Other",
-                1,
-                crate::files::jobs::JobWrites::TheirSidecars,
-                Vec::new(),
-            )
+            .start_job_of("Other", 1, jobs::JobWrites::TheirSidecars, Vec::new())
             .unwrap();
-        app.files_changed(&ctx, std::slice::from_ref(&file));
+        app.files_changed(&ctx, slice::from_ref(&file));
         app.show_file(&ctx, 1);
         app.request_and_take_exif(&ctx);
         assert!(app.info_panel.reread_after_write.is_none());
@@ -1850,7 +1855,7 @@ mod tests {
     /// still writes it is read once that job is over.
     #[test]
     fn the_panel_waits_only_for_writes_of_its_file() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
         image::RgbImage::new(4, 4).save(&a).unwrap();
         image::RgbImage::new(4, 4).save(&b).unwrap();
@@ -1863,14 +1868,9 @@ mod tests {
         app.show_file(&ctx, 0);
         read_panel(&mut app, &ctx);
         let other = app
-            .start_job_of(
-                "Other",
-                1,
-                crate::files::jobs::JobWrites::TheirSidecars,
-                vec![b.clone()],
-            )
+            .start_job_of("Other", 1, jobs::JobWrites::TheirSidecars, vec![b.clone()])
             .unwrap();
-        app.files_changed(&ctx, std::slice::from_ref(&a));
+        app.files_changed(&ctx, slice::from_ref(&a));
         app.request_and_take_exif(&ctx);
         assert!(
             app.info_panel.reread_after_write.is_none(),
@@ -1878,12 +1878,7 @@ mod tests {
         );
         drop(other);
         let writing = app
-            .start_job_of(
-                "Saving",
-                1,
-                crate::files::jobs::JobWrites::TheirSidecars,
-                vec![a.clone()],
-            )
+            .start_job_of("Saving", 1, jobs::JobWrites::TheirSidecars, vec![a.clone()])
             .unwrap();
         app.show_file(&ctx, 1);
         app.request_and_take_exif(&ctx);
@@ -1908,7 +1903,7 @@ mod tests {
     /// are refused for good while the panel shows them as saved.
     #[test]
     fn an_answer_taken_while_another_file_waits_is_read_again() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
         image::RgbImage::new(4, 4).save(&a).unwrap();
         image::RgbImage::new(4, 4).save(&b).unwrap();
@@ -1917,14 +1912,11 @@ mod tests {
             .folder
             .is_listing()));
         // A stand-in for the reader, whose answers the test sends.
-        let (answers, rx) = std::sync::mpsc::channel();
+        let (answers, rx) = mpsc::channel();
         app.info_panel.exif_answers = rx;
         let answer_of_a = |app: &crate::App| super::ExifRead {
             path: a.clone(),
-            identity: crate::files::file_io::IdentityRead::in_a_test(
-                a.clone(),
-                app.list.identity(0),
-            ),
+            identity: file_io::IdentityRead::in_a_test(a.clone(), app.list.identity(0)),
             rows: Vec::new(),
             all: Vec::new(),
             meta: Default::default(),
@@ -1935,12 +1927,7 @@ mod tests {
         app.request_and_take_exif(&ctx);
         // b's sidecar is being written, so b is read only once that job is over.
         let writing = app
-            .start_job_of(
-                "Saving",
-                1,
-                crate::files::jobs::JobWrites::TheirSidecars,
-                vec![b.clone()],
-            )
+            .start_job_of("Saving", 1, jobs::JobWrites::TheirSidecars, vec![b.clone()])
             .unwrap();
         app.show_file(&ctx, 1);
         app.request_and_take_exif(&ctx);

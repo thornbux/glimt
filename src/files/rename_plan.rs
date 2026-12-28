@@ -370,6 +370,7 @@ pub(crate) fn names_of_each_file(moves: &[(PathBuf, PathBuf)]) -> Vec<Vec<&Path>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
     /// (old name, new name, sidecars as (old name, new name)).
     type Photos<'a> = &'a [(&'a str, &'a str, &'a [(&'a str, &'a str)])];
@@ -523,7 +524,7 @@ mod tests {
     /// are no swap.
     #[test]
     fn the_plan_finds_the_middle_of_a_swap_by_its_renames() {
-        let p = |s: &str| std::path::PathBuf::from(s);
+        let p = |s: &str| PathBuf::from(s);
         let swap = [
             (p("/d/a"), p("/d/.t0")),
             (p("/d/b"), p("/d/.t1")),
@@ -541,7 +542,7 @@ mod tests {
     /// its count gives it, apart from its marks.
     #[test]
     fn the_halves_move_only_the_files_followed() {
-        let p = |s: &str| std::path::PathBuf::from(s);
+        let p = |s: &str| PathBuf::from(s);
         let swap = [
             (p("a"), p(".t0")),
             (p("b"), p(".t1")),
@@ -563,7 +564,7 @@ mod tests {
     /// To their ends: a goes to b and b to a, and a plain rename is itself.
     #[test]
     fn pairs_follow_the_steps() {
-        let p = |n: &str| std::path::PathBuf::from(n);
+        let p = |n: &str| PathBuf::from(n);
         let moves = vec![
             (p("a"), p(".t0")),
             (p("b"), p(".t1")),

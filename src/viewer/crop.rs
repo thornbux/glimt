@@ -204,12 +204,14 @@ fn part_pixels(part: egui::Rect, [w, h]: [usize; 2]) -> [u32; 4] {
 
 #[cfg(test)]
 mod tests {
+    use crate::support::test_support::temp_dir;
+    use crate::ui::actions;
     use eframe::egui;
 
     /// Enter in a text field belongs to the field.
     #[test]
     fn enter_in_a_text_field_does_not_save_the_crop() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
         let crop = super::Crop {
             path: dir.join("a.png"),
@@ -250,7 +252,7 @@ mod tests {
     /// The Enter that opens an image from the grid never saves a part chosen before.
     #[test]
     fn the_grid_ends_a_crop() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
         let crop = super::Crop {
             path: dir.join("a.png"),
@@ -259,7 +261,7 @@ mod tests {
             part: None,
         };
         app.viewing.start_crop(crop);
-        app.run(&ctx, crate::ui::actions::Action::ImageAreaGrid);
+        app.run(&ctx, actions::Action::ImageAreaGrid);
         assert!(!app.viewing.is_cropping());
         // Crop chosen in the grid opens the image.
         app.start_crop();
@@ -269,9 +271,9 @@ mod tests {
     /// Esc (or Q) back to the grid ends a crop, so that the next Enter there does not save it.
     #[test]
     fn going_back_to_the_grid_ends_a_crop() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
-        app.run(&ctx, crate::ui::actions::Action::ImageAreaGrid);
+        app.run(&ctx, actions::Action::ImageAreaGrid);
         app.panel.open_from_grid();
         let crop = super::Crop {
             path: dir.join("a.png"),
@@ -280,14 +282,14 @@ mod tests {
             part: None,
         };
         app.viewing.start_crop(crop);
-        app.run(&ctx, crate::ui::actions::Action::LeaveFullScreen);
+        app.run(&ctx, actions::Action::LeaveFullScreen);
         assert!(app.panel.is_area_grid_shown() && !app.viewing.is_cropping());
     }
 
     /// A part behind the grid is never saved, however the grid came back.
     #[test]
     fn a_crop_behind_the_grid_is_not_shown() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, _ctx) = crate::support::test_support::app_on(&dir);
         app.list.set_files(vec!["a.png".into()]);
         let crop = super::Crop {
@@ -323,7 +325,7 @@ mod tests {
     #[test]
     fn a_crop_gets_the_stars_of_its_image() {
         use crate::support::test_support::{app_on, run_background_until};
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let a = dir.join("a.png");
         image::RgbImage::new(8, 8).save(&a).unwrap();
         let (mut app, ctx) = app_on(&dir);

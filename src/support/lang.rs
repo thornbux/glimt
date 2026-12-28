@@ -427,6 +427,8 @@ fn unquote(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use crate::support::test_support::broken;
+
     /// A translation's code, and also a language's own, as `$LANG` does.
     #[test]
     fn the_language_setting_reads_a_language_code() {
@@ -1090,7 +1092,7 @@ msgstr[1] "bilder"
     #[test]
     fn survives_broken_po_files() {
         let seed = "msgid \"a\\\"b\"\nmsgstr \"c\\n\"\n\"d\"\nmsgid \"x\"\nmsgid_plural \"xs\"\nmsgstr[0] \"y\"\nmsgstr[1] \"ys\"\n";
-        for bytes in crate::support::test_support::broken(seed.as_bytes()) {
+        for bytes in broken(seed.as_bytes()) {
             super::parse(&String::from_utf8_lossy(&bytes));
         }
     }

@@ -981,16 +981,19 @@ fn holds_folder_reached_by_link(
 
 #[cfg(test)]
 mod tests {
+    use crate::support::test_support::temp_dir;
+    use std::fs;
+
     /// An entry under a folder replaced by a file (ENOTDIR), or in a loop of links (ELOOP), is
     /// gone, not told.
     #[test]
     fn an_entry_that_names_no_file_is_gone() {
-        let dir = crate::support::test_support::temp_dir();
-        std::fs::write(dir.join("f"), "").unwrap();
+        let dir = temp_dir();
+        fs::write(dir.join("f"), "").unwrap();
         std::os::unix::fs::symlink(dir.join("loop"), dir.join("loop")).unwrap();
         let mut left_out = Vec::new();
         let under_a_file = dir.join("f").join("a.png");
-        let look = std::fs::symlink_metadata(&under_a_file);
+        let look = fs::symlink_metadata(&under_a_file);
         assert!(super::looked_at(look, &under_a_file, &mut left_out).is_none());
         let link = dir.join("loop");
         assert!(super::looked_at(link.metadata(), &link, &mut left_out).is_none());

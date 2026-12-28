@@ -384,6 +384,7 @@ fn thumbnail_set_aside_by(path: &std::path::Path, listed: &std::path::Path) -> O
 
 #[cfg(test)]
 mod tests {
+    use crate::support::test_support::temp_dir;
     use crate::support::test_support::{app_on, contract_folder};
 
     /// Those of a folder of plain files are set aside by that folder.
@@ -434,7 +435,7 @@ mod tests {
     #[test]
     fn a_share_inside_a_tree_sets_aside_only_its_own_thumbnails() {
         use crate::files::new_names::test_mount;
-        let tree = crate::support::test_support::temp_dir();
+        let tree = temp_dir();
         let nas = tree.join("nas");
         test_mount(&nas, Some("cifs"));
         let set_aside_by = |path: &str| super::thumbnail_set_aside_by(&tree.join(path), &tree);

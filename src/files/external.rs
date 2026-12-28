@@ -1127,6 +1127,11 @@ fn host_data_dirs(home: &str) -> [String; 2] {
 
 #[cfg(test)]
 mod tests {
+    use crate::support::test_support::{broken, temp_dir};
+    use std::fs;
+    use std::thread;
+    use std::time::{Duration, Instant};
+
     /// By its last error line, or by its exit status when it printed nothing. Risk: a program it
     /// left behind (an application `gio launch` started) that holds its errors open keeps the
     /// failure back.
@@ -1140,9 +1145,9 @@ mod tests {
         assert_eq!(run("echo one >&2; echo two >&2; exit 1"), Err("two".into()));
         assert_eq!(run("exit 0"), Ok(()));
         assert_eq!(run("exit 3"), Err("sh: exit status: 3".into()));
-        let start = std::time::Instant::now();
+        let start = Instant::now();
         assert_eq!(run("sleep 8 & exit 3"), Err("sh: exit status: 3".into()));
-        assert!(start.elapsed() < std::time::Duration::from_secs(5));
+        assert!(start.elapsed() < Duration::from_secs(5));
     }
 
     /// Without it, the program fails saying how to give it. Outside a Flatpak it is just the
@@ -1197,16 +1202,16 @@ mod tests {
             .process_group(0)
             .spawn()
             .unwrap();
-        let watchdog = super::Watchdog::new(child.id(), std::time::Duration::from_millis(100));
-        let start = std::time::Instant::now();
+        let watchdog = super::Watchdog::new(child.id(), Duration::from_millis(100));
+        let start = Instant::now();
         assert!(!child.wait().unwrap().success());
-        assert!(watchdog.gave_up() && start.elapsed() < std::time::Duration::from_secs(5));
+        assert!(watchdog.gave_up() && start.elapsed() < Duration::from_secs(5));
         // One that ends in time is left alone, and the watchdog says so.
         let mut quick = std::process::Command::new("true")
             .process_group(0)
             .spawn()
             .unwrap();
-        let watchdog = super::Watchdog::new(quick.id(), std::time::Duration::from_secs(10));
+        let watchdog = super::Watchdog::new(quick.id(), Duration::from_secs(10));
         assert!(quick.wait().unwrap().success() && !watchdog.gave_up());
     }
 
@@ -1220,16 +1225,16 @@ mod tests {
             .process_group(0)
             .spawn()
             .unwrap();
-        let watchdog = super::Watchdog::new(child.id(), std::time::Duration::from_millis(300));
+        let watchdog = super::Watchdog::new(child.id(), Duration::from_millis(300));
         // A second, three times the limit, fed every tenth.
         for _ in 0..10 {
-            std::thread::sleep(std::time::Duration::from_millis(100));
+            thread::sleep(Duration::from_millis(100));
             watchdog.feed();
         }
         assert!(!watchdog.gave_up());
-        let start = std::time::Instant::now();
+        let start = Instant::now();
         assert!(!child.wait().unwrap().success());
-        assert!(watchdog.gave_up() && start.elapsed() < std::time::Duration::from_secs(5));
+        assert!(watchdog.gave_up() && start.elapsed() < Duration::from_secs(5));
     }
 
     /// Risk: a program whose work is no longer wanted runs on until it writes, or to its end (#388:
@@ -1237,7 +1242,7 @@ mod tests {
     #[test]
     fn a_program_no_longer_wanted_is_stopped_before_it_writes() {
         let mut child = super::stoppable_command("sleep").arg("10").spawn().unwrap();
-        let start = std::time::Instant::now();
+        let start = Instant::now();
         let wanted: super::StillWanted = std::sync::Arc::new(|| false);
         let (_, _, ended) = super::counted_output_of(
             &mut child,
@@ -1248,7 +1253,7 @@ mod tests {
         );
         assert_eq!(ended, super::Ended::Failed);
         assert!(
-            start.elapsed() < std::time::Duration::from_secs(2),
+            start.elapsed() < Duration::from_secs(2),
             "{:?}",
             start.elapsed()
         );
@@ -1258,7 +1263,7 @@ mod tests {
     /// for.
     #[test]
     fn a_helper_that_outlives_term_is_killed() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let pid_file = dir.join("pid_file");
         let script = format!(
             "(trap '' TERM; exec sleep 30) & echo $! > '{}'; while :; do echo y; done",
@@ -1276,14 +1281,14 @@ mod tests {
             None,
         );
         assert!(out.is_none());
-        let pid = std::fs::read_to_string(&pid_file).unwrap();
-        std::fs::remove_file(&pid_file).unwrap();
+        let pid = fs::read_to_string(&pid_file).unwrap();
+        fs::remove_file(&pid_file).unwrap();
         let proc = std::path::Path::new("/proc").join(pid.trim());
         // Reaped by init once killed; a zombie for a moment before that.
         let gone = (0..100).any(|_| {
-            let state = std::fs::read_to_string(proc.join("stat")).unwrap_or_default();
+            let state = fs::read_to_string(proc.join("stat")).unwrap_or_default();
             state.is_empty() || state.contains(") Z ") || {
-                std::thread::sleep(std::time::Duration::from_millis(20));
+                thread::sleep(Duration::from_millis(20));
                 false
             }
         });
@@ -1294,7 +1299,7 @@ mod tests {
     #[test]
     fn a_program_stopped_for_its_output_is_not_waited_for_a_second() {
         let mut child = super::stoppable_command("yes").spawn().unwrap();
-        let start = std::time::Instant::now();
+        let start = Instant::now();
         let (out, _, _) = super::counted_output_of(
             &mut child,
             1 << 30,
@@ -1304,7 +1309,7 @@ mod tests {
         );
         assert!(out.is_none());
         let took = start.elapsed();
-        assert!(took < std::time::Duration::from_millis(800), "{took:?}");
+        assert!(took < Duration::from_millis(800), "{took:?}");
     }
 
     /// Risk: ffmpeg, handed the terminal Glimt was started from, stops itself (SIGTTOU), and every
@@ -1330,7 +1335,7 @@ mod tests {
             .spawn()
             .unwrap();
         let mut has_waited = false;
-        let limit = std::time::Duration::from_millis(500);
+        let limit = Duration::from_millis(500);
         let (out, err, ended) = super::counted_output_of(
             &mut child,
             1 << 20,
@@ -1338,7 +1343,7 @@ mod tests {
             |_| {
                 if !has_waited {
                     has_waited = true;
-                    std::thread::sleep(std::time::Duration::from_millis(1500));
+                    thread::sleep(Duration::from_millis(1500));
                 }
                 true
             },
@@ -1352,33 +1357,33 @@ mod tests {
     /// another by then. The answer comes without waiting for it.
     #[test]
     fn output_of_signals_nothing_after_the_wait() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let pid_file = dir.join("pid_file");
         let script = format!("sleep 5 >/dev/null & echo $! > '{}'", pid_file.display());
         let mut child = super::stoppable_command("sh")
             .args(["-c", &script])
             .spawn()
             .unwrap();
-        let limit = std::time::Duration::from_millis(300);
-        let start = std::time::Instant::now();
+        let limit = Duration::from_millis(300);
+        let start = Instant::now();
         let (_, _, ok) = super::output_of(&mut child, 1024, limit);
-        assert!(ok && start.elapsed() < std::time::Duration::from_secs(3));
-        std::thread::sleep(std::time::Duration::from_millis(800));
-        let helper: i32 = std::fs::read_to_string(&pid_file)
+        assert!(ok && start.elapsed() < Duration::from_secs(3));
+        thread::sleep(Duration::from_millis(800));
+        let helper: i32 = fs::read_to_string(&pid_file)
             .unwrap()
             .trim()
             .parse()
             .unwrap();
         // A helper that was ended may stay a zombie where nothing reaps it (a container), so its
         // state is read rather than asked with signal 0.
-        let stat = std::fs::read_to_string(format!("/proc/{helper}/stat")).unwrap_or_default();
+        let stat = fs::read_to_string(format!("/proc/{helper}/stat")).unwrap_or_default();
         let alive = (stat.rsplit(')').next()).is_some_and(|s| s.trim_start().starts_with('S'));
         #[allow(unsafe_code)]
         // SAFETY: This ends the test's own helper.
         unsafe {
             libc::kill(helper, 9)
         };
-        std::fs::remove_file(pid_file).unwrap();
+        fs::remove_file(pid_file).unwrap();
         assert!(alive, "the watchdog signalled the group after the wait");
     }
 
@@ -1388,9 +1393,9 @@ mod tests {
     fn run_limited_ends_at_its_limit() {
         let mut sleep = super::stoppable_command("sleep");
         sleep.arg("30");
-        let start = std::time::Instant::now();
-        let ended = super::run_limited(sleep, 1024, std::time::Duration::from_millis(200));
-        assert!(ended.is_err() && start.elapsed() < std::time::Duration::from_secs(5));
+        let start = Instant::now();
+        let ended = super::run_limited(sleep, 1024, Duration::from_millis(200));
+        assert!(ended.is_err() && start.elapsed() < Duration::from_secs(5));
         let mut echo = super::stoppable_command("sh");
         echo.args(["-c", "echo yes; echo why >&2"]);
         assert_eq!(
@@ -1420,16 +1425,16 @@ mod tests {
     /// In the first data folder that has them.
     #[test]
     fn names_applications() {
-        let dir = crate::support::test_support::temp_dir();
-        std::fs::create_dir_all(dir.join("a/applications")).unwrap();
-        std::fs::create_dir_all(dir.join("b/applications")).unwrap();
-        std::fs::write(
+        let dir = temp_dir();
+        fs::create_dir_all(dir.join("a/applications")).unwrap();
+        fs::create_dir_all(dir.join("b/applications")).unwrap();
+        fs::write(
             dir.join("a/applications/x.desktop"),
             "[Desktop Entry]\nName=Ex\n",
         )
         .unwrap();
-        std::fs::write(dir.join("b/applications/x.desktop"), "Name=Other\n").unwrap();
-        std::fs::write(dir.join("b/applications/y.desktop"), "Name=Why\n").unwrap();
+        fs::write(dir.join("b/applications/x.desktop"), "Name=Other\n").unwrap();
+        fs::write(dir.join("b/applications/y.desktop"), "Name=Why\n").unwrap();
         let mut sh = super::stoppable_command("sh");
         sh.env("XDG_DATA_HOME", dir.join("a"))
             .env("XDG_DATA_DIRS", dir.join("b"));
@@ -1579,16 +1584,14 @@ mod tests {
             c:tile_grid:height=500|c:rotation=-90|t:stream_index=0|t:tile_horizontal_offset=0|\
             t:tile_vertical_offset=0|t:stream_index=1|t:tile_horizontal_offset=512|\
             t:tile_vertical_offset=0\n";
-        for bytes in crate::support::test_support::broken(probe.as_bytes()) {
+        for bytes in broken(probe.as_bytes()) {
             let text = String::from_utf8_lossy(&bytes);
             if let Some(filter) = super::heif_filter(&text) {
                 assert!(!filter.contains(';'), "{filter}");
             }
             super::heif_size(&text);
         }
-        for bytes in
-            crate::support::test_support::broken(b"width=1920\nheight=1080\nrotation=-90\n")
-        {
+        for bytes in broken(b"width=1920\nheight=1080\nrotation=-90\n") {
             super::size_in(&String::from_utf8_lossy(&bytes));
         }
     }

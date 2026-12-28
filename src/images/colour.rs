@@ -732,16 +732,20 @@ pub(crate) fn start_screen_wait() {
 
 #[cfg(test)]
 mod tests {
+    use crate::support::test_support::{broken, change_shared_settings, temp_dir};
     use crate::support::threads::lock_even_if_poisoned;
+    use std::fs;
+    use std::thread;
+    use std::time::{Duration, Instant};
 
     /// A file that is no profile is refused with the reason. The answer comes with the busy
     /// pointer.
     #[test]
     fn a_profile_is_set_in_the_background() {
-        let _held = crate::support::test_support::change_shared_settings();
-        let dir = crate::support::test_support::temp_dir();
+        let _held = change_shared_settings();
+        let dir = temp_dir();
         let junk = dir.join("junk");
-        std::fs::write(&junk, b"no profile").unwrap();
+        fs::write(&junk, b"no profile").unwrap();
         let (busy, ctx) = (std::sync::Arc::default(), eframe::egui::Context::default());
         let mut changes = super::ProfileChanges::default();
         let junk_name = junk.to_string_lossy().into_owned();
@@ -754,7 +758,7 @@ mod tests {
         };
         changes.ask(&busy, &ctx, srgb);
         let mut answers = Vec::new();
-        let took = std::time::Instant::now();
+        let took = Instant::now();
         while answers.len() < 2 && took.elapsed().as_secs() < 5 {
             match changes.next() {
                 Some((
@@ -765,10 +769,10 @@ mod tests {
                     _pointer,
                 )) => answers.push((name, answer.is_ok())),
                 Some(_) => panic!("a screen profile was not asked for, or the work broke"),
-                None => std::thread::sleep(std::time::Duration::from_millis(10)),
+                None => thread::sleep(Duration::from_millis(10)),
             }
         }
-        std::fs::remove_file(&junk).unwrap();
+        fs::remove_file(&junk).unwrap();
         answers.sort();
         let mut expected = vec![(junk_name, false), ("srgb".to_owned(), true)];
         expected.sort();
@@ -779,7 +783,7 @@ mod tests {
     /// A photo with a damaged colour profile is shown as it is.
     #[test]
     fn survives_broken_device_lists() {
-        for bytes in crate::support::test_support::broken(b"([objectpath '/a', '/b'],)") {
+        for bytes in broken(b"([objectpath '/a', '/b'],)") {
             super::first_quoted(&String::from_utf8_lossy(&bytes));
         }
     }
@@ -787,7 +791,7 @@ mod tests {
     #[test]
     fn survives_broken_profiles() {
         let img = image::DynamicImage::new_rgb8(2, 2);
-        for bytes in crate::support::test_support::broken(&super::ADOBE_RGB) {
+        for bytes in broken(&super::ADOBE_RGB) {
             let _ = super::convert(img.clone(), Some(&bytes), false, true);
         }
     }
@@ -851,11 +855,11 @@ mod tests {
     /// leaves the one there; an sRGB screen profile counts as none.
     #[test]
     fn shows_through_a_screen_profile() {
-        let _held = crate::support::test_support::change_shared_settings();
-        let dir = crate::support::test_support::temp_dir();
+        let _held = change_shared_settings();
+        let dir = temp_dir();
         let write = |name: &str, bytes: Vec<u8>| {
             let file = dir.join(name);
-            std::fs::write(&file, bytes).unwrap();
+            fs::write(&file, bytes).unwrap();
             file.to_string_lossy().into_owned()
         };
         let p3 = write(
@@ -941,7 +945,7 @@ mod tests {
     #[test]
     fn rendering_intent_picks_its_table() {
         use moxcms::{LutDataType, LutStore, LutType, LutWarehouse, Matrix3d};
-        let _held = crate::support::test_support::change_shared_settings();
+        let _held = change_shared_settings();
         // RGB to XYZ through a 2×2×2 grid, red and blue swapped in the colorimetric one.
         let table = |swap: bool| {
             let mut clut = Vec::new();
@@ -993,7 +997,7 @@ mod tests {
     #[test]
     fn a_profile_that_does_not_fit_the_pixels_is_none() {
         use moxcms::{DataColorSpace, Layout, LutDataType, LutStore, LutType, LutWarehouse};
-        let _held = crate::support::test_support::change_shared_settings();
+        let _held = change_shared_settings();
         // CMYK to XYZ through a 2×2×2×2 grid: a real CMYK profile, which moxcms makes a transform
         // from.
         let mut profile = moxcms::ColorProfile::default();
@@ -1042,7 +1046,7 @@ mod tests {
     /// change nothing. Risk: they reach the shared thumbnail cache and prints.
     #[test]
     fn hands_out_the_files_colours_whatever_the_view() {
-        let _held = crate::support::test_support::change_shared_settings();
+        let _held = change_shared_settings();
         let grey = || {
             image::DynamicImage::from(image::RgbaImage::from_pixel(
                 1,
@@ -1073,12 +1077,12 @@ mod tests {
     /// Whether `free` comes true within two seconds. Other tests' threads take the colour locks for
     /// a moment too.
     fn soon(free: impl Fn() -> bool) -> bool {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let deadline = Instant::now() + Duration::from_secs(2);
         while !free() {
-            if std::time::Instant::now() > deadline {
+            if Instant::now() > deadline {
                 return false;
             }
-            std::thread::sleep(std::time::Duration::from_millis(1));
+            thread::sleep(Duration::from_millis(1));
         }
         true
     }
@@ -1099,7 +1103,7 @@ mod tests {
             );
             PARSED.store(true, Ordering::Relaxed);
         }
-        let _held = crate::support::test_support::change_shared_settings();
+        let _held = change_shared_settings();
         // A profile no other test has, so that it is not in the cache already.
         let mut p3 = moxcms::ColorProfile::new_display_p3().encode().unwrap();
         p3[31] = 177;
@@ -1121,7 +1125,7 @@ mod tests {
             );
             READ.store(true, Ordering::Relaxed);
         }
-        let _held = crate::support::test_support::change_shared_settings();
+        let _held = change_shared_settings();
         super::READING.set(Some(check));
         super::colour_source(std::path::Path::new("/nonexistent/glimt.jpg"));
         super::READING.set(None);
@@ -1140,9 +1144,9 @@ mod tests {
             );
             READ.store(true, Ordering::Relaxed);
         }
-        let _held = crate::support::test_support::change_shared_settings();
+        let _held = change_shared_settings();
         *lock_even_if_poisoned(&super::SCREEN_WAIT.0) =
-            Some(std::time::Instant::now() + std::time::Duration::from_secs(60));
+            Some(Instant::now() + Duration::from_secs(60));
         super::READING.set(Some(check));
         super::take_desktop_screen(Some("/nonexistent/glimt-screen.icc"));
         super::READING.set(None);
@@ -1153,7 +1157,7 @@ mod tests {
     /// Not when the settings are set up before the window opens, which outlasts the wait.
     #[test]
     fn the_screen_wait_starts_where_colord_is_asked() {
-        let _held = crate::support::test_support::change_shared_settings();
+        let _held = change_shared_settings();
         *lock_even_if_poisoned(&super::SCREEN_WAIT.0) = None;
         let config = crate::files::config::Config {
             color_management: true,
@@ -1164,24 +1168,23 @@ mod tests {
         assert!(lock_even_if_poisoned(&super::SCREEN_WAIT.0).is_none());
         super::start_screen_wait();
         let deadline = lock_even_if_poisoned(&super::SCREEN_WAIT.0).take();
-        assert!(deadline.is_some_and(|d| d > std::time::Instant::now()));
+        assert!(deadline.is_some_and(|d| d > Instant::now()));
     }
 
     /// And not at all after.
     #[test]
     fn waits_for_the_screen_profile_until_the_deadline() {
         // The test above sets the deadline too.
-        let _held = crate::support::test_support::change_shared_settings();
-        let start = std::time::Instant::now();
-        *lock_even_if_poisoned(&super::SCREEN_WAIT.0) =
-            Some(start + std::time::Duration::from_millis(40));
+        let _held = change_shared_settings();
+        let start = Instant::now();
+        *lock_even_if_poisoned(&super::SCREEN_WAIT.0) = Some(start + Duration::from_millis(40));
         super::wait_for_screen();
         let waited = start.elapsed().as_millis();
         assert!((35..1000).contains(&waited), "{waited} ms");
         assert!(lock_even_if_poisoned(&super::SCREEN_WAIT.0).is_none());
         // A second wait of its own would take at least the 40 ms above. The bound leaves room for a
         // busy machine running the tests in parallel.
-        let start = std::time::Instant::now();
+        let start = Instant::now();
         super::wait_for_screen();
         let again = start.elapsed().as_millis();
         assert!(again < 30, "{again} ms");

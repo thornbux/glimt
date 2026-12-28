@@ -5237,6 +5237,18 @@ pub(crate) fn take_saves_failed() -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    use crate::support::test_support::{
+        SimulatedShare, broken, own_writer_held_or_timed, temp_dir,
+    };
+    use crate::support::threads;
+    use std::ffi::{OsStr, OsString};
+    use std::path::{Path, PathBuf};
+    use std::process;
+    use std::sync::Mutex;
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
     /// Of edits without their lock, one to a line.
     fn lock_warnings() -> String {
         let warnings = super::take_lock_warnings();
@@ -5248,7 +5260,7 @@ mod tests {
     /// volume, as it cannot say which card is mounted.
     #[test]
     fn a_volume_is_the_one_name_with_the_folders_device() {
-        let card = |name: &str, device: u64| (std::ffi::OsString::from(name), device);
+        let card = |name: &str, device: u64| (OsString::from(name), device);
         let volumes = || {
             [
                 card("7dc537c0-2a1a-45c1-8d6d-9ebaa90b6d76", 66306),
@@ -5256,10 +5268,7 @@ mod tests {
             ]
             .into_iter()
         };
-        fn of(
-            volumes: impl Iterator<Item = (std::ffi::OsString, u64)>,
-            device: u64,
-        ) -> Option<std::ffi::OsString> {
+        fn of(volumes: impl Iterator<Item = (OsString, u64)>, device: u64) -> Option<OsString> {
             super::the_one_volume_of_each(volumes)
                 .remove(&device)
                 .flatten()
@@ -5301,7 +5310,7 @@ mod tests {
     /// (#283).
     #[test]
     fn an_unreadable_volume_entry_leaves_the_volumes_unread() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         assert_eq!(super::volumes_in(&dir).map(|found| found.len()), Some(0));
         std::os::unix::fs::symlink(dir.join("gone"), dir.join("1234-ABCD")).unwrap();
         assert_eq!(super::volumes_in(&dir), None);
@@ -5312,8 +5321,8 @@ mod tests {
     #[test]
     fn a_check_that_knows_nothing_does_not_look() {
         use super::{KnownAs, is_still_the_file};
-        let path = &*crate::support::test_support::temp_dir();
-        let share = crate::support::test_support::SimulatedShare::over(path);
+        let path = &*temp_dir();
+        let share = SimulatedShare::over(path);
         let flag = super::ListIsOld::default();
         assert!(is_still_the_file(path, KnownAs::listed(None, &flag)).is_ok());
         assert_eq!(share.looks_made(), 0, "a check that knows nothing looked");
@@ -5332,14 +5341,13 @@ mod tests {
     fn survives_broken_mountinfo() {
         let seed = b"36 35 98:0 / /media/a\\040b rw,noatime master:1 - fuseblk /dev/sdb1 rw\n\
             22 1 0:21 / / rw - ext4 /dev/root rw\n";
-        for bytes in crate::support::test_support::broken(seed) {
-            let path = std::path::Path::new("/media/a b/x.jpg");
+        for bytes in broken(seed) {
+            let path = Path::new("/media/a b/x.jpg");
             super::file_system_type_in(&bytes, path, |_| Some("exfat".into()));
             super::is_mounted_whole_in(&bytes, path);
             super::mount_point_in(&bytes, path);
         }
-        for bytes in crate::support::test_support::broken(b"S:disk/by-uuid/1\nE:ID_FS_TYPE=exfat\n")
-        {
+        for bytes in broken(b"S:disk/by-uuid/1\nE:ID_FS_TYPE=exfat\n") {
             super::file_system_type_in_udev(&String::from_utf8_lossy(&bytes));
         }
     }
@@ -5348,7 +5356,7 @@ mod tests {
     /// waits for.
     #[test]
     fn a_save_error_in_a_test_stays_with_its_test() {
-        crate::support::threads::spawn_in_a_test(|| super::save_failed("another test's error"))
+        threads::spawn_in_a_test(|| super::save_failed("another test's error"))
             .join()
             .unwrap();
         assert_eq!(super::take_save_error(), None);
@@ -5358,7 +5366,7 @@ mod tests {
     /// for the whole job.
     #[test]
     fn saves_over_hard_links_give_one_note_with_their_count() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let noted = || super::OTHER_NAMES_NOTED.with_borrow_mut(|n| n.take_note());
         noted();
         for name in ["a.xmp", "b.xmp", "c.xmp"] {
@@ -5393,7 +5401,7 @@ mod tests {
     /// denied, stays as it was.
     #[test]
     fn tells_a_rename_the_file_system_cannot_do_in_plain_words() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let to = dir.join("a.jpg");
         let kind = super::file_system_type(&dir).unwrap();
         for errno in [18, 38, 95] {
@@ -5422,14 +5430,14 @@ mod tests {
             3 1 8:1 /run/media /run/media rw - ext4 /dev/sda1 rw\n\
             4 3 8:17 / /run/media/me/STICK rw - vfat /dev/sdb1 rw\n\
             5 1 8:33 /a\\040b /mnt/a\\040b rw - ext4 /dev/sdc1 rw\n";
-        let whole = |p: &str| super::is_mounted_whole_in(mounts, std::path::Path::new(p));
+        let whole = |p: &str| super::is_mounted_whole_in(mounts, Path::new(p));
         assert!(!whole("/srv"));
         assert!(!whole("/srv/photos/a.jpg"));
         assert!(whole("/run/media/me/STICK"));
         assert!(!whole("/run/media/me"));
         assert!(!whole("/mnt/a b"));
         assert!(whole("/tmp"));
-        assert!(!super::is_mounted_whole_in(b"", std::path::Path::new("/")));
+        assert!(!super::is_mounted_whole_in(b"", Path::new("/")));
     }
 
     /// The host's gio puts a trash at the top of its own mount too, though its root is not "/": a
@@ -5438,8 +5446,7 @@ mod tests {
     /// =/some/dir, on ext4, btrfs, overlay and vfat.
     #[test]
     fn tells_a_hosts_own_mount_from_a_flatpaks_bind_of_a_folder() {
-        let whole =
-            |mounts: &[u8], p: &str| super::is_mounted_whole_in(mounts, std::path::Path::new(p));
+        let whole = |mounts: &[u8], p: &str| super::is_mounted_whole_in(mounts, Path::new(p));
         // --filesystem=host on Fedora's btrfs, with a second disk of a subvolume of its own.
         let host = b"1 0 0:30 / / rw - tmpfs tmpfs rw\n\
             2 1 0:40 /root/srv /srv rw - btrfs /dev/sda3 rw,seclabel,subvolid=256,subvol=/root\n\
@@ -5479,9 +5486,8 @@ mod tests {
         let mounted = b"1 0 8:1 / / rw - ext4 /dev/sda1 rw\n\
             2 1 8:1 /srv/photos /home/u/photos rw - ext4 /dev/sda1 rw\n\
             3 1 8:17 / /run/media/u/STICK rw - vfat /dev/sdb1 rw\n";
-        let place =
-            |mounts: &[u8], p: &str| super::path_in_file_system_in(mounts, std::path::Path::new(p));
-        let path = |p: &str| Some(std::path::PathBuf::from(p));
+        let place = |mounts: &[u8], p: &str| super::path_in_file_system_in(mounts, Path::new(p));
+        let path = |p: &str| Some(PathBuf::from(p));
         assert_eq!(
             place(mounted, "/home/u/photos/2024"),
             path("/srv/photos/2024")
@@ -5493,7 +5499,7 @@ mod tests {
         assert_eq!(place(not_mounted, "/home/u/photos"), path("/home/u/photos"));
         assert_eq!(place(b"", "/home/u/photos"), None);
         // The real table places its own top.
-        assert!(super::path_in_file_system(std::path::Path::new("/")).is_some());
+        assert!(super::path_in_file_system(Path::new("/")).is_some());
     }
 
     /// A trash goes at its top where it is on another device than the folder above, as gio stops
@@ -5503,8 +5509,7 @@ mod tests {
     /// folder that gio does not take for the mount's trash.
     #[test]
     fn tells_a_hosts_mount_of_a_folder_by_the_folder_above_it() {
-        let whole =
-            |mounts: &[u8], p: &str| super::is_mounted_whole_in(mounts, std::path::Path::new(p));
+        let whole = |mounts: &[u8], p: &str| super::is_mounted_whole_in(mounts, Path::new(p));
         let mounts = b"1 0 0:30 / / rw - tmpfs tmpfs rw\n\
             2 1 8:2 /u /home/u rw - ext4 /dev/sda2 rw\n\
             3 2 8:1 /photos /home/u/photos rw - ext4 /dev/sda1 rw\n\
@@ -5538,7 +5543,7 @@ mod tests {
             13 1 8:113 / /media/me/NTFS rw - fuseblk /dev/sdh1 rw,user_id=0\n\
             broken\n";
         let udev = |dev: &[u8]| (dev == b"8:97").then(|| "exfat".to_owned());
-        let kind = |p: &str| super::file_system_type_in(mounts, std::path::Path::new(p), udev);
+        let kind = |p: &str| super::file_system_type_in(mounts, Path::new(p), udev);
         assert_eq!(kind("/home/me/a.jpg").as_deref(), Some("ext4"));
         let gvfs = "/run/user/1000/gvfs/sftp:host=nas/a.jpg";
         assert_eq!(kind(gvfs).as_deref(), Some("fuse.gvfsd-fuse"));
@@ -5568,7 +5573,7 @@ mod tests {
             Some("exfat")
         );
         assert_eq!(super::file_system_type_in_udev("E:ID_FS_TYPE=\n"), None);
-        let latin1 = std::path::Path::new(std::ffi::OsStr::from_bytes(b"/media/me/K\xf8RT/a.jpg"));
+        let latin1 = Path::new(OsStr::from_bytes(b"/media/me/K\xf8RT/a.jpg"));
         assert_eq!(
             super::file_system_type_in(mounts, latin1, udev).as_deref(),
             Some("vfat")
@@ -5596,7 +5601,7 @@ mod tests {
             7 1 0:65 / /mnt/vault rw - fuse vault rw\n\
             8 1 0:66 / /mnt/disk rw - autofs systemd-1 rw\n";
         let kind = |p: &str| {
-            let path = std::path::Path::new(p);
+            let path = Path::new(p);
             super::file_system_type_in(mounts, path, |_| None).unwrap()
         };
         for network in [
@@ -5616,7 +5621,7 @@ mod tests {
         }
         // A source of one plain word may be a user's name, and is not shown (#320).
         assert_eq!(super::shown_type(&kind("/mnt/vault")), "fuse");
-        let below = super::mounted_types_below_in(mounts, std::path::Path::new("/mnt"));
+        let below = super::mounted_types_below_in(mounts, Path::new("/mnt"));
         assert_eq!(below.iter().filter(|k| super::is_network(k)).count(), 4);
         assert!(super::is_remote("fuse") && !super::is_network("fuse"));
     }
@@ -5669,14 +5674,14 @@ mod tests {
             ("/media/me/EXFAT/.Trash-1000/info", "exfat"),
             ("/media/me/EXT4/.Trash-1000/info", "ext4"),
         ] {
-            let folder = std::path::Path::new(folder);
+            let folder = Path::new(folder);
             let kind = super::file_system_type_in(mounts, folder, udev);
             assert_eq!(kind.as_deref(), Some(on_disk));
             let mounted = super::mounted_type_in(mounts, folder);
             assert_eq!(mounted.as_deref(), Some("fuseblk"));
             assert!(!one_sync(&mounted.unwrap()), "{on_disk}");
         }
-        let home = super::mounted_type_in(mounts, std::path::Path::new("/home/me"));
+        let home = super::mounted_type_in(mounts, Path::new("/home/me"));
         assert!(one_sync(&home.unwrap()));
     }
 
@@ -5685,7 +5690,7 @@ mod tests {
     #[test]
     fn the_one_sync_is_asked_of_a_folder_by_its_mounts_type() {
         use crate::files::new_names::test_mount;
-        let folder = crate::support::test_support::temp_dir();
+        let folder = temp_dir();
         test_mount(&folder, Some("fuseblk"));
         assert!(!super::is_put_on_disk_by_one_sync(&folder.join("info")));
         test_mount(&folder, Some("ext4"));
@@ -5702,7 +5707,7 @@ mod tests {
             31 20 0:5 / /proc rw - proc proc rw\n\
             32 30 8:17 / /card rw - vfat /dev/sdb1 rw\n";
         let none = |_: &[u8]| None;
-        let kind = |m: &[u8], p: &str| super::file_system_type_in(m, std::path::Path::new(p), none);
+        let kind = |m: &[u8], p: &str| super::file_system_type_in(m, Path::new(p), none);
         assert_eq!(kind(mounts, "/proc/1/status"), None);
         assert_eq!(kind(mounts, "/card/a.jpg").as_deref(), Some("vfat"));
         assert_eq!(kind(mounts, "/home/a.jpg").as_deref(), Some("tmpfs"));
@@ -5716,7 +5721,7 @@ mod tests {
     /// leaves the file as it was, with no temporary file beside it.
     #[test]
     fn replace_name_runs_its_step_only_after_a_whole_write() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("b.png");
         super::create_file(&file, "old").unwrap();
         let full = || Err(std::io::Error::other("no space left"));
@@ -5743,7 +5748,7 @@ mod tests {
     #[test]
     fn a_rename_that_may_have_been_done_is_never_taken_back() {
         use super::RenameFailed::{self, MayHaveBeenDone, NotDone};
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (tmp, path) = (dir.join(".new"), dir.join("a.png"));
         std::fs::write(&tmp, "new").unwrap();
         std::fs::write(&path, "old").unwrap();
@@ -5784,7 +5789,7 @@ mod tests {
     /// source that is not there is told so.
     #[test]
     fn renames_in_one_step_never_over_a_file() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (a, b, c) = (dir.join("a"), dir.join("b"), dir.join("c"));
         std::fs::write(&a, "a").unwrap();
         std::fs::write(&b, "b").unwrap();
@@ -5802,15 +5807,15 @@ mod tests {
     /// refused keeps its name and loses the new one, and a source gone meanwhile counts as moved.
     #[test]
     fn renames_without_one_step_never_over_a_file() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (a, b, c) = (dir.join("a"), dir.join("b"), dir.join("c"));
-        let text = |p: &std::path::Path| std::fs::read_to_string(p).unwrap();
+        let text = |p: &Path| std::fs::read_to_string(p).unwrap();
         for links in [true, false] {
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(&a, "a").unwrap();
             std::fs::write(&b, "b").unwrap();
-            let share = crate::support::test_support::SimulatedShare::over(&dir);
+            let share = SimulatedShare::over(&dir);
             share.cannot_rename_in_one_step();
             if !links {
                 share.cannot_link();
@@ -5837,11 +5842,11 @@ mod tests {
     /// Risk: a step whose answer was lost reaches its caller as one not done, which then undoes it.
     #[test]
     fn a_step_whose_answer_was_lost_comes_as_maybe_done() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (a, b, c) = (dir.join("a.jpg"), dir.join("b.jpg"), dir.join("c.jpg"));
         std::fs::write(&a, "a").unwrap();
         std::fs::write(&c, "c").unwrap();
-        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        let share = SimulatedShare::over(&dir);
         // Done, its answer lost, and no look can tell afterwards.
         share.loses_answers_from(&a, libc::EIO);
         share.fails_after_step(&a, &[&a, &b], libc::EIO);
@@ -5867,19 +5872,19 @@ mod tests {
     fn a_rename_whose_answer_was_lost_is_done_only_with_its_file_at_the_new_name() {
         use super::{BeforeRename, done_after_all};
         use crate::files::new_names::test_mount;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (a, b) = (dir.join("a.jpg"), dir.join("b.jpg"));
         let lost = || Err(std::io::Error::from_raw_os_error(libc::EIO));
         // Glimt's own rename, done and its answer lost, of a file and of a folder.
         std::fs::write(&a, "a").unwrap();
-        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        let share = SimulatedShare::over(&dir);
         share.loses_answers_from(&a, libc::EIO);
         let renamed = super::rename_never_over(super::Checked::in_a_test(&a), &b);
         drop(share);
         renamed.done_in_a_test().in_a_test();
         let (sub, moved) = (dir.join("sub"), dir.join("moved"));
         std::fs::create_dir(&sub).unwrap();
-        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        let share = SimulatedShare::over(&dir);
         share.loses_answers_from(&sub, libc::EIO);
         let renamed = super::rename_never_over(super::Checked::in_a_test(&sub), &moved);
         drop(share);
@@ -5894,7 +5899,7 @@ mod tests {
         // A copy with the photo's size and time, such as `cp -p` makes, is another file where the
         // file system keeps a file's inode.
         std::fs::write(&b, "a").unwrap();
-        let same_time = |path: &std::path::Path, as_in: &std::path::Path| {
+        let same_time = |path: &Path, as_in: &Path| {
             let time = std::fs::symlink_metadata(as_in)
                 .unwrap()
                 .modified()
@@ -5925,10 +5930,10 @@ mod tests {
     /// failed, as nothing from before can tell it (#275).
     #[test]
     fn a_rename_after_a_failed_look_is_not_tried() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (a, b) = (dir.join("a.jpg"), dir.join("b.jpg"));
         std::fs::write(&a, "a").unwrap();
-        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        let share = SimulatedShare::over(&dir);
         share.fails(&a, libc::EIO);
         let renamed = super::rename_never_over(super::Checked::in_a_test(&a), &b);
         drop(share);
@@ -5944,19 +5949,19 @@ mod tests {
     fn a_rename_that_gave_its_file_a_new_time_counts_as_done() {
         use super::{BeforeRename, done_after_all};
         use crate::files::new_names::test_mount;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (a, b) = (dir.join("a.jpg"), dir.join("b.jpg"));
         let lost = || Err(std::io::Error::from_raw_os_error(libc::EIO));
-        let set_time = |path: &std::path::Path, time: std::time::SystemTime| {
+        let set_time = |path: &Path, time: SystemTime| {
             let file = std::fs::File::options().write(true).open(path).unwrap();
             file.set_modified(time).unwrap();
         };
-        let an_hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        let an_hour_ago = SystemTime::now() - Duration::from_secs(3600);
         std::fs::write(&a, "a").unwrap();
         set_time(&a, an_hour_ago);
         let before = BeforeRename::of(&a, &std::fs::symlink_metadata(&a).unwrap());
         std::fs::rename(&a, &b).unwrap();
-        set_time(&b, std::time::SystemTime::now());
+        set_time(&b, SystemTime::now());
         let judged = |kind: &str| {
             test_mount(&dir, Some(kind));
             let judged = done_after_all(lost(), &a, Some((&b, before)));
@@ -5966,7 +5971,7 @@ mod tests {
         assert!(judged("fuse.rclone"));
         assert!(!judged("ext4"));
         // A file of the same size with a time from before the rename is another file.
-        set_time(&b, an_hour_ago + std::time::Duration::from_secs(60));
+        set_time(&b, an_hour_ago + Duration::from_secs(60));
         assert!(!judged("fuse.rclone"));
     }
 
@@ -5975,7 +5980,7 @@ mod tests {
     /// right to it, a name too long) takes the new name back, so that the move is all or nothing.
     #[test]
     fn an_unlink_that_may_have_been_done_keeps_both_names() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (a, b) = (dir.join("a.jpg"), dir.join("b.jpg"));
         let answers = [
             (libc::EIO, true),
@@ -5990,7 +5995,7 @@ mod tests {
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(&a, "a").unwrap();
-            let share = crate::support::test_support::SimulatedShare::over(&dir);
+            let share = SimulatedShare::over(&dir);
             share.cannot_rename_in_one_step();
             share.unlink_fails(&a, errno);
             let renamed = super::rename_never_over(super::Checked::in_a_test(&a), &b);
@@ -6013,11 +6018,11 @@ mod tests {
     /// name and its own name both (#307).
     #[test]
     fn a_link_made_and_answered_already_there_is_a_rename_done() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (a, b, c) = (dir.join("a.jpg"), dir.join("b.jpg"), dir.join("c.jpg"));
         std::fs::write(&a, "a").unwrap();
         std::fs::write(&c, "c").unwrap();
-        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        let share = SimulatedShare::over(&dir);
         share.cannot_rename_in_one_step();
         share.link_answers_already_there(&a);
         let renamed = super::rename_never_over(super::Checked::in_a_test(&a), &b);
@@ -6038,7 +6043,7 @@ mod tests {
             2 1 0:50 / /home/u/Pictures/nas rw - cifs //nas/p rw\n\
             3 1 0:51 / /home/u/Pictures rw - ext4 /dev/sdb1 rw\n\
             4 1 0:52 / /home/u/Pictures2 rw - fuse.sshfs h: rw\n";
-        let below = |dir: &str| super::mounted_types_below_in(mounts, std::path::Path::new(dir));
+        let below = |dir: &str| super::mounted_types_below_in(mounts, Path::new(dir));
         assert_eq!(below("/home/u/Pictures"), ["cifs"]);
         assert_eq!(below("/home/u/Pictures/nas"), Vec::<String>::new());
         assert_eq!(below("/home"), ["cifs", "ext4", "fuse.sshfs"]);
@@ -6051,7 +6056,7 @@ mod tests {
         let mounts = b"1 0 8:1 / / rw - ext4 /dev/sda1 rw\n\
             2 1 0:50 / /home/u/Pictures/nas rw - cifs //nas/p rw\n\
             3 1 0:51 / /run/user/1000/gvfs rw - fuse.gvfsd-fuse gvfsd-fuse rw\n";
-        let at = |path: &str| super::mount_point_in(mounts, std::path::Path::new(path));
+        let at = |path: &str| super::mount_point_in(mounts, Path::new(path));
         assert_eq!(at("/home/u/Pictures/a.jpg"), Some("/".into()));
         let nas = Some("/home/u/Pictures/nas".into());
         assert_eq!(at("/home/u/Pictures/nas/b/a.jpg"), nas);
@@ -6072,7 +6077,7 @@ mod tests {
         let mut files: Vec<crate::model::listing::ListedName> =
             names.iter().map(|n| (n.into(), None)).collect();
         super::MOUNT_TABLES_PARSED.set(0);
-        super::forget_passing_identities(std::path::Path::new("/tmp"), &mut files);
+        super::forget_passing_identities(Path::new("/tmp"), &mut files);
         assert_eq!(super::MOUNT_TABLES_PARSED.get(), 1);
     }
 
@@ -6121,9 +6126,9 @@ mod tests {
             ("same", id(7)),
             ("given", None),
         ];
-        let rows = rows.map(|(name, identity)| (std::ffi::OsString::from(name), identity));
+        let rows = rows.map(|(name, identity)| (OsString::from(name), identity));
         let mut list = List::in_a_test(rows.to_vec());
-        list.forget_identities(&[std::ffi::OsStr::new("anew")].into());
+        list.forget_identities(&[OsStr::new("anew")].into());
         list.note_shown_before_its_listing("given".into());
         let folder = crate::model::folder::Folder::new(None, Vec::new(), Vec::new());
         // The edit of each row's file, read before the listing with the identity 7.
@@ -6151,7 +6156,7 @@ mod tests {
         use crate::model::list::List;
         let id = std::num::NonZeroU64::new;
         let rows = [("a", id(7)), ("fat", None)];
-        let rows = rows.map(|(name, identity)| (std::ffi::OsString::from(name), identity));
+        let rows = rows.map(|(name, identity)| (OsString::from(name), identity));
         let list = List::in_a_test(rows.to_vec());
         let folder = crate::model::folder::Folder::new(None, Vec::new(), Vec::new());
         let (a, fat) = (
@@ -6190,13 +6195,13 @@ mod tests {
     /// inode tells it, also when files came into it.
     #[test]
     fn a_folder_without_a_lasting_inode_is_told_by_its_time() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let picked = super::fingerprint(&dir).unwrap();
         assert_eq!(super::folder_time(picked, true), None);
         assert_eq!(super::folder_time(picked, false), Some(picked.2));
         super::is_still_the_folder(&dir, picked, false, &Default::default()).unwrap();
         // Another folder in its place, as a folder that files came into, has another time.
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        thread::sleep(Duration::from_millis(20));
         std::fs::write(dir.join("new.jpg"), "x").unwrap();
         assert!(super::is_still_the_folder(&dir, picked, false, &Default::default()).is_err());
         super::is_still_the_folder(&dir, picked, true, &Default::default()).unwrap();
@@ -6214,11 +6219,11 @@ mod tests {
     /// it, and a name whose kind changed between the pick and the act is refused either way.
     #[test]
     fn the_look_tells_whether_a_folder_or_a_file_was_picked() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         std::fs::create_dir_all(dir.join("folder")).unwrap();
         std::fs::write(dir.join("file"), "x").unwrap();
         let (folder, file) = (dir.join("folder"), dir.join("file"));
-        let picked = |paths: &[&std::path::PathBuf]| {
+        let picked = |paths: &[&PathBuf]| {
             let mut picked =
                 super::PickedFiles::new(paths.iter().map(|p| p.to_path_buf()).collect());
             picked.wait_until_taken();
@@ -6226,7 +6231,7 @@ mod tests {
         };
         let both = picked(&[&folder, &file]);
         // The file put in later gives the folder a time the clock's resolution tells apart.
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        thread::sleep(Duration::from_millis(20));
         std::fs::write(folder.join("new.jpg"), "x").unwrap();
         both.still_the_one_picked(&folder).unwrap();
         both.still_the_one_picked(&file).unwrap();
@@ -6242,13 +6247,13 @@ mod tests {
     /// unlooked.
     #[test]
     fn a_folder_without_a_known_time_is_told_by_its_inode() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (picked_dir, other) = (dir.join("picked"), dir.join("other"));
         std::fs::create_dir_all(&picked_dir).unwrap();
         std::fs::create_dir_all(&other).unwrap();
         for folder in [&picked_dir, &other] {
             let opened = std::fs::File::open(folder).unwrap();
-            opened.set_modified(std::time::UNIX_EPOCH).unwrap();
+            opened.set_modified(UNIX_EPOCH).unwrap();
         }
         let picked = super::fingerprint(&picked_dir).unwrap();
         assert_eq!(picked.2, super::TIME_NOT_KNOWN);
@@ -6266,10 +6271,10 @@ mod tests {
     /// which the user cannot open.
     #[test]
     fn a_path_through_an_opened_folder_is_asked_and_shown_by_its_name() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let opened = super::open_folder_not_through_link(&dir).unwrap();
         let through = super::path_through(&opened);
-        let shown = |p: &std::path::Path| super::shown_path(p);
+        let shown = |p: &Path| super::shown_path(p);
         assert_eq!(shown(&through.join("a.jpg")), shown(&dir.join("a.jpg")));
         assert_eq!(
             super::file_system_type(&through.join("a.jpg")),
@@ -6288,7 +6293,7 @@ mod tests {
         // The unlink of the old name fails with an error that may hide one done.
         std::fs::write(dir.join("a.jpg"), "a").unwrap();
         // The share is over the folder as opened, whose names the rename takes.
-        let share = crate::support::test_support::SimulatedShare::over(&through);
+        let share = SimulatedShare::over(&through);
         share.cannot_rename_in_one_step();
         share.unlink_fails(&through.join("a.jpg"), libc::EBADE);
         let renamed = super::rename_never_over(
@@ -6329,7 +6334,7 @@ mod tests {
     #[test]
     fn a_step_error_passed_on_shows_no_lost_answer() {
         use super::StepError;
-        let at = std::path::Path::new("/a.jpg");
+        let at = Path::new("/a.jpg");
         for number in [
             libc::EIO,
             libc::ETIMEDOUT,
@@ -6360,7 +6365,7 @@ mod tests {
     /// language.
     #[test]
     fn a_copy_kept_for_want_of_its_original_did_not_find_nothing() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (from, to) = (dir.join("a.jpg"), dir.join("b.jpg"));
         std::fs::write(&to, "copy").unwrap();
         let kept =
@@ -6376,19 +6381,19 @@ mod tests {
     /// nowhere and a name whose look failed are not renamed over.
     #[test]
     fn the_last_way_to_rename_goes_over_no_name_it_could_not_see() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (a, link, unseen) = (dir.join("a.jpg"), dir.join("link.jpg"), dir.join("c.jpg"));
         std::fs::write(&a, "a").unwrap();
         std::fs::write(&unseen, "c").unwrap();
         std::os::unix::fs::symlink(dir.join("nowhere"), &link).unwrap();
-        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        let share = SimulatedShare::over(&dir);
         share.fails(&unseen, libc::EIO);
         share.cannot_rename_in_one_step();
         share.cannot_link();
         let over_link = super::rename_never_over(super::Checked::in_a_test(&a), &link);
         let over_unseen = super::rename_never_over(super::Checked::in_a_test(&a), &unseen);
         drop(share);
-        let text = |p: &std::path::Path| std::fs::read_to_string(p).unwrap();
+        let text = |p: &Path| std::fs::read_to_string(p).unwrap();
         assert!(over_link.failed_in_a_test().is_name_taken());
         assert!(over_unseen.failed_in_a_test().is_name_taken());
         assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
@@ -6400,10 +6405,10 @@ mod tests {
     /// comes from the probe (#326).
     #[test]
     fn a_link_that_fails_on_a_disk_with_links_renames_nothing() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (a, b) = (dir.join("a.jpg"), dir.join("b.jpg"));
         std::fs::write(&a, "a").unwrap();
-        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        let share = SimulatedShare::over(&dir);
         share.cannot_rename_in_one_step();
         share.link_fails(&a, libc::EPERM);
         let renamed = super::rename_never_over(super::Checked::in_a_test(&a), &b);
@@ -6438,7 +6443,7 @@ mod tests {
     #[test]
     fn a_probe_is_kept_by_its_mount_and_a_failed_one_waits_a_minute() {
         use super::{Case, MountKey, ProbedWay, RenameFacts, known_or_probed};
-        let probed = std::sync::Mutex::new(Vec::new());
+        let probed = Mutex::new(Vec::new());
         let facts = |way| RenameFacts {
             way,
             case: Case::Kept,
@@ -6453,10 +6458,10 @@ mod tests {
                 mount: Some(2),
             },
         );
-        let t0 = std::time::Instant::now();
+        let t0 = Instant::now();
         let probes = std::cell::RefCell::new(Vec::new());
         let at = |mount, secs, found: std::io::Result<RenameFacts>| {
-            let now = t0 + std::time::Duration::from_secs(secs);
+            let now = t0 + Duration::from_secs(secs);
             known_or_probed(&probed, mount, now, |sweep| {
                 probes.borrow_mut().push((mount, sweep));
                 found.map(|facts| (facts, super::ProbeRests::OnSureAnswers))
@@ -6485,7 +6490,7 @@ mod tests {
     #[test]
     fn facts_that_rest_on_an_eio_are_kept_only_once_found_again() {
         use super::{Case, MountKey, ProbeRests, ProbedWay, RenameFacts, known_or_probed};
-        let probed = std::sync::Mutex::new(Vec::new());
+        let probed = Mutex::new(Vec::new());
         let mount = MountKey {
             dev: 51,
             mount: Some(3),
@@ -6502,7 +6507,7 @@ mod tests {
         );
         let probes = std::cell::Cell::new(0);
         let at = |found: RenameFacts, rests| {
-            known_or_probed(&probed, mount, std::time::Instant::now(), |_| {
+            known_or_probed(&probed, mount, Instant::now(), |_| {
                 probes.set(probes.get() + 1);
                 Ok((found, rests))
             })
@@ -6525,14 +6530,14 @@ mod tests {
     /// and its removal takes the file out of its folder.
     #[test]
     fn two_spellings_are_two_names_only_when_the_listing_holds_both() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let folded = dir.join("folded");
         std::fs::create_dir_all(&folded).unwrap();
         let (kept, second) = (folded.join("a.jpg"), folded.join("A.jpg"));
         std::fs::write(&kept, "a").unwrap();
         // Another name elsewhere, so that the file has two links.
         std::fs::hard_link(&kept, dir.join("other.jpg")).unwrap();
-        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        let share = SimulatedShare::over(&dir);
         share.folds_case_of(&second);
         let same = super::same_file_by_opening(&kept, &second).is_some();
         share.take_rules_not_reached();
@@ -6548,9 +6553,9 @@ mod tests {
     /// another pattern stay.
     #[test]
     fn the_probe_finds_what_the_disk_can_do_and_removes_only_old_probes() {
-        let dir = crate::support::test_support::temp_dir();
-        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(120);
-        let made = |name: &str, time: std::time::SystemTime| {
+        let dir = temp_dir();
+        let old = SystemTime::now() - Duration::from_secs(120);
+        let made = |name: &str, time: SystemTime| {
             let path = dir.join(name);
             std::fs::File::create(&path)
                 .unwrap()
@@ -6559,10 +6564,7 @@ mod tests {
             path
         };
         let left = made(".glimt-probe-123-0a1b2c3d-0-a", old);
-        let young = made(
-            ".glimt-probe-123-0a1b2c3d-1-b",
-            std::time::SystemTime::now(),
-        );
+        let young = made(".glimt-probe-123-0a1b2c3d-1-b", SystemTime::now());
         let other = made(".glimt-probe-123-x-0-d", old);
         let folder = dir.join(".glimt-probe-123-0a1b2c3d-2-c");
         std::fs::create_dir(&folder).unwrap();
@@ -6609,7 +6611,7 @@ mod tests {
     /// Rust's lowercase, and replaces the photo.
     #[test]
     fn a_plain_rename_onto_a_name_a_look_finds_beside_its_nfd_spelling_is_refused() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (nfd, nfc, b) = (
             dir.join("Cafe\u{301}.jpg"),
             dir.join("Caf\u{e9}.jpg"),
@@ -6617,7 +6619,7 @@ mod tests {
         );
         std::fs::write(&nfd, "nfd").unwrap();
         std::fs::write(&b, "b").unwrap();
-        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        let share = SimulatedShare::over(&dir);
         share.folds_case();
         share.cannot_rename_in_one_step();
         share.cannot_link();
@@ -6638,14 +6640,14 @@ mod tests {
     /// goes over the entry that rclone takes for the same name.
     #[test]
     fn a_listed_name_that_is_not_ascii_holds_only_a_name_it_folds_to() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let renamed = |listed: &str, new: &str| {
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(dir.join(listed), "other").unwrap();
             let (b, new) = (dir.join("b.jpg"), dir.join(new));
             std::fs::write(&b, "b").unwrap();
-            let share = crate::support::test_support::SimulatedShare::over(&dir);
+            let share = SimulatedShare::over(&dir);
             share.folds_case();
             share.cannot_rename_in_one_step();
             share.cannot_link();
@@ -6673,8 +6675,8 @@ mod tests {
     /// the probe's file is uploaded after its removal and stays in the user's folder.
     #[test]
     fn a_probe_leaves_nothing_where_an_empty_file_is_uploaded_late() {
-        let dir = crate::support::test_support::temp_dir();
-        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        let dir = temp_dir();
+        let share = SimulatedShare::over(&dir);
         share.uploads_unwritten_files_late();
         let probed = super::probe_renames(&dir, false);
         drop(share);
@@ -6689,7 +6691,7 @@ mod tests {
     /// moment without an answer, fixes plain renames on sshfs or NFS for the whole run.
     #[test]
     fn only_a_link_the_disk_lacks_is_no_links() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (made, gone) = (dir.join("made"), dir.join("gone"));
         std::fs::write(&made, "").unwrap();
         let error = std::io::Error::from_raw_os_error;
@@ -6720,12 +6722,12 @@ mod tests {
     /// folder is unlinked.
     #[test]
     fn a_case_change_in_one_rename_is_refused_and_loses_nothing() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         std::fs::create_dir_all(dir.join("backup")).unwrap();
         let (a, capitals) = (dir.join("a.jpg"), dir.join("A.jpg"));
         std::fs::write(&a, "a").unwrap();
         std::fs::hard_link(&a, dir.join("backup/a.jpg")).unwrap();
-        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        let share = SimulatedShare::over(&dir);
         share.cannot_rename_in_one_step();
         share.folds_case();
         // The link onto A.jpg finds the name taken, by a.jpg itself.
@@ -6742,7 +6744,7 @@ mod tests {
     /// name twice stands for that.
     #[test]
     fn a_file_of_one_link_has_no_second_name() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (a, b) = (dir.join("a.jpg"), dir.join("b.jpg"));
         std::fs::write(&a, "a").unwrap();
         assert!(super::same_file_by_opening(&a, &a).is_none());
@@ -6758,12 +6760,12 @@ mod tests {
     /// removed.
     #[test]
     fn a_copy_is_counted_on_only_once_its_name_holds_it_whole() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (c, d) = (dir.join("c"), dir.join("d"));
         std::fs::write(&c, "c").unwrap();
-        let text = |p: &std::path::Path| std::fs::read_to_string(p).unwrap();
+        let text = |p: &Path| std::fs::read_to_string(p).unwrap();
         // The copy's name is looked at after the part took it.
-        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        let share = SimulatedShare::over(&dir);
         share.fails_after_step(&c, &[&d], libc::EIO);
         share.moves_cross_devices();
         let moved = super::move_never_over(super::Checked::in_a_test(&c), &d);
@@ -6774,7 +6776,7 @@ mod tests {
         assert!(told.contains("the copy may be left at"), "{told}");
         drop(share);
         // Copies of `c` as a move makes them, each at a name of its own.
-        let copied = |to: &std::path::Path| {
+        let copied = |to: &Path| {
             let out = super::create_copy_at(to).unwrap();
             super::copy_into(&c, out, super::Transfer::Move, &|| false).unwrap()
         };
@@ -6804,7 +6806,7 @@ mod tests {
     /// be read is left and told.
     #[test]
     fn a_file_with_the_copys_inode_is_the_copy_only_with_its_birth_time() {
-        let t = |s| Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(s));
+        let t = |s| Some(UNIX_EPOCH + Duration::from_secs(s));
         let ours = Some((1, 7));
         assert_eq!(
             super::is_the_file_written((ours, t(5)), (ours, t(5))),
@@ -6831,7 +6833,7 @@ mod tests {
     /// with the folder of its new name, and a name without a folder with the current folder.
     #[test]
     fn names_given_are_synced_with_their_folder() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         std::fs::create_dir_all(dir.join("to")).unwrap();
         let synced = |work: &dyn Fn()| {
             super::FOLDERS_SYNCED.take();
@@ -6853,22 +6855,21 @@ mod tests {
             renamed.sync_folder_of(&b).unwrap();
         });
         assert_eq!(moved, [dir.join("to")]);
-        let in_no_folder =
-            synced(&|| super::sync_folder_of(std::path::Path::new("a.jpg")).unwrap());
-        assert_eq!(in_no_folder, [std::path::Path::new(".")]);
+        let in_no_folder = synced(&|| super::sync_folder_of(Path::new("a.jpg")).unwrap());
+        assert_eq!(in_no_folder, [Path::new(".")]);
     }
 
     /// The disk says that a sync failed (EIO, a full disk), or the file system cannot do it at all,
     /// as some shares answer, and nothing more can be done there.
     #[test]
     fn a_failed_folder_sync_is_told_and_one_not_possible_is_passed_over() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         for (errno, is_told) in [
             (libc::EIO, true),
             (libc::ENOSPC, true),
             (libc::EINVAL, false),
         ] {
-            let share = crate::support::test_support::SimulatedShare::over(&dir);
+            let share = SimulatedShare::over(&dir);
             share.sync_fails(&dir, errno);
             let synced = super::sync_folder(&dir);
             drop(share);
@@ -6880,7 +6881,7 @@ mod tests {
     /// file system, so the probe renames onto a free name.
     #[test]
     fn a_rename_the_file_system_cannot_do_in_one_step_is_unsupported() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let e = super::rename_noreplace(&dir, &dir.join("inside")).unwrap_err();
         assert!(super::is_no_one_step(&e), "{e}");
     }
@@ -6889,11 +6890,11 @@ mod tests {
     /// told as a file that went.
     #[test]
     fn a_source_gone_meanwhile_is_told_apart_from_a_failed_look() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let a = dir.join("a.png");
         std::fs::write(&a, "a").unwrap();
         let at_open = super::fingerprint(&a).unwrap();
-        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        let share = SimulatedShare::over(&dir);
         share.fails(&a, libc::EIO);
         let failed = super::is_still_the_file_copied(&a, at_open).unwrap_err();
         drop(share);
@@ -6907,7 +6908,7 @@ mod tests {
     #[test]
     fn a_replaced_or_copied_file_keeps_its_extended_attributes() {
         use crate::support::test_support::{attribute, set_attribute};
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         std::fs::create_dir_all(dir.join("to")).unwrap();
         let a = dir.join("a.jpg");
         std::fs::write(&a, "a").unwrap();
@@ -6934,8 +6935,8 @@ mod tests {
         use crate::support::test_support::{attribute, set_attribute};
         use std::os::unix::fs::MetadataExt;
         const ACL: &str = "system.posix_acl_access";
-        let pid = std::process::id();
-        let dir = crate::support::test_support::temp_dir();
+        let pid = process::id();
+        let dir = temp_dir();
         std::fs::create_dir_all(dir.join("to")).unwrap();
         let a = dir.join("a.jpg");
         std::fs::write(&a, "a").unwrap();
@@ -6969,8 +6970,8 @@ mod tests {
         assert!(attribute(&a, ACL).is_some(), "a replaced file lost its ACL");
         super::copy_never_over(&a, &dir.join("to/a.jpg")).done_in_a_test();
         assert_eq!(attribute(&dir.join("to/a.jpg"), ACL), None);
-        let shm = std::path::Path::new("/dev/shm");
-        let dev = |p: &std::path::Path| std::fs::metadata(p).map(|m| m.dev()).ok();
+        let shm = Path::new("/dev/shm");
+        let dev = |p: &Path| std::fs::metadata(p).map(|m| m.dev()).ok();
         if dev(shm).is_some() && dev(shm) != dev(&dir) {
             let moved = shm.join(format!("glimt-test-acl-{pid}.jpg"));
             super::move_never_over(super::Checked::in_a_test(&a), &moved)
@@ -6985,7 +6986,7 @@ mod tests {
     /// Nothing is left at the destination, not even its hidden part, and the source is as it was.
     #[test]
     fn a_copy_stops_inside_a_large_file() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         std::fs::create_dir_all(dir.join("to")).unwrap();
         let a = dir.join("a.mp4");
         std::fs::write(&a, vec![7u8; 1 << 20]).unwrap();
@@ -7015,7 +7016,7 @@ mod tests {
     /// Risk: a new version that a sync client put at the name during the copy is unlinked.
     #[test]
     fn a_move_to_another_disk_keeps_a_source_changed_meanwhile() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         std::fs::create_dir_all(dir.join("to")).unwrap();
         let (a, newer) = (dir.join("a.mp4"), dir.join("newer.mp4"));
         std::fs::write(&a, vec![1u8; 64 << 10]).unwrap();
@@ -7029,7 +7030,7 @@ mod tests {
             }
             false
         };
-        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        let share = SimulatedShare::over(&dir);
         share.moves_cross_devices();
         let moved = super::move_never_over_until_stopped(
             super::Checked::in_a_test(&a),
@@ -7043,7 +7044,7 @@ mod tests {
         assert_eq!(std::fs::read(dir.join("to/a.mp4")).unwrap().len(), 64 << 10);
         // A source that stays as it was is moved.
         std::fs::remove_file(dir.join("to/a.mp4")).unwrap();
-        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        let share = SimulatedShare::over(&dir);
         share.moves_cross_devices();
         let moved = super::move_never_over(super::Checked::in_a_test(&a), &dir.join("to/a.mp4"));
         drop(share);
@@ -7054,7 +7055,7 @@ mod tests {
         std::fs::remove_file(dir.join("to/a.mp4")).unwrap();
         std::fs::write(&a, vec![1u8; 64 << 10]).unwrap();
         let newer_at_a = (newer.clone(), a.clone());
-        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        let share = SimulatedShare::over(&dir);
         share.after_open_to_copy(&a, move || {
             std::fs::write(&newer_at_a.0, "the new version").unwrap();
             std::fs::rename(&newer_at_a.0, &newer_at_a.1).unwrap();
@@ -7073,9 +7074,9 @@ mod tests {
     #[test]
     fn a_file_written_beside_takes_its_name_only_whole() {
         use std::io::Write;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (tmp, path) = (dir.join("tmp"), dir.join("a.jpg.xmp"));
-        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        let share = SimulatedShare::over(&dir);
         share.fails(&tmp, libc::EIO);
         // A rename that does not look at the temporary file itself, as on such a mount.
         let written = super::write_beside(
@@ -7096,7 +7097,7 @@ mod tests {
     #[test]
     fn a_rename_that_may_have_been_done_keeps_the_temporary_file() {
         use std::io::Write;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (path, tmp) = (dir.join("a.png"), dir.join(".a.png.tmp"));
         std::fs::write(&path, "old").unwrap();
         let lost = |_: super::Checked<'_>| -> std::io::Result<()> {
@@ -7166,11 +7167,11 @@ mod tests {
     #[test]
     fn a_failed_look_at_a_file_written_again_is_no_new_file() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (path, tmp) = (dir.join("a.xmp"), dir.join(".a.xmp.tmp"));
         std::fs::write(&path, "old").unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
-        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        let share = SimulatedShare::over(&dir);
         share.fails(&path, libc::EIO);
         let made = super::create_temp_beside(super::Readers::AsUsual, &tmp, &path);
         let checked = super::check_writable(&path);
@@ -7186,7 +7187,7 @@ mod tests {
     #[test]
     fn a_file_written_at_a_link_takes_not_the_mode_of_its_target() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (target, link, tmp) = (dir.join("open"), dir.join("a.xmp"), dir.join(".a.tmp"));
         std::fs::write(&target, "").unwrap();
         std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o6666)).unwrap();
@@ -7206,7 +7207,7 @@ mod tests {
 
     #[test]
     fn puts_files_without_overwriting() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         std::fs::create_dir_all(dir.join("to")).unwrap();
         let (a, b) = (dir.join("a.jpg"), dir.join("b.jpg"));
         std::fs::write(&a, "a").unwrap();
@@ -7243,10 +7244,10 @@ mod tests {
     #[test]
     fn copies_keep_the_time() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (a, b) = (dir.join("a.jpg"), dir.join("b.jpg"));
         std::fs::write(&a, "a").unwrap();
-        let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+        let old = UNIX_EPOCH + Duration::from_secs(1_600_000_000);
         std::fs::File::options()
             .write(true)
             .open(&a)
@@ -7267,13 +7268,13 @@ mod tests {
     /// over.
     #[test]
     fn edit_shared_keeps_every_change() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("recent");
         let shared = &file;
         let edits = (0..8).map(|k| {
             move || {
                 super::edit_shared(shared, |old| {
-                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    thread::sleep(Duration::from_millis(5));
                     let mut new = old.to_vec();
                     new.extend(format!("{k}\n").bytes());
                     (new, ())
@@ -7281,7 +7282,7 @@ mod tests {
                 .unwrap();
             }
         });
-        crate::support::threads::at_once(edits, drop);
+        threads::at_once(edits, drop);
         let mut lines: Vec<String> = (std::fs::read_to_string(&file).unwrap().lines())
             .map(str::to_owned)
             .collect();
@@ -7300,7 +7301,7 @@ mod tests {
         use std::sync::atomic::{AtomicBool, Ordering};
         static DONE: AtomicBool = AtomicBool::new(false);
         // It times flush.
-        let _alone = crate::support::test_support::own_writer_held_or_timed();
+        let _alone = own_writer_held_or_timed();
         super::take_saves_failed();
         super::write_later(|| panic!("a broken write"));
         super::write_later(|| DONE.store(true, Ordering::Relaxed));
@@ -7309,7 +7310,7 @@ mod tests {
         assert_eq!(super::take_saves_failed().len(), 1);
         // A write that panics in another ordered worker, as the sidecars' one, is told too.
         let worker = super::start_ordered_worker();
-        let (done, wait) = std::sync::mpsc::channel();
+        let (done, wait) = mpsc::channel();
         let told = super::told_here();
         worker
             .send(Box::new(move || {
@@ -7327,17 +7328,15 @@ mod tests {
     /// The settings and marks written after a share stopped answering are saved (#103).
     #[test]
     fn a_stalled_write_in_the_user_folders_does_not_hold_glimts_own_files() {
-        let (release, stalled) = std::sync::mpsc::channel::<()>();
+        let (release, stalled) = mpsc::channel::<()>();
         super::write_later_in_user_folders(move || {
-            let _ = stalled.recv_timeout(std::time::Duration::from_secs(5));
+            let _ = stalled.recv_timeout(Duration::from_secs(5));
         });
-        let (done, own_write) = std::sync::mpsc::channel();
+        let (done, own_write) = mpsc::channel();
         super::write_later(move || {
             let _ = done.send(());
         });
-        let own_write_is_done = own_write
-            .recv_timeout(std::time::Duration::from_secs(2))
-            .is_ok();
+        let own_write_is_done = own_write.recv_timeout(Duration::from_secs(2)).is_ok();
         release.send(()).unwrap();
         super::wait_for_queued_writes();
         assert!(own_write_is_done);
@@ -7348,11 +7347,11 @@ mod tests {
     /// then reads its log finds it still locked by its rewrite, now and then.
     #[test]
     fn a_tests_wait_for_its_writes_does_not_go_on_without_them() {
-        let (release, held) = std::sync::mpsc::channel::<()>();
+        let (release, held) = mpsc::channel::<()>();
         super::write_later_in_user_folders(move || {
-            let _ = held.recv_timeout(std::time::Duration::from_secs(2));
+            let _ = held.recv_timeout(Duration::from_secs(2));
         });
-        let limit = std::time::Duration::from_millis(100);
+        let limit = Duration::from_millis(100);
         let waited = std::panic::catch_unwind(|| super::wait_for_queued_writes_within(limit));
         drop(release);
         assert!(waited.is_err(), "the wait went on before the writes");
@@ -7362,13 +7361,13 @@ mod tests {
     #[test]
     fn a_write_that_flush_does_not_wait_for_is_told() {
         // It holds the writer on purpose.
-        let _alone = crate::support::test_support::own_writer_held_or_timed();
+        let _alone = own_writer_held_or_timed();
         super::take_saves_failed();
-        let (release, wait) = std::sync::mpsc::channel::<()>();
+        let (release, wait) = mpsc::channel::<()>();
         super::write_later(move || {
-            let _ = wait.recv_timeout(std::time::Duration::from_secs(5));
+            let _ = wait.recv_timeout(Duration::from_secs(5));
         });
-        super::flush_within(std::time::Duration::from_millis(50));
+        super::flush_within(Duration::from_millis(50));
         assert_eq!(super::take_saves_failed().len(), 1);
         release.send(()).unwrap();
         super::wait_for_queued_writes();
@@ -7378,7 +7377,7 @@ mod tests {
     /// The file is written where the link points; the link stays.
     #[test]
     fn writes_through_links() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (real, link) = (dir.join("real"), dir.join("config"));
         std::fs::write(&real, "old").unwrap();
         std::os::unix::fs::symlink(&real, &link).unwrap();
@@ -7403,21 +7402,21 @@ mod tests {
     fn counts_writes_until_done() {
         use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
         // It times flush.
-        let _alone = crate::support::test_support::own_writer_held_or_timed();
+        let _alone = own_writer_held_or_timed();
         // The work is done, and `flush` is back long before its 5 s. It is not back while the
         // writer that panics is still counted.
         let done = std::sync::Arc::new(AtomicBool::new(false));
         let d = done.clone();
         super::write_later(move || {
-            std::thread::sleep(std::time::Duration::from_millis(50));
+            thread::sleep(Duration::from_millis(50));
             d.store(true, Relaxed);
         });
         super::write_later(|| panic!("a writer that breaks"));
         assert!(super::WRITING.load(Relaxed) >= 1);
-        let t = std::time::Instant::now();
+        let t = Instant::now();
         super::flush();
         assert!(done.load(Relaxed));
-        assert!(t.elapsed() < std::time::Duration::from_secs(4));
+        assert!(t.elapsed() < Duration::from_secs(4));
     }
 
     /// Risk: a test that waits for its own writes to end (`flush`, a close) waits for those of the
@@ -7425,10 +7424,10 @@ mod tests {
     #[test]
     fn a_write_of_another_test_is_not_counted_here() {
         use std::sync::atomic::Ordering::Relaxed;
-        let (counted, wait) = std::sync::mpsc::channel();
-        let (release, released) = std::sync::mpsc::channel::<()>();
-        let other = crate::support::threads::spawn_in_a_test(move || {
-            let writing = crate::support::threads::Working::new(&super::WRITING);
+        let (counted, wait) = mpsc::channel();
+        let (release, released) = mpsc::channel::<()>();
+        let other = threads::spawn_in_a_test(move || {
+            let writing = threads::Working::new(&super::WRITING);
             counted.send(super::WRITING.load(Relaxed)).unwrap();
             let _ = released.recv();
             drop(writing);
@@ -7443,7 +7442,7 @@ mod tests {
     /// file's old name.
     #[test]
     fn a_file_gone_during_the_step_before_stays_gone() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("a.png");
         std::fs::write(&file, b"old").unwrap();
         let gone = || std::fs::remove_file(&file).map(|()| super::nothing_to_undo);
@@ -7463,7 +7462,7 @@ mod tests {
     #[test]
     fn a_read_only_file_is_not_replaced() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("a.jpg");
         std::fs::write(&file, "old").unwrap();
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o444)).unwrap();
@@ -7491,7 +7490,7 @@ mod tests {
     /// name.
     #[test]
     fn a_late_save_lands_only_where_the_file_still_is() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("a.png");
         std::fs::write(&file, "old").unwrap();
         let read = super::fingerprint(&file).unwrap();
@@ -7515,7 +7514,7 @@ mod tests {
     #[test]
     fn a_file_changed_after_its_read_is_not_written_over() {
         use std::io::Write;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("a.jpg");
         let other = dir.join("b.jpg");
         std::fs::write(&file, "part").unwrap();
@@ -7538,7 +7537,7 @@ mod tests {
 
     #[test]
     fn writes_atomically() {
-        let own = crate::support::test_support::temp_dir();
+        let own = temp_dir();
         // Not there yet.
         let dir = own.join("new");
         let path = dir.join("config");
@@ -7556,7 +7555,7 @@ mod tests {
     #[test]
     fn planted_links_empty_nothing() {
         use std::os::unix::fs::symlink;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (victim, photo) = (dir.join("victim"), dir.join("trip.gqv"));
         std::fs::write(&victim, "keep").unwrap();
         std::fs::write(&photo, "old").unwrap();
@@ -7572,7 +7571,7 @@ mod tests {
     /// at the same moment is lost unseen.
     #[test]
     fn an_edit_without_its_lock_is_told() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("marks");
         // A folder where the lock file goes cannot be opened as one, as a share without locks.
         std::fs::create_dir_all(dir.join(".marks.lock")).unwrap();
@@ -7593,7 +7592,7 @@ mod tests {
     /// collection uses up the warning of Glimt's own files.
     #[test]
     fn a_planted_lock_does_not_hide_the_warning_of_another() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (downloads, own) = (dir.join("downloads"), dir.join("state"));
         std::fs::create_dir_all(downloads.join(".trip.gqv.lock")).unwrap();
         std::fs::create_dir_all(downloads.join(".other.gqv.lock")).unwrap();
@@ -7613,22 +7612,22 @@ mod tests {
     /// file is made where the link points.
     #[test]
     fn a_planted_pipe_or_dangling_link_is_no_lock() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (with_pipe, with_link) = (dir.join("a.gqv"), dir.join("b.gqv"));
-        let made = std::process::Command::new("mkfifo")
+        let made = process::Command::new("mkfifo")
             .arg(dir.join(".a.gqv.lock"))
             .status()
             .unwrap();
         assert!(made.success());
         let target = dir.join("never-made");
         std::os::unix::fs::symlink(&target, dir.join(".b.gqv.lock")).unwrap();
-        let (tx, rx) = std::sync::mpsc::channel();
-        crate::support::threads::spawn_in_a_test(move || {
+        let (tx, rx) = mpsc::channel();
+        threads::spawn_in_a_test(move || {
             let pipe_locked = super::file_lock(&with_pipe).is_some();
             let link_locked = super::file_lock(&with_link).is_some();
             tx.send((pipe_locked, link_locked)).unwrap();
         });
-        let locked = rx.recv_timeout(std::time::Duration::from_secs(5));
+        let locked = rx.recv_timeout(Duration::from_secs(5));
         assert_eq!(
             locked,
             Ok((false, false)),
@@ -7642,7 +7641,7 @@ mod tests {
     /// Risk: on an NFS home every plan and log looks held by another window.
     #[test]
     fn a_file_is_locked_open_for_writing() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let plan = dir.join("plan");
         std::fs::write(&plan, "steps").unwrap();
         let held = super::open_if_unlocked(&plan, super::Opening::Existing).unwrap();
@@ -7663,7 +7662,7 @@ mod tests {
     /// (on two computers with one home) never take each other's.
     #[test]
     fn temporary_names_are_this_process_own() {
-        let path = std::path::Path::new("/x/a.png");
+        let path = Path::new("/x/a.png");
         let (a, b) = (super::tmp_path(path), super::tmp_path(path));
         assert_ne!(a, b);
         let name = a.file_name().unwrap().to_str().unwrap();
@@ -7683,7 +7682,7 @@ mod tests {
     /// and not an inner disk. Of a disk with none behind it nothing is known.
     #[test]
     fn a_disk_that_can_be_taken_out_is_told() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         for (disk, says, kind, expected) in [
             ("pci/usb2/2-1/block/sdb", "0", "", Some(true)),
             ("pci/ata1/block/sr0", "1", "", Some(true)),

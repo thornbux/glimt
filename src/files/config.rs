@@ -1216,6 +1216,14 @@ fn merged(ours: &str, saved: &str, on_disk: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use crate::model::collections;
+    use crate::model::listing;
+    use crate::support::test_support::{app_on, broken, exif_with_every_row, temp_dir};
+    use eframe::egui;
+    use std::ffi::OsStr;
+    use std::path::{Path, PathBuf};
+    use std::sync::Mutex;
+
     /// In a Flatpak the variable itself points into the sandbox.
     #[test]
     fn names_the_hosts_xdg_folder() {
@@ -1231,7 +1239,7 @@ mod tests {
             super::xdg_base(set.map(Into::into), home.map(Into::into), ".local/share")
         };
         let home = Some("/home/u");
-        let default = Some(std::path::PathBuf::from("/home/u/.local/share"));
+        let default = Some(PathBuf::from("/home/u/.local/share"));
         assert_eq!(base(Some("/data"), home), Some("/data".into()));
         assert_eq!(base(Some(""), home), default);
         assert_eq!(base(Some("share"), home), default);
@@ -1314,12 +1322,12 @@ mod tests {
     /// setting.
     #[test]
     fn a_failed_save_is_written_by_the_next() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let path = dir.join("config");
         // A folder in the file's place cannot be read, so the save fails.
         std::fs::create_dir_all(&path).unwrap();
         let start = super::Config::default();
-        let last_saved = std::sync::Mutex::new(start.to_text());
+        let last_saved = Mutex::new(start.to_text());
         let mut changed = super::Config {
             thumbnails: !start.thumbnails,
             ..super::Config::default()
@@ -1339,11 +1347,11 @@ mod tests {
     /// random, with no option to turn it off.
     #[test]
     fn start_options_are_not_saved() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let path = dir.join("config");
         let read = super::Config::default().to_text();
         std::fs::write(&path, &read).unwrap();
-        let last_saved = std::sync::Mutex::new(read.clone());
+        let last_saved = Mutex::new(read.clone());
         let args = ["--random", "--layout", "2x2", "--fade", "long"].map(Into::into);
         let (start, _) = crate::cli::Start::parse(args.to_vec()).unwrap();
         let mut config = super::Config::parse(&read);
@@ -1375,7 +1383,7 @@ mod tests {
                    keys=ThumbnailGrid=Ctrl+G;Next=N\n";
         let config = super::Config::parse(old);
         assert!(config.include_subfolders && config.remember_folder);
-        assert_eq!(config.sort, crate::model::listing::Sort::Modified);
+        assert_eq!(config.sort, listing::Sort::Modified);
         assert_eq!(config.keys.to_string(), "ImageAreaGrid=Ctrl+G;Next=N");
         assert_eq!(super::Config::parse_checked(old).1, Vec::<String>::new());
         let saved = super::Config::default().to_text();
@@ -1407,16 +1415,13 @@ mod tests {
             );
         }
         // The window state's last folder, also under the key of 0.106.
-        let folder = Some(std::path::PathBuf::from("/x"));
+        let folder = Some(PathBuf::from("/x"));
         assert_eq!(super::parse_last_folder("last_dir=/x\n"), folder);
         assert_eq!(
             super::parse_last_folder("last_dir=/y\nlast_folder=/x\n"),
             folder
         );
-        assert_eq!(
-            super::last_folder_line(std::path::Path::new("/x")),
-            "last_folder=/x\n"
-        );
+        assert_eq!(super::last_folder_line(Path::new("/x")), "last_folder=/x\n");
     }
 
     /// One that no build of Glimt can use, as a value out of range is.
@@ -1435,7 +1440,7 @@ mod tests {
     /// Another window's folder stays when this one adds or takes out one.
     #[test]
     fn changes_sort_folders_as_they_are() {
-        let p = |s: &str| std::path::PathBuf::from(s);
+        let p = |s: &str| PathBuf::from(s);
         let on_disk = vec![p("/a"), p("/from-b")];
         let after = super::sort_folders_changed(on_disk.clone(), Some(&p("/c")), None);
         assert_eq!(after, [p("/a"), p("/from-b"), p("/c")]);
@@ -1468,10 +1473,10 @@ mod tests {
     #[test]
     fn reads_sort_folders_as_bytes() {
         use std::os::unix::ffi::OsStrExt;
-        let latin = std::ffi::OsStr::from_bytes(b"/caf\xe9");
+        let latin = OsStr::from_bytes(b"/caf\xe9");
         assert_eq!(
             super::sort_folders_from(b"/a b\n/caf\xe9\n\n"),
-            [std::path::PathBuf::from("/a b"), latin.into()]
+            [PathBuf::from("/a b"), latin.into()]
         );
     }
 
@@ -1556,19 +1561,16 @@ mod tests {
             Config::parse("sort=exif_digitized\nsort_ascending=false\nsort_case_sensitive=false");
         assert_eq!(
             (c.sort, c.sort_ascending, c.sort_case_sensitive),
-            (crate::model::listing::Sort::ExifDigitized, false, false)
+            (listing::Sort::ExifDigitized, false, false)
         );
-        assert_eq!(
-            Config::parse("sort=nonsense").sort,
-            crate::model::listing::Sort::Name
-        );
+        assert_eq!(Config::parse("sort=nonsense").sort, listing::Sort::Name);
         assert_eq!(Config::default().toolbar_icons, 0);
         assert!(Config::default().search_bar && !Config::parse("search_bar=false").search_bar);
         assert_eq!(Config::parse("toolbar_icons=1").toolbar_icons, 1);
         assert_eq!(Config::parse("toolbar_icons=9").toolbar_icons, 2);
         let win = super::WindowState {
-            size: Some(eframe::egui::vec2(1000.0, 700.5)),
-            position: Some(eframe::egui::pos2(10.0, -20.0)),
+            size: Some(egui::vec2(1000.0, 700.5)),
+            position: Some(egui::pos2(10.0, -20.0)),
             maximized: true,
         };
         let text = format!("last_dir=/x\n{}", win.to_text());
@@ -1583,7 +1585,7 @@ mod tests {
             );
         }
         let largest = super::WindowState::parse("window_size=32767,32767\n");
-        assert_eq!(largest.size, Some(eframe::egui::vec2(32767.0, 32767.0)));
+        assert_eq!(largest.size, Some(egui::vec2(32767.0, 32767.0)));
         assert_eq!(
             Config::parse("background=#1a2B3c").background.0,
             [0x1a, 0x2b, 0x3c]
@@ -1606,15 +1608,12 @@ mod tests {
         assert_eq!(super::parse_last_folder("last_dir=\n"), None);
         // A folder name with a line break is not kept, as its second line would be read as a key of
         // the window state.
-        let line = super::last_folder_line(std::path::Path::new("/tmp/a b"));
+        let line = super::last_folder_line(Path::new("/tmp/a b"));
         assert_eq!(super::parse_last_folder(&line), Some("/tmp/a b".into()));
-        assert_eq!(
-            super::last_folder_line(std::path::Path::new("/x\nwindow_x=99999")),
-            ""
-        );
+        assert_eq!(super::last_folder_line(Path::new("/x\nwindow_x=99999")), "");
         assert_eq!(Config::parse("preload=x\nunknown=1"), Config::default());
         // A byte that is not UTF-8 costs neither the load nor the next save.
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         // A new file never lands over one made meanwhile.
         let file = dir.join("new.gqv");
         crate::files::file_io::create_file(&file, "first").unwrap();
@@ -1677,8 +1676,8 @@ mod tests {
     #[test]
     fn keeps_recent_folders() {
         use std::os::unix::ffi::OsStrExt;
-        let p = |s: &str| std::path::PathBuf::from(s);
-        let latin: std::path::PathBuf = std::ffi::OsStr::from_bytes(b"/caf\xe9").into();
+        let p = |s: &str| PathBuf::from(s);
+        let latin: PathBuf = OsStr::from_bytes(b"/caf\xe9").into();
         let mut recent = Vec::new();
         for path in ["/a", "/b", "/a"] {
             recent = super::add_recent(&recent, &p(path));
@@ -1726,11 +1725,11 @@ mod tests {
     #[test]
     fn survives_broken_files() {
         let seed = super::Config::default().to_text();
-        for bytes in crate::support::test_support::broken(seed.as_bytes()) {
+        for bytes in broken(seed.as_bytes()) {
             super::Config::parse(&String::from_utf8_lossy(&bytes));
         }
         let window = b"maximized=true\nwindow_size=1000,700.5\nwindow_position=10,-20\n";
-        for bytes in crate::support::test_support::broken(window) {
+        for bytes in broken(window) {
             let state = super::WindowState::parse(&String::from_utf8_lossy(&bytes));
             let values = state.size.map(|s| [s.x, s.y]).into_iter().flatten();
             let values = values.chain(state.position.map(|p| [p.x, p.y]).into_iter().flatten());
@@ -1739,10 +1738,10 @@ mod tests {
             }
         }
         // --check-config reads the same file with its problems.
-        for bytes in crate::support::test_support::broken(seed.as_bytes()) {
+        for bytes in broken(seed.as_bytes()) {
             super::Config::parse_checked(&String::from_utf8_lossy(&bytes));
         }
-        for bytes in crate::support::test_support::broken(b"/home/a/Pictures\n/mnt/b c\n") {
+        for bytes in broken(b"/home/a/Pictures\n/mnt/b c\n") {
             super::parse_recent(&bytes);
             super::sort_folders_from(&bytes);
         }
@@ -1944,8 +1943,8 @@ mod tests {
         }
         now.extend(named_values());
         let window = super::WindowState {
-            size: Some(eframe::egui::vec2(1000.0, 700.0)),
-            position: Some(eframe::egui::pos2(0.0, 0.0)),
+            size: Some(egui::vec2(1000.0, 700.0)),
+            position: Some(egui::pos2(0.0, 0.0)),
             maximized: true,
         };
         let state = format!("{}=/x\n{}", super::LAST_FOLDER, window.to_text());
@@ -2005,12 +2004,12 @@ mod tests {
         let pinned: Vec<&str> = (include_str!("../frozen-1.0.txt").lines())
             .filter_map(|l| l.strip_prefix("field "))
             .collect();
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("a.png");
         let out = std::fs::File::create(&file).unwrap();
         let mut encoder = image::codecs::png::PngEncoder::new(out);
         // The TIFF structure, without the "Exif\0\0" before it in a JPEG.
-        let exif = crate::support::test_support::exif_with_every_row()[6..].to_vec();
+        let exif = exif_with_every_row()[6..].to_vec();
         image::ImageEncoder::set_exif_metadata(&mut encoder, exif).unwrap();
         image::RgbImage::new(4, 2)
             .write_with_encoder(encoder)
@@ -2018,7 +2017,7 @@ mod tests {
         use crate::metadata::xmp::{KeywordChange, write_changed};
         let keywords = Some(KeywordChange::between(&[], &["Oslo".to_owned()]));
         write_changed(&file, keywords, Some("Trip".into())).unwrap();
-        let (mut app, ctx) = crate::support::test_support::app_on(&dir);
+        let (mut app, ctx) = app_on(&dir);
         #[cfg(feature = "marks")]
         app.marks.toggle(
             &crate::support::test_support::unlisted(std::slice::from_ref(&file)),
@@ -2072,7 +2071,7 @@ mod tests {
     /// name them, with its XDG folder as a variable. The tests' XDG folders are in `test_home`,
     /// under the folder of each variable's default in the home folder.
     fn owned_files() -> Vec<String> {
-        let shown = |path: Option<std::path::PathBuf>| {
+        let shown = |path: Option<PathBuf>| {
             let path = path.unwrap();
             let rest = path
                 .strip_prefix(super::test_home())
@@ -2095,7 +2094,7 @@ mod tests {
             shown(super::state_path().map(|p| p.to_path_buf())),
             shown(super::recent_path().map(|p| p.to_path_buf())),
             shown(super::sharing_path()),
-            shown(crate::model::collections::collections_dir()),
+            shown(collections::collections_dir()),
             shown(crate::files::job_log::jobs_dir().map(|jobs| jobs.to_path_buf())),
             shown(super::saved_lists_dir().map(|p| p.to_path_buf())),
         ];
@@ -2122,11 +2121,11 @@ mod tests {
     /// files of sidecars a sidecar takes. Windows of two versions that run at once must take the
     /// same lock for the same file, or both read it and the last write drops the other's change.
     /// `shown` gives a path's line as `owned_files` does.
-    fn owned_locks(shown: impl Fn(Option<std::path::PathBuf>) -> String) -> Vec<String> {
+    fn owned_locks(shown: impl Fn(Option<PathBuf>) -> String) -> Vec<String> {
         use crate::files::file_io::lock_beside;
         let mut files = Vec::new();
         // The files that the windows share (`edit_shared`) and the collections.
-        let collection = crate::model::collections::collections_dir().map(|d| d.join("NAME.gqv"));
+        let collection = collections::collections_dir().map(|d| d.join("NAME.gqv"));
         let shared = [
             super::config_path(),
             super::keyword_tree_path(),
@@ -2153,7 +2152,7 @@ mod tests {
         // A sidecar's lock file by its folder's device and inode and its name, by its folder's real
         // path where the file system numbers every file 0, and by its path as written where its
         // folder could not be looked at.
-        let side = std::path::Path::new("/x/a.xmp");
+        let side = Path::new("/x/a.xmp");
         let forms = [
             ("its folder's device 1 and inode 2", Some(Ok((1, 2)))),
             ("its folder's real path /y", Some(Err("/y".into()))),
@@ -2173,7 +2172,7 @@ mod tests {
     }
 
     /// In `$XDG_RUNTIME_DIR`, as the code names it.
-    fn runtime_folder() -> std::path::PathBuf {
+    fn runtime_folder() -> PathBuf {
         crate::features::remote::glimt_folder_in("$XDG_RUNTIME_DIR".as_ref())
     }
 
@@ -2182,12 +2181,12 @@ mod tests {
     /// read from /proc/locks while the code's lock is held.
     fn kinds_of_locks() -> Vec<String> {
         let mut lines = Vec::new();
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         // From the file's line in /proc/locks, which the kernel writes as "N: KIND ADVISORY WRITE
         // PID MAJOR:MINOR:INODE START END" with the device numbers in hex. FLOCK is told as
         // "flock", and POSIX (fcntl) or OFDLCK by their own names, so the pin does not follow the
         // kind std happens to take.
-        let kind = |held: &std::path::Path| {
+        let kind = |held: &Path| {
             use std::os::unix::fs::MetadataExt;
             let meta = std::fs::metadata(held).unwrap();
             let dev = meta.dev();
@@ -2248,10 +2247,7 @@ mod tests {
     /// without it.
     fn theme_keys() -> Vec<String> {
         use crate::ui::theme::Theme;
-        let file = Theme::file_from(
-            &eframe::egui::Context::default(),
-            eframe::egui::Color32::BLUE,
-        );
+        let file = Theme::file_from(&egui::Context::default(), egui::Color32::BLUE);
         let lines = file.lines().filter(|l| !l.starts_with('#'));
         let keys = lines.filter_map(|line| {
             assert_ne!(

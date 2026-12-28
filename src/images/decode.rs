@@ -2257,7 +2257,15 @@ pub fn color_image(img: image::DynamicImage) -> egui::ColorImage {
 
 #[cfg(test)]
 mod tests {
+    use crate::files::external;
+    use crate::images::save;
+    use crate::metadata::exif;
+    use crate::support::lang;
+    use crate::support::test_support::{SimulatedShare, broken, change_shared_settings, temp_dir};
     use crate::support::threads::lock_even_if_poisoned;
+    use std::ffi::OsString;
+    use std::fs;
+    use std::thread;
     /// Two that each need 60 % of it run one after the other, never together, while small decodes
     /// go through at once beside a large one that runs. One larger than the whole budget is refused
     /// rather than waiting.
@@ -2273,13 +2281,13 @@ mod tests {
             crate::support::threads::spawn_in_a_test(move || {
                 budget.take(job, 600, false).unwrap();
                 most.fetch_max(running.fetch_add(1, SeqCst) + 1, SeqCst);
-                std::thread::sleep(Duration::from_millis(300));
+                thread::sleep(Duration::from_millis(300));
                 running.fetch_sub(1, SeqCst);
                 budget.give_back(job);
             })
         };
         let first = start_large(1);
-        std::thread::sleep(Duration::from_millis(20));
+        thread::sleep(Duration::from_millis(20));
         // One large decode holds 600 now. Thirty small ones of 10 still pass without waiting.
         let (done, small_done) = mpsc::channel();
         let small = budget.clone();
@@ -2315,7 +2323,7 @@ mod tests {
                 budget.take(bytes, bytes, goes_first).unwrap();
                 lock_even_if_poisoned(&taken).push(name);
             });
-            std::thread::sleep(Duration::from_millis(50));
+            thread::sleep(Duration::from_millis(50));
             thread
         };
         let threads = [
@@ -2326,7 +2334,7 @@ mod tests {
         // 400 are free: the small decode would fit, but it waits behind the large one.
         assert!(lock_even_if_poisoned(&taken).is_empty());
         budget.give_back(0);
-        std::thread::sleep(Duration::from_millis(50));
+        thread::sleep(Duration::from_millis(50));
         assert_eq!(*lock_even_if_poisoned(&taken), ["shown"]);
         budget.give_back(500);
         for thread in threads {
@@ -2575,7 +2583,7 @@ mod tests {
     /// gigabytes outside the budget.
     #[test]
     fn a_decode_counts_the_file_it_read_beside_its_pixels() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("padded.jpg");
         let mut jpeg = Vec::new();
         let img = image::RgbImage::from_fn(64, 64, |x, y| image::Rgb([x as u8, y as u8, 7]));
@@ -2585,7 +2593,7 @@ mod tests {
         ))
         .unwrap();
         jpeg.extend(vec![0; 4 << 20]);
-        std::fs::write(&file, &jpeg).unwrap();
+        fs::write(&file, &jpeg).unwrap();
         let read = jpeg.len() as u64;
         // A thumbnail, scaled while it is decoded.
         {
@@ -2630,9 +2638,9 @@ mod tests {
             let _held = super::reserve_from_budget(total / 2).unwrap();
             lock_even_if_poisoned(&in_line).push("asked first");
         });
-        std::thread::sleep(Duration::from_millis(100));
+        thread::sleep(Duration::from_millis(100));
         crate::support::threads::spawn_in_a_test(move || {
-            std::thread::sleep(Duration::from_millis(200));
+            thread::sleep(Duration::from_millis(200));
             let_go.send(()).unwrap();
         });
         // The pixels on top of the input: 6 tenths, which wait for the half held.
@@ -2674,7 +2682,7 @@ mod tests {
     #[test]
     fn whole_reads_of_images_are_counted() {
         use image::codecs::jpeg::JpegDecoder;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (file, named_png) = (dir.join("a.jpg"), dir.join("b.png"));
         let mut jpeg = Vec::new();
         (image::RgbImage::new(8, 8).write_to(
@@ -2682,10 +2690,10 @@ mod tests {
             image::ImageFormat::Jpeg,
         ))
         .unwrap();
-        std::fs::write(&file, &jpeg).unwrap();
-        std::fs::write(&named_png, &jpeg).unwrap();
+        fs::write(&file, &jpeg).unwrap();
+        fs::write(&named_png, &jpeg).unwrap();
         let unknown = dir.join("c.heic");
-        std::fs::write(&unknown, vec![b'x'; 1 << 20]).unwrap();
+        fs::write(&unknown, vec![b'x'; 1 << 20]).unwrap();
         let length = jpeg.len() as u64;
         assert!(super::read_limited(&file).is_err());
         assert!(super::image_reader(&named_png).is_err());
@@ -2715,7 +2723,7 @@ mod tests {
         );
         // A file that is no image is read outside a job, uncounted.
         let notes = dir.join("notes.txt");
-        std::fs::write(&notes, b"text").unwrap();
+        fs::write(&notes, b"text").unwrap();
         assert_eq!(super::read_limited(&notes).unwrap(), b"text");
         assert_eq!(
             super::image_format(&named_png).unwrap(),
@@ -2729,7 +2737,7 @@ mod tests {
         // What is no file is refused, a pipe without blocking on it.
         let refused = super::read_limited("/dev/zero").unwrap_err();
         assert_eq!(refused.kind(), std::io::ErrorKind::InvalidInput);
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let fifo = dir.join("fifo");
         assert!(
             std::process::Command::new("mkfifo")
@@ -2742,7 +2750,7 @@ mod tests {
         assert_eq!(refused.kind(), std::io::ErrorKind::InvalidInput);
         // Not through the image crate either, because a collection can name a pipe x.png.
         let fifo_png = fifo.with_extension("png");
-        std::fs::rename(&fifo, &fifo_png).unwrap();
+        fs::rename(&fifo, &fifo_png).unwrap();
         assert!(super::image_reader(&fifo_png).is_err());
     }
 
@@ -2765,7 +2773,7 @@ mod tests {
                 image::ImageFormat::Jpeg,
             )
             .unwrap();
-        for bytes in crate::support::test_support::broken(&jpeg) {
+        for bytes in broken(&jpeg) {
             let _ = super::scaled(&counted(bytes), [8, 8], true, None);
         }
     }
@@ -2775,7 +2783,7 @@ mod tests {
     fn survives_broken_tiffs_icos_and_bmps() {
         use super::DecodeFailure::OfTheFile;
         use crate::support::format::ShownText;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let mut tiff = Vec::new();
         image::RgbImage::new(16, 8)
             .write_to(
@@ -2784,14 +2792,14 @@ mod tests {
             )
             .unwrap();
         let file = dir.join("a.tif");
-        for bytes in crate::support::test_support::broken(&tiff) {
-            std::fs::write(&file, &bytes).unwrap();
+        for bytes in broken(&tiff) {
+            fs::write(&file, &bytes).unwrap();
             let _ = super::tiff_pages(&file);
             let _ = super::tiff_page(&file, 0);
         }
         let file = dir.join("a.ico");
-        for bytes in crate::support::test_support::broken(&two_sizes_ico()) {
-            std::fs::write(&file, &bytes).unwrap();
+        for bytes in broken(&two_sizes_ico()) {
+            fs::write(&file, &bytes).unwrap();
             for k in 0..super::pages(&file) {
                 let _ = super::page_of(&file, k);
             }
@@ -2801,8 +2809,8 @@ mod tests {
         image::RgbImage::new(16, 8)
             .write_to(&mut std::io::Cursor::new(&mut bmp), image::ImageFormat::Bmp)
             .unwrap();
-        for bytes in crate::support::test_support::broken(&bmp) {
-            std::fs::write(&file, &bytes).unwrap();
+        for bytes in broken(&bmp) {
+            fs::write(&file, &bytes).unwrap();
             let refused = super::DecodeError::new(OfTheFile, ShownText::untranslated("refused"));
             let _ = super::bmp_failure(file.as_path(), refused);
         }
@@ -2834,9 +2842,9 @@ mod tests {
         frames.push(frame(32));
         let mut out = Vec::new();
         IcoEncoder::new(&mut out).encode_images(&frames).unwrap();
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let ico = dir.join("many.ico");
-        std::fs::write(&ico, out).unwrap();
+        fs::write(&ico, out).unwrap();
         assert_eq!(super::pages(&ico), 257);
         assert_eq!(super::page_of(&ico, 0).unwrap().0.width(), 32);
         assert_eq!(super::page_of(&ico, 256).unwrap().0.width(), 16);
@@ -2844,14 +2852,14 @@ mod tests {
         let mut claims = vec![0, 0, 1, 0];
         claims.extend(2000u16.to_le_bytes());
         claims.resize(6 + 16 * 2000, 0);
-        std::fs::write(&ico, claims).unwrap();
+        fs::write(&ico, claims).unwrap();
         assert_eq!(super::pages(&ico), super::MAX_FRAMES);
-        std::fs::remove_dir_all(&dir).ok();
+        fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
     fn survives_broken_gifs() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let mut gif = Vec::new();
         {
             let mut enc = image::codecs::gif::GifEncoder::new(&mut gif);
@@ -2861,8 +2869,8 @@ mod tests {
             }
         }
         let file = dir.join("a.gif");
-        for bytes in crate::support::test_support::broken(&gif) {
-            std::fs::write(&file, &bytes).unwrap();
+        for bytes in broken(&gif) {
+            fs::write(&file, &bytes).unwrap();
             let _ = super::animation(&file, [8, 8]);
         }
         // One cut off inside its last frame keeps the frames before it.
@@ -2877,7 +2885,7 @@ mod tests {
             }
         }
         cut.truncate(cut.len() - 100);
-        std::fs::write(&file, &cut).unwrap();
+        fs::write(&file, &cut).unwrap();
         let (frames, _) = super::animation(&file, [32, 32]).unwrap();
         assert_eq!(frames.len(), 2);
     }
@@ -2886,7 +2894,7 @@ mod tests {
     /// before it was shrunk.
     #[test]
     fn small_decodes_within_the_box() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let png = dir.join("a.png");
         image::RgbImage::new(400, 300).save(&png).unwrap();
         let (img, icc, size) = super::decode_shrunk(&png, [100, 100], true).unwrap();
@@ -2894,7 +2902,7 @@ mod tests {
         assert_eq!(size, [400, 300]);
         let jpeg = dir.join("b.jpg");
         image::RgbImage::new(40, 20).save(&jpeg).unwrap();
-        crate::metadata::exif::write_orientation(&jpeg, 1, false, true).unwrap();
+        exif::write_orientation(&jpeg, 1, false, true).unwrap();
         let (img, _, size) = super::decode_shrunk(&jpeg, [100, 100], true).unwrap();
         assert_eq!((img.width(), img.height(), size), (20, 40, [20, 40]));
     }
@@ -2903,9 +2911,9 @@ mod tests {
     #[test]
     fn shows_turned_photos_shrunk_first() {
         // The test reads pixel values, so no other test may change the colour settings meanwhile.
-        let _held = crate::support::test_support::change_shared_settings();
+        let _held = change_shared_settings();
         use image::ImageEncoder;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("a.png");
         // 400×200, red on the left and blue on the right, with EXIF orientation 6.
         let exif = b"MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0";
@@ -2913,7 +2921,7 @@ mod tests {
             true => image::Rgb([255, 0, 0]),
             false => image::Rgb([0, 0, 255]),
         });
-        let mut enc = image::codecs::png::PngEncoder::new(std::fs::File::create(&file).unwrap());
+        let mut enc = image::codecs::png::PngEncoder::new(fs::File::create(&file).unwrap());
         enc.set_exif_metadata(exif.to_vec()).unwrap();
         img.write_with_encoder(enc).unwrap();
         let (frames, orig, _) = super::decode(&file, [50, 50], true, 0).unwrap();
@@ -2961,9 +2969,9 @@ mod tests {
         file.extend([128, 0]);
         file.extend(ifd(10, 2, 1, true, 238, 4, 0));
         file.extend([0b1000_0000, 0b0100_0000, 0, 0]);
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let path = dir.join("fax.tif");
-        std::fs::write(&path, &file).unwrap();
+        fs::write(&path, &file).unwrap();
         assert_eq!(super::pages(&path), 2);
         let page = super::page_of(&path, 1).unwrap().0.to_luma8();
         let row = |y| (0..10).map(|x| page.get_pixel(x, y)[0]).collect::<Vec<_>>();
@@ -2976,7 +2984,7 @@ mod tests {
     #[test]
     fn a_heif_photo_keeps_its_profile() {
         use crate::images::colour::ADOBE_RGB;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let colr = |kind: &[u8], body: &[u8]| {
             let size = (12 + body.len()) as u32;
             [&size.to_be_bytes()[..], b"colr", kind, body].concat()
@@ -2992,26 +3000,26 @@ mod tests {
             ("avif", cfg!(feature = "avif")),
         ] {
             let path = dir.join(format!("a.{ext}"));
-            std::fs::write(&path, &file).unwrap();
+            fs::write(&path, &file).unwrap();
             let icc = super::icc_profile(&path);
             assert_eq!(icc.as_deref(), built.then_some(&ADOBE_RGB[..]), "{ext}");
         }
         // A box cut short or holding no profile gives none.
         let path = dir.join("a.heic");
-        std::fs::write(&path, colr(b"prof", b"not a profile at all, not one")).unwrap();
+        fs::write(&path, colr(b"prof", b"not a profile at all, not one")).unwrap();
         assert_eq!(super::heif_icc(&path), None);
-        std::fs::write(&path, &file[..file.len() - 10]).unwrap();
+        fs::write(&path, &file[..file.len() - 10]).unwrap();
         assert_eq!(super::heif_icc(&path), None);
     }
 
     #[test]
     fn survives_broken_heif_profiles() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let path = dir.join("a.heic");
         let seed = b"\0\0\0\x18ftypheic\0\0\0\0mif1heic\0\0\0\x34colrprof\0\0\0\x28\0\0\0\0\
             \0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0acsp";
-        for bytes in crate::support::test_support::broken(seed) {
-            std::fs::write(&path, &bytes).unwrap();
+        for bytes in broken(seed) {
+            fs::write(&path, &bytes).unwrap();
             let _ = super::heif_icc(&path);
         }
     }
@@ -3022,10 +3030,9 @@ mod tests {
         use crate::images::colour::ADOBE_RGB;
         use image::ImageDecoder;
         use tiff::encoder::colortype::{Gray8, RGB8};
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let path = dir.join("pages.tif");
-        let mut tiff =
-            tiff::encoder::TiffEncoder::new(std::fs::File::create(&path).unwrap()).unwrap();
+        let mut tiff = tiff::encoder::TiffEncoder::new(fs::File::create(&path).unwrap()).unwrap();
         tiff.write_image::<Gray8>(4, 4, &[0; 16]).unwrap();
         let green = [50u8, 200, 50].repeat(16);
         let mut page = tiff.new_image::<RGB8>(4, 4).unwrap();
@@ -3047,7 +3054,7 @@ mod tests {
         .unwrap();
         assert_ne!(exported, Some([50, 200, 50]));
         // A copy of the page keeps the profile.
-        let how = crate::images::save::CopyAs {
+        let how = save::CopyAs {
             read: None,
             page: 1,
             rotate: true,
@@ -3055,12 +3062,12 @@ mod tests {
             mirrored: false,
             crop: None,
             long_side: None,
-            format: Some(crate::images::save::Format::Png),
+            format: Some(save::Format::Png),
             jpeg_quality: 90,
             webp_quality: 90,
             strip: false,
         };
-        let (png, _) = crate::images::save::copy_bytes(&path, &how).unwrap();
+        let (png, _) = save::copy_bytes(&path, &how).unwrap();
         let copy = image::ImageReader::new(std::io::Cursor::new(png.bytes)).with_guessed_format();
         let mut copy = copy.unwrap().into_decoder().unwrap();
         assert!(copy.icc_profile().unwrap().is_some());
@@ -3069,8 +3076,8 @@ mod tests {
     /// And every page of a TIFF, one at a time, or only the one asked for.
     #[test]
     fn gives_each_frame() {
-        let dir = crate::support::test_support::temp_dir();
-        let gif = std::fs::File::create(dir.join("a.gif")).unwrap();
+        let dir = temp_dir();
+        let gif = fs::File::create(dir.join("a.gif")).unwrap();
         let frame = |v| {
             let delay = image::Delay::from_numer_denom_ms(100, 1);
             image::Frame::from_parts(
@@ -3096,7 +3103,7 @@ mod tests {
         });
         assert_eq!((n, only), (Ok(1), vec![1]));
         // A TIFF of two pages.
-        let file = std::fs::File::create(dir.join("b.tif")).unwrap();
+        let file = fs::File::create(dir.join("b.tif")).unwrap();
         let mut tiff = tiff::encoder::TiffEncoder::new(file).unwrap();
         for v in [0u8, 200] {
             tiff.write_image::<tiff::encoder::colortype::Gray8>(4, 4, &[v; 16])
@@ -3111,7 +3118,7 @@ mod tests {
         // An ICO of two sizes shows the largest first, as the image crate shows it, and then the
         // other.
         let ico = dir.join("b.ico");
-        std::fs::write(&ico, two_sizes_ico()).unwrap();
+        fs::write(&ico, two_sizes_ico()).unwrap();
         assert_eq!(super::pages(&ico), 2);
         let mut sizes = Vec::new();
         let n = super::each_frame(&ico, None, true, |k, img| {
@@ -3132,7 +3139,7 @@ mod tests {
         use image::ImageEncoder;
         let exif = b"MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0";
         let turned = dir.join("c.png");
-        let mut enc = image::codecs::png::PngEncoder::new(std::fs::File::create(&turned).unwrap());
+        let mut enc = image::codecs::png::PngEncoder::new(fs::File::create(&turned).unwrap());
         enc.set_exif_metadata(exif.to_vec()).unwrap();
         image::RgbImage::new(4, 2).write_with_encoder(enc).unwrap();
         for (rotate, size) in [(true, (2, 4)), (false, (4, 2))] {
@@ -3151,7 +3158,7 @@ mod tests {
     #[test]
     fn a_png_is_turned_by_the_orientation_in_its_text() {
         use crate::support::test_support::{CANON_EXIF, png_with_raw_profile};
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("a.png");
         // 8×4 pixels with orientation 6.
         png_with_raw_profile(&file, "zTXt", "Raw profile type exif", CANON_EXIF);
@@ -3159,7 +3166,7 @@ mod tests {
         assert_eq!((size(true), size(false)), ([4, 8], [8, 4]));
         let (img, _) = super::load_icc(&file, true).unwrap();
         assert_eq!((img.width(), img.height()), (4, 8));
-        crate::images::save::save_rotated(&file, true, 1, false, 90).unwrap();
+        save::save_rotated(&file, true, 1, false, 90).unwrap();
         assert_eq!(image::image_dimensions(&file).unwrap(), (8, 4));
     }
 
@@ -3167,8 +3174,8 @@ mod tests {
     #[test]
     fn a_png_is_adobe_rgb_by_the_exif_in_its_text() {
         use crate::support::test_support::png_with_raw_profile;
-        let _held = crate::support::test_support::change_shared_settings();
-        let dir = crate::support::test_support::temp_dir();
+        let _held = change_shared_settings();
+        let dir = temp_dir();
         let file = dir.join("a.png");
         // IFD0 points to an EXIF IFD that holds ColorSpace 2.
         let exif = b"MM\0*\0\0\0\x08\0\x01\x87\x69\0\x04\0\0\0\x01\0\0\0\x1a\0\0\0\0\
@@ -3187,9 +3194,9 @@ mod tests {
     #[test]
     fn a_webp_is_turned_by_a_prefixed_exif_chunk() {
         use image::ImageEncoder;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("a.webp");
-        let out = std::fs::File::create(&file).unwrap();
+        let out = fs::File::create(&file).unwrap();
         let mut enc = image::codecs::webp::WebPEncoder::new_lossless(out);
         let exif = [
             b"Exif\0\0".as_slice(),
@@ -3205,9 +3212,9 @@ mod tests {
     /// Not one texture for each of its many tiny frames.
     #[test]
     fn keeps_a_thousand_frames() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("file.gif");
-        let mut enc = image::codecs::gif::GifEncoder::new(std::fs::File::create(&file).unwrap());
+        let mut enc = image::codecs::gif::GifEncoder::new(fs::File::create(&file).unwrap());
         let frames = (0..1200).map(|_| image::Frame::new(image::RgbaImage::new(1, 1)));
         enc.encode_frames(frames).unwrap();
         drop(enc);
@@ -3223,7 +3230,7 @@ mod tests {
     /// 256 MB in Check Images.
     #[test]
     fn a_large_canvas_of_many_tiny_frames_is_cut_short() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("file.gif");
         // A canvas of 2000 by 2000, two colours, and 1,000 frames of one pixel.
         let mut gif = b"GIF89a".to_vec();
@@ -3234,11 +3241,11 @@ mod tests {
             gif.extend([0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x44, 1, 0]);
         }
         gif.push(0x3b);
-        std::fs::write(&file, gif).unwrap();
+        fs::write(&file, gif).unwrap();
         let (frames, _) = super::animation(&file, [64, 64]).unwrap();
         // Save This Frame and Export Frames read no more of them than the view.
         let given = super::each_frame(&file, None, false, |_, _| Ok(())).unwrap();
-        std::fs::remove_file(file).unwrap();
+        fs::remove_file(file).unwrap();
         let canvas = 2000 * 2000 * 4;
         let most = super::MAX_ANIMATION_CANVAS_BYTES / canvas;
         assert_eq!(frames.len() as u64, most);
@@ -3324,11 +3331,11 @@ mod tests {
     /// the view draws it where it belongs (#369). It is skipped where djpeg is not installed.
     #[test]
     fn a_part_of_a_jpeg_is_decoded_by_djpeg() {
-        if !crate::files::external::has_program("djpeg") {
+        if !external::has_program("djpeg") {
             eprintln!("skipped: no djpeg");
             return;
         }
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("file.jpg");
         // Red on the left half, blue on the right.
         image::RgbImage::from_fn(512, 256, |x, _| match x < 256 {
@@ -3363,11 +3370,11 @@ mod tests {
     /// It is skipped where djpeg is not installed.
     #[test]
     fn djpeg_stops_when_the_part_is_no_longer_wanted() {
-        if !crate::files::external::has_program("djpeg") {
+        if !external::has_program("djpeg") {
             eprintln!("skipped: no djpeg");
             return;
         }
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("file.jpg");
         image::RgbImage::from_pixel(512, 256, image::Rgb([90, 120, 150]))
             .save(&file)
@@ -3384,7 +3391,7 @@ mod tests {
             counted.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             false
         });
-        std::fs::remove_file(&file).unwrap();
+        fs::remove_file(&file).unwrap();
         assert!(wanted.is_ok());
         assert!(asked.load(std::sync::atomic::Ordering::Relaxed) > 1);
         let why = match unwanted {
@@ -3399,7 +3406,7 @@ mod tests {
     /// is not installed.
     #[test]
     fn djpeg_holds_no_more_than_the_part_it_gives() {
-        if !crate::files::external::has_program("djpeg") {
+        if !external::has_program("djpeg") {
             eprintln!("skipped: no djpeg");
             return;
         }
@@ -3423,15 +3430,15 @@ mod tests {
             jpeg.extend(vec![0; 256 * 256 * 2 / 8]);
         }
         jpeg.extend([0xff, 0xd9]);
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("file.jpg");
-        std::fs::write(&file, &jpeg).unwrap();
+        fs::write(&file, &jpeg).unwrap();
         let part = super::ImagePart {
             rect: [100, 100, 64, 64],
             eighths: 8,
         };
         let decoded = super::jpeg_part(&file, part, true, || true);
-        std::fs::remove_file(&file).unwrap();
+        fs::remove_file(&file).unwrap();
         let why = match decoded {
             Err(e) => e.cause,
             Ok(_) => panic!("djpeg held the whole image"),
@@ -3443,7 +3450,7 @@ mod tests {
     /// its pixels is left to image.
     #[test]
     fn decodes_jpeg_scaled_and_upright() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("wide.jpg");
         // Red on the left half, blue on the right.
         let img = image::RgbImage::from_fn(400, 200, |x, _| match x < 200 {
@@ -3452,7 +3459,7 @@ mod tests {
         });
         img.save(&file).unwrap();
         // With a quarter turn clockwise (EXIF orientation 6), the left half ends up on top.
-        crate::metadata::exif::write_orientation(&file, 1, false, true).unwrap();
+        exif::write_orientation(&file, 1, false, true).unwrap();
         let (img, _, orig) = super::scaled_jpeg(&file, [60, 100], true).unwrap();
         assert_eq!(orig, [200, 400]);
         assert_eq!((img.width(), img.height()), (50, 100));
@@ -3467,8 +3474,8 @@ mod tests {
         assert!(super::scaled_jpeg(&dir.join("none.jpg"), [10, 10], true).is_none());
         // A RAW file's preview, scaled the same way.
         let mut raw = b"FUJIFILMCCD-RAW ".to_vec();
-        raw.extend(std::fs::read(&file).unwrap());
-        std::fs::write(dir.join("a.raf"), raw).unwrap();
+        raw.extend(fs::read(&file).unwrap());
+        fs::write(dir.join("a.raf"), raw).unwrap();
         let (img, icc, orig) = super::scaled_jpeg(&dir.join("a.raf"), [60, 100], true).unwrap();
         assert_eq!((orig, img.width(), img.height()), ([200, 400], 50, 100));
         assert!(icc.is_none());
@@ -3479,12 +3486,12 @@ mod tests {
     #[test]
     fn shows_float_tiff() {
         // The test reads pixel values, so no other test may change the colour settings meanwhile.
-        let _held = crate::support::test_support::change_shared_settings();
+        let _held = change_shared_settings();
         use tiff::encoder::{TiffEncoder, colortype};
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let mut gray: Vec<f32> = (0..60 * 30).map(|i| i as f32 * 3.7 - 500.0).collect();
         gray[1] = f32::NAN;
-        let file = std::fs::File::create(dir.join("gray.tif")).unwrap();
+        let file = fs::File::create(dir.join("gray.tif")).unwrap();
         (TiffEncoder::new(file).unwrap())
             .write_image::<colortype::Gray32Float>(60, 30, &gray)
             .unwrap();
@@ -3493,7 +3500,7 @@ mod tests {
         assert_eq!(orig, [60, 30]);
         assert_eq!((px[0].r(), px[1].r(), px[px.len() - 1].r()), (0, 0, 255));
         let rgb: Vec<f32> = (0..60 * 30 * 3).map(|i| (i % 3) as f32 * 0.5).collect();
-        let file = std::fs::File::create(dir.join("rgb.tif")).unwrap();
+        let file = fs::File::create(dir.join("rgb.tif")).unwrap();
         (TiffEncoder::new(file).unwrap())
             .write_image::<colortype::RGB32Float>(60, 30, &rgb)
             .unwrap();
@@ -3505,8 +3512,8 @@ mod tests {
     #[test]
     fn tone_maps_radiance_hdr() {
         // The test reads pixel values, so no other test may change the colour settings meanwhile.
-        let _held = crate::support::test_support::change_shared_settings();
-        let dir = crate::support::test_support::temp_dir();
+        let _held = change_shared_settings();
+        let dir = temp_dir();
         let img = image::Rgb32FImage::from_fn(100, 10, |x, _| {
             let v = 0.01 * 1.1f32.powi(x as i32); // 0.01 up to about 125
             image::Rgb([v, v, v])
@@ -3528,7 +3535,7 @@ mod tests {
     /// One cut off in copying, a picture that is no picture and an empty file are named broken.
     #[test]
     fn checks_images() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let mut jpeg = Vec::new();
         let img = image::RgbImage::from_fn(300, 200, |x, y| image::Rgb([x as u8, y as u8, 7]));
         (img.write_to(
@@ -3536,14 +3543,14 @@ mod tests {
             image::ImageFormat::Jpeg,
         ))
         .unwrap();
-        std::fs::write(dir.join("whole.jpg"), &jpeg).unwrap();
-        std::fs::write(dir.join("cut.jpg"), &jpeg[..jpeg.len() * 2 / 3]).unwrap();
+        fs::write(dir.join("whole.jpg"), &jpeg).unwrap();
+        fs::write(dir.join("cut.jpg"), &jpeg[..jpeg.len() * 2 / 3]).unwrap();
         // A motion photo has a video after the JPEG's end, longer than 64 KB and without FF D9.
         let motion = [&jpeg[..], &vec![0x42; 200_000]].concat();
-        std::fs::write(dir.join("motion.jpg"), motion).unwrap();
+        fs::write(dir.join("motion.jpg"), motion).unwrap();
         assert_eq!(super::check_decodes(&dir.join("motion.jpg")), Ok(()));
-        std::fs::write(dir.join("text.png"), b"not a picture").unwrap();
-        std::fs::write(dir.join("empty.webp"), b"").unwrap();
+        fs::write(dir.join("text.png"), b"not a picture").unwrap();
+        fs::write(dir.join("empty.webp"), b"").unwrap();
         assert_eq!(super::check_decodes(&dir.join("whole.jpg")), Ok(()));
         for broken in ["cut.jpg", "text.png", "empty.webp"] {
             assert!(super::check_decodes(&dir.join(broken)).is_err(), "{broken}");
@@ -3601,13 +3608,13 @@ mod tests {
     /// Check Images lists one refused for its size as broken (#338).
     #[test]
     fn a_cause_in_another_language_keeps_its_reason() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("file.ppm");
-        std::fs::write(&file, b"P6\n40000 40000\n255\n").unwrap();
-        crate::support::lang::set_language_of_this_test("nb");
+        fs::write(&file, b"P6\n40000 40000\n255\n").unwrap();
+        lang::set_language_of_this_test("nb");
         let error = super::check_decodes(&file).unwrap_err();
-        crate::support::lang::set_language_of_this_test(crate::support::lang::ENGLISH);
-        std::fs::remove_file(&file).unwrap();
+        lang::set_language_of_this_test(lang::ENGLISH);
+        fs::remove_file(&file).unwrap();
         assert!(!error.cause.contains("too large"), "{}", error.cause);
         assert_eq!(error.why, super::DecodeFailure::TooLarge);
     }
@@ -3682,7 +3689,7 @@ mod tests {
     /// With a side over 65,535 pixels. Risk: a good BMP of a long strip is listed as broken.
     #[test]
     fn a_bmp_over_its_readers_own_limit_is_too_large() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("file.bmp");
         let mut header = b"BM".to_vec();
         for word in [0, 0, 54, 40, 70_000, 100] {
@@ -3690,9 +3697,9 @@ mod tests {
         }
         header.extend_from_slice(&[1, 0, 24, 0]);
         header.resize(54, 0);
-        std::fs::write(&file, &header).unwrap();
+        fs::write(&file, &header).unwrap();
         let error = super::check_decodes(&file).unwrap_err();
-        std::fs::remove_file(&file).unwrap();
+        fs::remove_file(&file).unwrap();
         assert_eq!(error.why, super::DecodeFailure::TooLarge, "{}", error.cause);
     }
 
@@ -3725,10 +3732,10 @@ mod tests {
     /// As on a share that dropped for a moment. Risk: Check Images lists it as broken.
     #[test]
     fn a_file_that_could_not_be_looked_at_is_not_the_files_fault() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("away.png");
         image::RgbImage::new(4, 4).save(&file).unwrap();
-        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        let share = SimulatedShare::over(&dir);
         share.fails(&file, libc::EIO);
         let why = super::check_decodes(&file).unwrap_err();
         drop(share);
@@ -3741,7 +3748,7 @@ mod tests {
     #[test]
     fn lists_and_decodes_more_formats() {
         use tiff::encoder::{TiffEncoder, colortype};
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         for name in ["c.bmp", "d.ico", "e.qoi"] {
             image::RgbaImage::new(60, 30).save(dir.join(name)).unwrap();
         }
@@ -3749,12 +3756,12 @@ mod tests {
             .save(dir.join("f.ppm"))
             .unwrap();
         let grey: Vec<u16> = (0..60 * 30).map(|i| i as u16 * 30).collect();
-        let file = std::fs::File::create(dir.join("a.gel")).unwrap();
+        let file = fs::File::create(dir.join("a.gel")).unwrap();
         (TiffEncoder::new(file).unwrap())
             .write_image::<colortype::Gray16>(60, 30, &grey)
             .unwrap();
         let floats: Vec<f32> = (0..60 * 30).map(|i| i as f32).collect();
-        let file = std::fs::File::create(dir.join("b.lsm")).unwrap();
+        let file = fs::File::create(dir.join("b.lsm")).unwrap();
         (TiffEncoder::new(file).unwrap())
             .write_image::<colortype::Gray32Float>(60, 30, &floats)
             .unwrap();
@@ -3768,7 +3775,7 @@ mod tests {
         let images: Vec<_> = images.into_iter().map(|f| f.0).collect();
         assert_eq!(
             images,
-            ["a.gel", "b.lsm", "c.bmp", "d.ico", "e.qoi", "f.ppm"].map(std::ffi::OsString::from)
+            ["a.gel", "b.lsm", "c.bmp", "d.ico", "e.qoi", "f.ppm"].map(OsString::from)
         );
         for name in images {
             let (frames, orig, _) = super::decode(&dir.join(name), [100, 100], true, 0).unwrap();
@@ -3782,7 +3789,7 @@ mod tests {
     #[test]
     fn every_listed_extension_is_decoded() {
         use crate::model::listing::{EXTS, TIFF_LIKE};
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let pam_head = b"P7\nWIDTH 6\nHEIGHT 4\nDEPTH 3\nMAXVAL 255\nTUPLTYPE RGB\nENDHDR\n";
         let by_hand: [(&str, Vec<u8>); 3] = [
             ("pbm", [&b"P1\n6 4\n"[..], &b"0 1 "[..].repeat(12)].concat()),
@@ -3797,7 +3804,7 @@ mod tests {
             };
             let format = format.unwrap_or_else(|| panic!("{ext}: no format of image's"));
             match by_hand.iter().find(|(e, _)| e == ext) {
-                Some((_, bytes)) => std::fs::write(&path, bytes).unwrap(),
+                Some((_, bytes)) => fs::write(&path, bytes).unwrap(),
                 None if format == image::ImageFormat::Hdr => {
                     image::Rgb32FImage::new(6, 4).save(&path).unwrap()
                 }
@@ -3814,14 +3821,14 @@ mod tests {
 
     #[test]
     fn lists_folder_and_decodes_to_screen_size() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         image::RgbImage::new(400, 200)
             .save(dir.join("a.png"))
             .unwrap();
-        std::fs::write(dir.join("notes.txt"), "").unwrap();
-        std::fs::create_dir_all(dir.join("sub")).unwrap();
-        std::fs::create_dir_all(dir.join(".hidden")).unwrap();
-        std::fs::write(dir.join(".b.png"), "").unwrap();
+        fs::write(dir.join("notes.txt"), "").unwrap();
+        fs::create_dir_all(dir.join("sub")).unwrap();
+        fs::create_dir_all(dir.join(".hidden")).unwrap();
+        fs::write(dir.join(".b.png"), "").unwrap();
         let mut all = crate::model::listing::Types {
             images: true,
             raw: true,
@@ -3830,22 +3837,22 @@ mod tests {
         };
         let (dirs, images) = crate::model::listing::list_folder(&dir, all).unwrap();
         let images: Vec<_> = images.into_iter().map(|f| f.0).collect();
-        assert_eq!(images, vec![std::ffi::OsString::from("a.png")]);
+        assert_eq!(images, vec![OsString::from("a.png")]);
         assert_eq!(dirs, vec![dir.join("sub")]);
         // Hidden files and folders, when shown.
         all.hidden = true;
         let (dirs, images) = crate::model::listing::list_folder(&dir, all).unwrap();
         let images: Vec<_> = images.into_iter().map(|f| f.0).collect();
-        assert_eq!(images, [".b.png", "a.png"].map(std::ffi::OsString::from));
+        assert_eq!(images, [".b.png", "a.png"].map(OsString::from));
         assert_eq!(dirs, vec![dir.join(".hidden"), dir.join("sub")]);
-        std::fs::remove_file(dir.join(".b.png")).unwrap();
+        fs::remove_file(dir.join(".b.png")).unwrap();
         let (frames, orig, _) = super::decode(&dir.join("a.png"), [100, 100], true, 0).unwrap();
         assert_eq!(
             (frames.len(), frames[0].0.resolution(), orig),
             (1, [100, 50], [400, 200])
         );
         // An animated GIF gives every frame with its delay (5 ms counts as 100 ms).
-        let gif = std::fs::File::create(dir.join("b.gif")).unwrap();
+        let gif = fs::File::create(dir.join("b.gif")).unwrap();
         let frame = |ms| {
             let delay = image::Delay::from_numer_denom_ms(ms, 1);
             image::Frame::from_parts(image::RgbaImage::new(40, 20), 0, 0, delay)
@@ -3861,12 +3868,12 @@ mod tests {
         let huge = dir.join("huge.gif");
         let mut gif = b"GIF89a\xff\xff\xff\xff\0\0\0".to_vec();
         gif.extend(b",\0\0\0\0\x01\0\x01\0\0\x02\x02\x44\x01\0;");
-        std::fs::write(&huge, gif).unwrap();
+        fs::write(&huge, gif).unwrap();
         assert!(super::animation(&huge, [100, 100]).is_none());
         assert!(super::decode(&huge, [100, 100], true, 0).is_err());
-        std::fs::remove_file(huge).unwrap();
+        fs::remove_file(huge).unwrap();
         // In the tree, a folder reached again through a link is read once.
-        std::fs::copy(dir.join("a.png"), dir.join("sub/c.png")).unwrap();
+        fs::copy(dir.join("a.png"), dir.join("sub/c.png")).unwrap();
         std::os::unix::fs::symlink(&dir, dir.join("sub/back")).unwrap();
         let types = crate::model::listing::Types {
             images: true,
@@ -3883,7 +3890,7 @@ mod tests {
             |_| {},
         )
         .unwrap();
-        let files: Vec<std::ffi::OsString> = files.into_iter().map(|f| f.0).collect();
+        let files: Vec<OsString> = files.into_iter().map(|f| f.0).collect();
         assert_eq!(
             (own, files),
             (
@@ -3911,9 +3918,9 @@ mod tests {
         let input = counted(jpeg.clone());
         assert!(super::scaled(&input, [16384, 16384], false, None).is_none());
         drop(input);
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("file.jpg");
-        std::fs::write(&file, &jpeg).unwrap();
+        fs::write(&file, &jpeg).unwrap();
         // Each error must be the size refused. A header with no pixels after it fails in the
         // decoder too, for the missing data, so an error alone would pass without
         // `fits_decode_limit`.
@@ -3928,7 +3935,7 @@ mod tests {
         assert!(refused(
             super::decode_shrunk(&file, [16384, 16384], false).err()
         ));
-        std::fs::remove_file(&file).unwrap();
+        fs::remove_file(&file).unwrap();
         let claims = counted(b"P6\n40000 40000\n255\n".to_vec());
         assert!(refused(super::from_memory(&claims).err()));
         drop(claims);
@@ -3952,9 +3959,9 @@ mod tests {
         }
         tiff.extend([0; 4]);
         let tif = file.with_extension("tif");
-        std::fs::write(&tif, &tiff).unwrap();
+        fs::write(&tif, &tiff).unwrap();
         assert!(refused(super::tiff_page(&tif, 0).err()));
-        std::fs::remove_file(&tif).unwrap();
+        fs::remove_file(&tif).unwrap();
         assert!(super::too_large_animation((40000, 40000)));
         // A GIF whose screen claims 40,000 pixels square gets no frames made at all.
         let gif = file.with_extension("gif");
@@ -3962,17 +3969,17 @@ mod tests {
         head.extend(40000u16.to_le_bytes().repeat(2));
         head.extend([0x80, 0, 0, 0, 0, 0, 255, 255, 255]);
         head.extend([0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x44, 1, 0, 0x3b]);
-        std::fs::write(&gif, &head).unwrap();
+        fs::write(&gif, &head).unwrap();
         assert!(matches!(super::animated_frames(&gif), Some(Err(_))));
-        std::fs::remove_file(&gif).unwrap();
+        fs::remove_file(&gif).unwrap();
     }
 
     /// Before they are read whole, so a sparse one of 8 GB takes no memory.
     #[test]
     fn refuses_huge_files() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("file.jpg");
-        let f = std::fs::File::create(&file).unwrap();
+        let f = fs::File::create(&file).unwrap();
         f.set_len(8 << 30).unwrap();
         assert!(super::read_limited(&file).is_err());
         // Check Images and the EXIF of a RAW read through it too, never the whole 8 GB.
@@ -3981,20 +3988,20 @@ mod tests {
         assert!(super::image_reader(&file).is_err());
         // A TIFF is read by seeking, so a large one still opens.
         let tif = file.with_extension("tif");
-        std::fs::hard_link(&file, &tif).unwrap();
+        fs::hard_link(&file, &tif).unwrap();
         assert!(super::image_reader(&tif).is_ok());
-        std::fs::remove_file(&tif).unwrap();
+        fs::remove_file(&tif).unwrap();
         // A JPEG named .png is told by its bytes, and refused as a JPEG.
         let png = file.with_extension("png");
-        let mut g = std::fs::File::create(&png).unwrap();
+        let mut g = fs::File::create(&png).unwrap();
         std::io::Write::write_all(&mut g, &[0xFF, 0xD8, 0xFF, 0xE0]).unwrap();
         g.set_len(8 << 30).unwrap();
         assert!(super::image_reader(&png).is_err());
-        std::fs::remove_file(&png).unwrap();
+        fs::remove_file(&png).unwrap();
         let raf = file.with_extension("raf");
-        std::fs::hard_link(&file, &raf).unwrap();
+        fs::hard_link(&file, &raf).unwrap();
         assert!(crate::images::raw::exif(&raf).is_err());
-        std::fs::remove_file(&raf).unwrap();
+        fs::remove_file(&raf).unwrap();
         f.set_len(10).unwrap();
         let _job = super::start_decode_job();
         assert_eq!(super::read_limited(&file).unwrap().len(), 10);
@@ -4005,7 +4012,7 @@ mod tests {
     /// Duplicates. A RAW of 8 GB, too large to read whole, still has a size.
     #[test]
     fn reads_dimensions_from_headers() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let jpeg = dir.join("e.jpg");
         image::RgbImage::new(40, 20).save(&jpeg).unwrap();
         assert_eq!(super::dimensions(&jpeg), Some((40, 20)));
@@ -4019,10 +4026,10 @@ mod tests {
         let mut nef = encoded(16, 12, image::ImageFormat::Tiff);
         nef.extend(encoded(64, 48, image::ImageFormat::Jpeg));
         let raw = dir.join("f.nef");
-        std::fs::write(&raw, nef).unwrap();
+        fs::write(&raw, nef).unwrap();
         assert_eq!(super::dimensions(&raw), Some((64, 48)));
         #[allow(clippy::disallowed_methods)] // a test's own file, made sparse
-        let file = std::fs::File::options().write(true).open(&raw).unwrap();
+        let file = fs::File::options().write(true).open(&raw).unwrap();
         file.set_len(8 << 30).unwrap();
         assert_eq!(super::dimensions(&raw), Some((64, 48)));
     }
@@ -4031,14 +4038,14 @@ mod tests {
     #[test]
     fn finds_the_profile_inside() {
         use image::ImageEncoder;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (with, without) = (dir.join("with.png"), dir.join("without.png"));
         let mut out = Vec::new();
         let mut enc = image::codecs::png::PngEncoder::new(&mut out);
         enc.set_icc_profile(super::ADOBE_RGB.to_vec()).unwrap();
         enc.write_image(&[0u8; 2 * 2 * 3], 2, 2, image::ExtendedColorType::Rgb8)
             .unwrap();
-        std::fs::write(&with, out).unwrap();
+        fs::write(&with, out).unwrap();
         image::RgbImage::new(2, 2).save(&without).unwrap();
         assert_eq!(
             super::icc_profile(&with).as_deref(),

@@ -757,7 +757,11 @@ fn days_in_month(y: i32, m: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::support::test_support::{app_on, temp_dir};
+    use std::fs;
     use std::sync::atomic::AtomicUsize;
+    use std::thread;
+    use std::time::{Duration, UNIX_EPOCH};
 
     /// A taller cell with the same number of columns lays the rows out again.
     #[test]
@@ -821,8 +825,8 @@ mod tests {
     /// right-click leaves the selection as it is.
     #[test]
     fn a_shift_click_in_the_timeline_takes_the_views_order() {
-        let dir = crate::support::test_support::temp_dir();
-        let (mut app, ctx) = crate::support::test_support::app_on(&dir);
+        let dir = temp_dir();
+        let (mut app, ctx) = app_on(&dir);
         app.list
             .set_files(["a.png", "b.png", "c.png"].map(Into::into).to_vec());
         assert_eq!(app.list.shown(), 0);
@@ -882,8 +886,8 @@ mod tests {
     /// A delete in the window does not read every file's date again.
     #[test]
     fn a_delete_keeps_the_days() {
-        let dir = crate::support::test_support::temp_dir();
-        let (mut app, ctx) = crate::support::test_support::app_on(&dir);
+        let dir = temp_dir();
+        let (mut app, ctx) = app_on(&dir);
         app.list
             .set_files((0..3).map(|i| format!("{i}.png").into()).collect());
         let mut pan = PanView::default();
@@ -930,15 +934,15 @@ mod tests {
 
     #[test]
     fn groups_by_day() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let names: Vec<OsString> = ["a", "b", "c", "gone"].map(OsString::from).to_vec();
         for (name, time) in [
             ("a", 1_700_000_000),
             ("b", 1_600_000_000),
             ("c", 1_700_000_100),
         ] {
-            let f = std::fs::File::create(dir.join(name)).unwrap();
-            let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(time);
+            let f = fs::File::create(dir.join(name)).unwrap();
+            let t = UNIX_EPOCH + Duration::from_secs(time);
             f.set_modified(t).unwrap();
         }
         let mut sent = Vec::new();
@@ -1012,11 +1016,11 @@ mod tests {
     /// The dates read follow a changed list, and another folder starts without them.
     #[test]
     fn the_dates_read_follow_the_list() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         for name in ["a.png", "b.png", "c.png"] {
-            std::fs::File::create(dir.join(name)).unwrap();
+            fs::File::create(dir.join(name)).unwrap();
         }
-        let (mut app, ctx) = crate::support::test_support::app_on(&dir);
+        let (mut app, ctx) = app_on(&dir);
         let read = |app: &mut crate::App, pan: &mut PanView| {
             for _ in 0..2000 {
                 app.pan_days(&ctx, pan);
@@ -1024,7 +1028,7 @@ mod tests {
                 if fresh && pan.days_rx.is_none() {
                     return;
                 }
-                std::thread::sleep(std::time::Duration::from_millis(1));
+                thread::sleep(Duration::from_millis(1));
             }
             panic!("no days");
         };
@@ -1043,11 +1047,11 @@ mod tests {
     /// A name that a file operation touched loses its date, also while the dates are read.
     #[test]
     fn a_file_operation_forgets_the_dates_of_its_names() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         for name in ["a.png", "b.png", "c.png"] {
-            std::fs::File::create(dir.join(name)).unwrap();
+            fs::File::create(dir.join(name)).unwrap();
         }
-        let (mut app, ctx) = crate::support::test_support::app_on(&dir);
+        let (mut app, ctx) = app_on(&dir);
         let read = |app: &mut crate::App| {
             let mut pan = app.pan_view.take().unwrap();
             for _ in 0..2000 {
@@ -1056,7 +1060,7 @@ mod tests {
                 if fresh && pan.days_rx.is_none() {
                     break;
                 }
-                std::thread::sleep(std::time::Duration::from_millis(1));
+                thread::sleep(Duration::from_millis(1));
             }
             let days = pan.days.as_ref().map_or(0, |d| d.0.len());
             app.pan_view = Some(pan);
@@ -1068,8 +1072,8 @@ mod tests {
         app.pan_view = Some(PanView::default());
         assert_eq!(read(&mut app), 1);
         // b.png is changed in place, as a turn saved, to a day long ago.
-        let long_ago = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
-        let b = std::fs::File::options().write(true).open(dir.join("b.png"));
+        let long_ago = UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+        let b = fs::File::options().write(true).open(dir.join("b.png"));
         b.unwrap().set_modified(long_ago).unwrap();
         app.files_changed(&ctx, &[dir.join("b.png")]);
         assert!(!pan(&app).known_dates.contains_key(OsStr::new("b.png")));
@@ -1088,7 +1092,7 @@ mod tests {
         let mut reading = app.pan_view.take().unwrap();
         while reading.days_rx.is_some() {
             app.pan_days(&ctx, &mut reading);
-            std::thread::sleep(std::time::Duration::from_millis(1));
+            thread::sleep(Duration::from_millis(1));
         }
         assert!(!reading.known_dates.contains_key(OsStr::new("a.png")));
         assert!(reading.days.is_none());

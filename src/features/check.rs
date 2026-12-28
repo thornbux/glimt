@@ -285,26 +285,32 @@ fn summary(
 
 #[cfg(test)]
 mod tests {
+    use crate::support::test_support::{SimulatedShare, app_on, temp_dir};
+    use std::ffi::OsStr;
+    use std::fs;
+    use std::thread;
+    use std::time::{Duration, Instant};
+
     /// Here because the look at it failed, as on a share that dropped for a moment. Risk: a user
     /// who trusts the mark deletes good photos.
     #[test]
     fn a_file_that_could_not_be_read_is_not_called_broken() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         image::RgbImage::new(4, 4)
             .save(dir.join("away.png"))
             .unwrap();
-        std::fs::write(dir.join("text.png"), b"not a picture").unwrap();
-        let (mut app, ctx) = crate::support::test_support::app_on(&dir);
+        fs::write(dir.join("text.png"), b"not a picture").unwrap();
+        let (mut app, ctx) = app_on(&dir);
         let names: Vec<_> = app.list.files().to_vec();
         let away = names.iter().position(|n| n == "away.png").unwrap();
         let unread = app.path(away);
-        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        let share = SimulatedShare::over(&dir);
         share.fails(&unread, libc::EIO);
         let mut check = app.start_check(&ctx);
-        let start = std::time::Instant::now();
+        let start = Instant::now();
         while check.working.load(super::Ordering::Relaxed) > 0 {
-            assert!(start.elapsed() < std::time::Duration::from_secs(10));
-            std::thread::sleep(std::time::Duration::from_millis(20));
+            assert!(start.elapsed() < Duration::from_secs(10));
+            thread::sleep(Duration::from_millis(20));
         }
         drop(share);
         app.take_found(&mut check);
@@ -313,23 +319,23 @@ mod tests {
         let broken: Vec<_> = check.broken.iter().map(|(f, ..)| f.name()).collect();
         assert_eq!(broken, ["text.png"]);
         assert_eq!(app.broken_files.len(), 1);
-        assert!(app.broken_files.contains(std::ffi::OsStr::new("text.png")));
+        assert!(app.broken_files.contains(OsStr::new("text.png")));
     }
 
     /// Written in place (`cp -f`, the same inode). Risk: Select Them picks a good photo that took a
     /// broken one's name, ready to be deleted (#202).
     #[test]
     fn select_them_leaves_out_a_file_written_anew_since_the_check() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         for name in ["a.png", "b.png"] {
-            std::fs::write(dir.join(name), b"not a picture").unwrap();
+            fs::write(dir.join(name), b"not a picture").unwrap();
         }
-        let (mut app, ctx) = crate::support::test_support::app_on(&dir);
+        let (mut app, ctx) = app_on(&dir);
         let mut check = app.start_check(&ctx);
-        let start = std::time::Instant::now();
+        let start = Instant::now();
         while check.working.load(super::Ordering::Relaxed) > 0 {
-            assert!(start.elapsed() < std::time::Duration::from_secs(10));
-            std::thread::sleep(std::time::Duration::from_millis(20));
+            assert!(start.elapsed() < Duration::from_secs(10));
+            thread::sleep(Duration::from_millis(20));
         }
         app.take_found(&mut check);
         assert_eq!(app.broken_files.len(), 2);
@@ -338,17 +344,17 @@ mod tests {
         image::RgbImage::new(2, 2)
             .write_to(&mut good, image::ImageFormat::Png)
             .unwrap();
-        std::fs::write(dir.join("b.png"), good.into_inner()).unwrap();
+        fs::write(dir.join("b.png"), good.into_inner()).unwrap();
         app.start_selecting_broken(&mut check);
-        let start = std::time::Instant::now();
+        let start = Instant::now();
         while app.list.selected().is_empty() {
-            assert!(start.elapsed() < std::time::Duration::from_secs(10));
-            std::thread::sleep(std::time::Duration::from_millis(20));
+            assert!(start.elapsed() < Duration::from_secs(10));
+            thread::sleep(Duration::from_millis(20));
             app.select_still_broken(&ctx, &mut check);
         }
         let a = app.list.files().iter().position(|n| n == "a.png").unwrap();
         assert_eq!(app.list.selected(), &[a].into());
-        assert!(!app.broken_files.contains(std::ffi::OsStr::new("b.png")));
+        assert!(!app.broken_files.contains(OsStr::new("b.png")));
     }
 
     /// Risk: it says "None broken." although most files were never checked.

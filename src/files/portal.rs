@@ -380,11 +380,16 @@ pub fn open_with(path: &std::path::Path) -> Result<bool, ShownText> {
 
 #[cfg(test)]
 mod tests {
+    use crate::support::test_support::temp_dir;
+    use crate::support::threads;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
     /// And leaves no name. Risk: every user can read it in the temporary folder that all share.
     #[test]
     fn the_pdf_to_print_is_this_users_alone() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let at = dir.join("at.pdf");
         let file = super::create_unnamed(&at).unwrap();
         assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
@@ -481,10 +486,10 @@ mod tests {
             b'l', 2, 1, 1, 9, 0, 0, 0, 1, 0, 0, 0, 15, 0, 0, 0, 5, 1, b'u', 0, 1, 0, 0, 0, 8, 1,
             b'g', 0, 1, b's', 0, 0, 4, 0, 0, 0, b':', b'1', b'.', b'1', 0,
         ];
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let at = dir.join("at");
         let listener = std::os::unix::net::UnixListener::bind(&at).unwrap();
-        crate::support::threads::spawn_in_a_test(move || {
+        threads::spawn_in_a_test(move || {
             let (mut stream, _) = listener.accept().unwrap();
             let (mut said, mut chunk, mut logged_in) = (Vec::new(), [0u8; 256], false);
             while let Ok(n @ 1..) = stream.read(&mut chunk) {
@@ -505,15 +510,15 @@ mod tests {
             }
         });
         let address = format!("unix:path={}", at.display());
-        let (tx, rx) = std::sync::mpsc::channel();
-        crate::support::threads::spawn_in_a_test(move || {
+        let (tx, rx) = mpsc::channel();
+        threads::spawn_in_a_test(move || {
             let builder = zbus::blocking::connection::Builder::address(address.as_str()).unwrap();
-            let limit = std::time::Duration::from_millis(300);
+            let limit = Duration::from_millis(300);
             let conn = super::calls_limited(builder, limit).build().unwrap();
             let call = conn.call_method(Some("org.example"), "/", Some("org.example"), "M", &());
             let _ = tx.send(call.is_err());
         });
-        let ended = rx.recv_timeout(std::time::Duration::from_secs(5));
+        let ended = rx.recv_timeout(Duration::from_secs(5));
         std::fs::remove_file(&at).unwrap();
         assert_eq!(ended, Ok(true), "the call waited past its limit");
     }
@@ -522,7 +527,7 @@ mod tests {
     #[test]
     fn a_wait_for_an_answer_ends() {
         use std::sync::atomic::{AtomicBool, Ordering};
-        let (keep, never) = std::sync::mpsc::channel::<()>();
+        let (keep, never) = mpsc::channel::<()>();
         let ended = std::sync::Arc::new(AtomicBool::new(false));
         let waiting = ended.clone();
         let wait = move || {
@@ -530,7 +535,7 @@ mod tests {
             waiting.store(true, Ordering::SeqCst);
             answer
         };
-        let limit = std::time::Duration::from_millis(100);
+        let limit = Duration::from_millis(100);
         // The stop sends the answer, while the channel stays open for the whole test.
         let stop = || keep.send(()).unwrap();
         assert_eq!(super::with_time_limit(limit, wait, stop), None);

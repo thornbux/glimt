@@ -1011,6 +1011,10 @@ fn without_indices<T>(map: HashMap<usize, T>, removed: &[usize]) -> HashMap<usiz
 
 #[cfg(test)]
 mod tests {
+    use crate::model::listing;
+    use crate::support::test_support::temp_dir;
+    use std::collections::{BTreeSet, HashMap};
+
     /// Risk: pan view reads a place past the end of the shorter list, and the window crashes.
     #[test]
     fn pan_view_after_files_left_the_list_does_not_crash() {
@@ -1032,7 +1036,7 @@ mod tests {
     #[test]
     fn files_that_leave_the_list_keep_the_rest_of_the_selection() {
         use crate::support::test_support::app_on;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, ctx) = app_on(&dir);
         let names = [
             ".apple.jpg",
@@ -1047,7 +1051,7 @@ mod tests {
         app.update_search(&ctx);
         app.config.show_hidden = false;
         app.leave_out_names_not_shown(&ctx);
-        let named = |places: &std::collections::BTreeSet<usize>| -> Vec<_> {
+        let named = |places: &BTreeSet<usize>| -> Vec<_> {
             places
                 .iter()
                 .map(|&i| app.list.files()[i].clone())
@@ -1067,7 +1071,7 @@ mod tests {
             let rows = names
                 .iter()
                 .map(|&(name, identity)| (name.into(), identity));
-            crate::model::listing::Rows::unsorted(rows.collect())
+            listing::Rows::unsorted(rows.collect())
         };
         let kinds = |list: &List| -> Vec<IdentityInTheList> {
             (0..list.files().len())
@@ -1111,7 +1115,7 @@ mod tests {
         use super::{Carry, IdentityInTheList, IdentityInTheList::*, List};
         let rows = |names: &[&str]| {
             let rows = names.iter().map(|&name| (name.into(), None));
-            crate::model::listing::Rows::unsorted(rows.collect())
+            listing::Rows::unsorted(rows.collect())
         };
         let kinds = |list: &List| -> Vec<IdentityInTheList> {
             (0..list.files().len())
@@ -1143,7 +1147,7 @@ mod tests {
         use super::FileId;
         let id = std::num::NonZeroU64::new;
         let list = super::List {
-            rows: crate::model::listing::Rows::unsorted(vec![
+            rows: listing::Rows::unsorted(vec![
                 ("a".into(), id(1)),
                 ("b".into(), id(2)),
                 ("c".into(), None),
@@ -1163,15 +1167,15 @@ mod tests {
 
     #[test]
     fn without_places_shifts_down() {
-        let places = std::collections::BTreeSet::from([0, 1, 2, 4, 6, 7]);
-        let expected = std::collections::BTreeSet::from([0, 2, 3]);
+        let places = BTreeSet::from([0, 1, 2, 4, 6, 7]);
+        let expected = BTreeSet::from([0, 2, 3]);
         assert_eq!(super::without_places(&places, &[1, 2, 4, 5]), expected);
     }
 
     #[test]
     fn without_indices_shifts_down() {
-        let map = std::collections::HashMap::from([(1, 'a'), (2, 'b'), (4, 'c'), (6, 'd')]);
-        let expected = std::collections::HashMap::from([(1, 'a'), (3, 'd')]);
+        let map = HashMap::from([(1, 'a'), (2, 'b'), (4, 'c'), (6, 'd')]);
+        let expected = HashMap::from([(1, 'a'), (3, 'd')]);
         assert_eq!(super::without_indices(map, &[2, 4, 5]), expected);
     }
 }

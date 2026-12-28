@@ -410,7 +410,9 @@ fn put_sort_key(out: &mut Vec<u8>, key: &SortKey) {
 #[cfg(test)]
 mod tests {
     use super::{ListKey, SaveTicket, SavesStopped, packed, parse, put_bytes, save_at, unpacked};
+    use crate::files::file_io;
     use crate::model::listing::{Rows, Sort, SortKey, Types};
+    use crate::support::test_support::{broken, temp_dir};
     use std::ffi::OsString;
     use std::path::Path;
 
@@ -511,10 +513,10 @@ mod tests {
         let key = tree_key(order);
         let plain = unpacked(&key, &rows_of(&["a.jpg", "sub/b.jpg"], order, &keys)).unwrap();
         let file = packed(&plain);
-        for broken in crate::support::test_support::broken(&file) {
+        for broken in broken(&file) {
             let _ = parse(&broken, &key);
         }
-        for broken in crate::support::test_support::broken(&plain) {
+        for broken in broken(&plain) {
             let _ = parse(&packed(&broken), &key);
         }
     }
@@ -567,7 +569,7 @@ mod tests {
     /// open … --wait` answer "not done".
     #[test]
     fn a_failed_save_is_told_once_until_the_setting_is_on_again() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let blocker = dir.join("blocker");
         std::fs::write(&blocker, "a file where the folder of the lists would be").unwrap();
         let path = blocker.join("lists").join("list");
@@ -590,17 +592,17 @@ mod tests {
             b"list",
             &SaveTicket::now(&stopped, &Default::default()),
         );
-        assert_eq!(crate::files::file_io::take_saves_failed().len(), 1);
+        assert_eq!(file_io::take_saves_failed().len(), 1);
         stopped.go_on();
         assert!(fails());
-        assert_eq!(crate::files::file_io::take_saves_failed().len(), 1);
+        assert_eq!(file_io::take_saves_failed().len(), 1);
     }
 
     /// Risk: a list that ended whole and waits in the writing thread is dropped when the next
     /// listing starts, as holding Down through folders on a slow disk does.
     #[test]
     fn a_list_handed_to_the_writer_is_written_after_its_listing_stops() {
-        let own = crate::support::test_support::temp_dir();
+        let own = temp_dir();
         // Not there yet.
         let dir = own.join("new");
         let path = dir.join("list");
@@ -612,7 +614,7 @@ mod tests {
             stop.store(true, std::sync::atomic::Ordering::SeqCst);
             assert!(ticket.listing_was_stopped());
             save_at(&path, b"list", &ticket);
-            crate::files::file_io::wait_for_queued_writes();
+            file_io::wait_for_queued_writes();
             path.exists()
         });
         assert!(written);

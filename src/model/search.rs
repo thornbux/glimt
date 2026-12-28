@@ -1239,7 +1239,15 @@ pub fn exif_index(
 #[cfg(test)]
 mod tests {
     use crate::support::test_support::app_on;
+    use crate::support::test_support::{
+        broken, exif_with_every_row, run_background_until, temp_dir,
+    };
+    use crate::support::threads;
     use crate::ui::actions::Action;
+    use std::fs;
+    use std::path::Path;
+    use std::sync::mpsc;
+    use std::time::{Duration, UNIX_EPOCH};
 
     /// Noon in UTC, which is that day in the time zones of the test runs.
     const JUNE_15_2024: u64 = 1_718_452_800;
@@ -1268,7 +1276,7 @@ mod tests {
     /// A file action acts on what is on screen, not on a selected file that the search hides.
     #[test]
     fn a_search_keeps_the_selection_to_its_matches() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, ctx) = app_on(&dir);
         let names = ["a.jpg", "b.jpg", "beach.jpg", "beach2.jpg"];
         app.list.set_files(names.iter().map(Into::into).collect());
@@ -1316,7 +1324,7 @@ mod tests {
     /// `re:IMG`. The selection comes back once its files show again.
     #[test]
     fn a_query_typed_letter_by_letter_keeps_the_selection() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, ctx) = app_on(&dir);
         let names = ["IMG_1.jpg", "IMG_2.jpg", "other.jpg"];
         app.list.set_files(names.iter().map(Into::into).collect());
@@ -1339,9 +1347,7 @@ mod tests {
         assert!(app.targets().is_none());
         assert_eq!(typed(&mut app, &["exif:canon", ""]), [0, 1].into());
         let read = |a: &crate::App| a.search.has_exif_index();
-        assert!(crate::support::test_support::run_background_until(
-            &mut app, &ctx, read
-        ));
+        assert!(run_background_until(&mut app, &ctx, read));
     }
 
     /// Risk: a reading of the EXIF index that dies is started again in every frame.
@@ -1349,17 +1355,14 @@ mod tests {
     fn an_index_reading_that_died_is_not_started_again() {
         use std::collections::HashMap;
         use std::ffi::OsString;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, ctx) = app_on(&dir);
         app.list
             .set_files(["a.jpg", "b.jpg"].iter().map(Into::into).collect());
         app.search.set_query("exif:canon");
-        let (tx, rx) = std::sync::mpsc::channel::<(
-            HashMap<OsString, super::IndexEntry>,
-            crate::support::threads::Working,
-        )>();
+        let (tx, rx) = mpsc::channel::<(HashMap<OsString, super::IndexEntry>, threads::Working)>();
         drop(tx);
-        app.search.exif_index_rx = crate::support::threads::Receiving::of(rx);
+        app.search.exif_index_rx = threads::Receiving::of(rx);
         app.receive_exif_index(&ctx);
         assert!(!app.search.reads_index(), "a new reading was started");
         assert!(app.search.has_nothing_to_read_again());
@@ -1367,15 +1370,13 @@ mod tests {
         app.update_search(&ctx);
         assert!(app.search.reads_index());
         let read = |a: &crate::App| a.search.has_exif_index();
-        assert!(crate::support::test_support::run_background_until(
-            &mut app, &ctx, read
-        ));
+        assert!(run_background_until(&mut app, &ctx, read));
     }
 
     /// Risk: `-exif:canon` shows the Canon photos while the index is read.
     #[test]
     fn a_term_not_known_yet_hides_every_file() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, ctx) = app_on(&dir);
         app.list
             .set_files(["a.jpg", "b.jpg"].iter().map(Into::into).collect());
@@ -1392,9 +1393,7 @@ mod tests {
             assert_eq!(shown(&mut app, query), Some(Vec::new()), "{query}");
         }
         let read = |a: &crate::App| a.search.has_exif_index();
-        assert!(crate::support::test_support::run_background_until(
-            &mut app, &ctx, read
-        ));
+        assert!(run_background_until(&mut app, &ctx, read));
         assert_eq!(shown(&mut app, "-exif:canon"), Some(vec![0, 1]));
         // A name the index has not read yet is not known either.
         let super::ExifIndex::Read(texts) = &mut app.search.exif_index else {
@@ -1409,7 +1408,7 @@ mod tests {
     #[cfg(feature = "marks")]
     #[test]
     fn a_search_by_marks_follows_their_change_wherever_its_term_stands() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let names = ["sunset1.jpg", "sunset2.jpg", "other.jpg"];
         let paths: Vec<_> = names.iter().map(|n| dir.join(n)).collect();
         use crate::support::test_support::unlisted;
@@ -1447,7 +1446,7 @@ mod tests {
         app.config.read_xmp_stars = true;
         app.search.set_exif_index(Default::default());
         app.search.set_query("-stars:1");
-        let (_reads, rx) = std::sync::mpsc::channel();
+        let (_reads, rx) = mpsc::channel();
         app.search.exif_index_rx = super::Receiving::of(rx);
         app.read_stars_of_search_again(&ctx);
         assert!(app.search.stars_rx.is_none(), "read beside the index");
@@ -1460,14 +1459,14 @@ mod tests {
     #[test]
     #[cfg(feature = "marks")]
     fn only_changed_files_have_their_stars_read_again() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let names = ["a.png", "b.png", "c.png"].map(std::ffi::OsString::from);
         for name in &names {
             image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
         }
-        let long_ago = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
-        let set_time = |path: &std::path::Path| {
-            let file = std::fs::File::options().write(true).open(path).unwrap();
+        let long_ago = UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+        let set_time = |path: &Path| {
+            let file = fs::File::options().write(true).open(path).unwrap();
             file.set_modified(long_ago).unwrap();
         };
         names.iter().for_each(|name| set_time(&dir.join(name)));
@@ -1686,9 +1685,9 @@ mod tests {
     #[test]
     fn a_file_has_its_exif_day_else_its_modification_day() {
         use super::{Day, day_of};
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("a.jpg");
-        std::fs::write(&file, b"x").unwrap();
+        fs::write(&file, b"x").unwrap();
         let when = modified_at(&file, JUNE_15_2024);
         assert_eq!(
             day_of(&file, Some("2020:01:02 03:04:05")),
@@ -1713,9 +1712,9 @@ mod tests {
     /// Risk: a file is found by its modification time although its EXIF date is outside.
     #[test]
     fn a_date_term_finds_the_files_of_its_days() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let mut jpeg = vec![0xff, 0xd8, 0xff, 0xe1];
-        let exif = crate::support::test_support::exif_with_every_row();
+        let exif = exif_with_every_row();
         jpeg.extend(u16::try_from(exif.len() + 2).unwrap().to_be_bytes());
         jpeg.extend(&exif);
         let mut base = Vec::new();
@@ -1727,8 +1726,8 @@ mod tests {
         jpeg.extend(&base[2..]);
         // The EXIF date of every_row.jpg is 2020-01-02, and its modification day is in June 2024 as
         // plain.jpg's is.
-        std::fs::write(dir.join("every_row.jpg"), &jpeg).unwrap();
-        std::fs::write(dir.join("plain.jpg"), b"no exif").unwrap();
+        fs::write(dir.join("every_row.jpg"), &jpeg).unwrap();
+        fs::write(dir.join("plain.jpg"), b"no exif").unwrap();
         modified_at(&dir.join("every_row.jpg"), JUNE_15_2024);
         let june = modified_at(&dir.join("plain.jpg"), JUNE_15_2024 + 5 * 86_400);
         assert_eq!(june, super::Day::new(2024, 6, 20).unwrap());
@@ -1743,9 +1742,7 @@ mod tests {
             app.search.set_query(query);
             app.update_search(&ctx);
             let read = |a: &crate::App| a.search.has_exif_index() && !a.search.reads_index();
-            assert!(crate::support::test_support::run_background_until(
-                &mut app, &ctx, read
-            ));
+            assert!(run_background_until(&mut app, &ctx, read));
             app.update_search(&ctx);
             (
                 app.list.matches().map(<[usize]>::to_vec),
@@ -1768,9 +1765,9 @@ mod tests {
     }
 
     /// Returns its day in local time.
-    fn modified_at(file: &std::path::Path, secs: u64) -> super::Day {
-        let when = std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs);
-        let opened = std::fs::File::options().write(true).open(file);
+    fn modified_at(file: &Path, secs: u64) -> super::Day {
+        let when = UNIX_EPOCH + Duration::from_secs(secs);
+        let opened = fs::File::options().write(true).open(file);
         opened.unwrap().set_modified(when).unwrap();
         let local = crate::support::format::local_time(i64::try_from(secs).unwrap());
         super::Day::from_text(&local).unwrap()
@@ -1802,7 +1799,7 @@ mod tests {
     fn survives_broken_searches() {
         let seed = b"sunset ( exif:canon | -exif:nikon 2024 ) -( re:^(a|b) | stars:1 ) mark:2 \
             date:2024-06..2024-08-15";
-        for bytes in crate::support::test_support::broken(seed) {
+        for bytes in broken(seed) {
             let text = String::from_utf8_lossy(&bytes);
             super::parse(&text);
             for word in text.split_whitespace() {

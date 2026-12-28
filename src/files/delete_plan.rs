@@ -470,6 +470,7 @@ pub(crate) fn told_after_the_folder(
 mod tests {
     use super::*;
     use StepFailed::{MayHaveBeenDone, SurelyNot};
+    use std::time::UNIX_EPOCH;
 
     fn p(name: &str) -> PathBuf {
         PathBuf::from(format!("/pics/{name}"))
@@ -629,7 +630,7 @@ mod tests {
             files: vec![p("dir"), p("a.jpg"), p("b.jpg")],
             sidecars: Vec::new(),
             sidecars_left: Vec::new(),
-            since: std::time::UNIX_EPOCH,
+            since: UNIX_EPOCH,
             marks: Default::default(),
             collection: Some((p("c.gqv"), vec![(0, p("dir/x.jpg")), (1, p("b.jpg"))])),
         };
@@ -661,7 +662,7 @@ mod tests {
         assert_eq!(FolderTrashed::Gone.gone(&p("dir")), [p("dir")]);
         assert!(may_have.gone(&p("dir")).is_empty());
         assert!(FolderTrashed::Failed.gone(&p("dir")).is_empty());
-        let since = std::time::UNIX_EPOCH;
+        let since = UNIX_EPOCH;
         assert!(undo_of_the_folder(Vec::new(), since, None).is_none());
         let removed = Some((p("c.gqv"), vec![(0, p("dir/a.jpg"))]));
         let undo = undo_of_the_folder(vec![p("dir")], since, removed.clone()).unwrap();

@@ -930,7 +930,11 @@ fn number<T: std::str::FromStr>(field: &[u8]) -> Option<T> {
 #[cfg(test)]
 mod tests {
     use super::{LogRead, NotLocked, Record};
+    use crate::files::file_io;
+    use crate::support::test_support::{SimulatedShare, broken, temp_dir};
+    use std::fs;
     use std::path::PathBuf;
+    use std::time::{Duration, SystemTime};
 
     /// With the steps their numbers name before them.
     fn every_record() -> Vec<Record> {
@@ -1024,7 +1028,7 @@ mod tests {
     /// has let it go.
     #[test]
     fn every_record_kind_is_read_back_as_written() {
-        let own = crate::support::test_support::temp_dir();
+        let own = temp_dir();
         // Not there yet.
         let dir = own.join("new");
         let records = every_record();
@@ -1061,7 +1065,7 @@ mod tests {
         let log = super::JobLog::start_new(&dir, "delete", &[]).unwrap();
         let path = log.path.clone();
         assert!(log.remove_log());
-        assert!(crate::files::file_io::is_surely_gone(&path));
+        assert!(file_io::is_surely_gone(&path));
         assert!(super::JobLog::start_new(&dir, "copy", &[]).is_err());
     }
 
@@ -1110,9 +1114,9 @@ mod tests {
     /// read, and told at every start, or a log that a running window still writes is taken from it.
     #[test]
     fn a_log_of_a_dropped_kind_is_removed_unread() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (from, to) = (dir.join("a.jpg"), dir.join("sub/a.jpg"));
-        std::fs::write(&from, "a").unwrap();
+        fs::write(&from, "a").unwrap();
         let step = Record::Step {
             number: 0,
             from: from.clone(),
@@ -1120,7 +1124,7 @@ mod tests {
             fingerprint: None,
         };
         let logs = dir.join("jobs");
-        std::fs::create_dir(&logs).unwrap();
+        fs::create_dir(&logs).unwrap();
         let dropped = ["move", "undo-move", "trash", "undo-trash", "trash-folder"];
         let left: Vec<PathBuf> = (1..=dropped.len())
             .map(|n| logs.join(format!("1-{n}")))
@@ -1130,18 +1134,15 @@ mod tests {
         for (path, kind) in logs_of {
             let mut bytes = format!("glimt-job\x001\0{kind}\09\0w1\0\0").into_bytes();
             bytes.extend(super::records_bytes(std::slice::from_ref(&step)));
-            std::fs::write(path, bytes).unwrap();
-            assert_eq!(parsed(&std::fs::read(path).unwrap()), LogRead::Dropped);
+            fs::write(path, bytes).unwrap();
+            assert_eq!(parsed(&fs::read(path).unwrap()), LogRead::Dropped);
         }
-        let opening = crate::files::file_io::Opening::Existing;
-        let lock = crate::files::file_io::open_if_unlocked(&held, opening).unwrap();
-        let _ = crate::files::file_io::take_saves_failed();
+        let opening = file_io::Opening::Existing;
+        let lock = file_io::open_if_unlocked(&held, opening).unwrap();
+        let _ = file_io::take_saves_failed();
         let found = super::logs_left_by_a_kill(&super::JobsFolder::in_a_test(&logs));
         assert!(found.is_empty());
-        assert_eq!(
-            crate::files::file_io::take_saves_failed(),
-            Vec::<String>::new()
-        );
+        assert_eq!(file_io::take_saves_failed(), Vec::<String>::new());
         for (path, kind) in left.iter().zip(dropped) {
             assert!(!path.exists(), "a log of the dropped kind {kind} stayed");
         }
@@ -1212,34 +1213,34 @@ mod tests {
     /// log a running window holds is passed over, and so is a hidden folder made a moment ago.
     #[test]
     fn a_start_leaves_the_logs_it_cannot_read_and_tells_once() {
-        let own = crate::support::test_support::temp_dir();
+        let own = temp_dir();
         // Not there yet.
         let dir = own.join("new");
         let held = super::JobLog::start_new(&dir, "delete", &[]).unwrap();
         let left = super::JobLog::start_new(&dir, "rename-folder", &[]).unwrap();
         drop(left);
         let (newer, unknown, empty) = (dir.join("newer"), dir.join("unknown"), dir.join("empty"));
-        std::fs::write(&newer, log_bytes("2", &every_record())).unwrap();
-        std::fs::write(&unknown, b"glimt-job\x001\0copy\09\0w1\0\0").unwrap();
-        let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
-        let made = std::fs::File::create(&empty).unwrap();
+        fs::write(&newer, log_bytes("2", &every_record())).unwrap();
+        fs::write(&unknown, b"glimt-job\x001\0copy\09\0w1\0\0").unwrap();
+        let hour_ago = SystemTime::now() - Duration::from_secs(3600);
+        let made = fs::File::create(&empty).unwrap();
         made.set_modified(hour_ago).unwrap();
         drop(made);
         let (killed, making) = (dir.join(".glimt-tmp-killed"), dir.join(".glimt-tmp-making"));
         for hidden in [&killed, &making] {
-            std::fs::create_dir(hidden).unwrap();
-            std::fs::write(hidden.join("log"), log_bytes("1", &[])).unwrap();
+            fs::create_dir(hidden).unwrap();
+            fs::write(hidden.join("log"), log_bytes("1", &[])).unwrap();
         }
-        (std::fs::File::open(&killed).unwrap())
+        (fs::File::open(&killed).unwrap())
             .set_modified(hour_ago)
             .unwrap();
-        let _ = crate::files::file_io::take_saves_failed();
+        let _ = file_io::take_saves_failed();
         let found = super::logs_left_by_a_kill(&super::JobsFolder::in_a_test(&dir));
         assert_eq!(
             found.iter().map(|f| f.job).collect::<Vec<_>>(),
             ["rename-folder"]
         );
-        let told = crate::files::file_io::take_saves_failed();
+        let told = file_io::take_saves_failed();
         assert_eq!(told.len(), 1, "{told:?}");
         assert!(newer.exists() && unknown.exists() && !empty.exists());
         assert!(!killed.exists() && making.join("log").exists());
@@ -1249,20 +1250,20 @@ mod tests {
     /// Risk: a link planted at `jobs/` makes a start remove files in another folder (#354).
     #[test]
     fn a_start_does_not_follow_jobs_through_a_link() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (elsewhere, jobs) = (dir.join("elsewhere"), dir.join("jobs"));
-        std::fs::create_dir_all(&elsewhere).unwrap();
+        fs::create_dir_all(&elsewhere).unwrap();
         std::os::unix::fs::symlink(&elsewhere, &jobs).unwrap();
         let (empty, hidden) = (elsewhere.join("empty"), elsewhere.join(".glimt-tmp-killed"));
-        let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
-        std::fs::create_dir(&hidden).unwrap();
+        let hour_ago = SystemTime::now() - Duration::from_secs(3600);
+        fs::create_dir(&hidden).unwrap();
         for made in [
-            std::fs::File::create(&empty).unwrap(),
-            std::fs::File::open(&hidden).unwrap(),
+            fs::File::create(&empty).unwrap(),
+            fs::File::open(&hidden).unwrap(),
         ] {
             made.set_modified(hour_ago).unwrap();
         }
-        let _ = crate::files::file_io::take_saves_failed();
+        let _ = file_io::take_saves_failed();
         let folder = super::JobsFolder::in_a_test(&jobs);
         assert!(super::logs_left_by_a_kill(&folder).is_empty());
         assert!(folder.log_files().is_empty());
@@ -1270,24 +1271,21 @@ mod tests {
             empty.exists() && hidden.exists(),
             "removed through the link"
         );
-        assert_eq!(
-            crate::files::file_io::take_saves_failed(),
-            Vec::<String>::new()
-        );
+        assert_eq!(file_io::take_saves_failed(), Vec::<String>::new());
     }
 
     /// Risk: a start that locks every file in the folder of the logs in the moment between the
     /// making of a new log and its lock keeps the job from starting.
     #[test]
     fn a_start_in_another_window_never_locks_a_new_log_first() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         use crate::support::threads::lock_even_if_poisoned;
         let held = std::sync::Arc::new(std::sync::Mutex::new(None));
         let in_hook = (dir.clone(), held.clone());
-        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        let share = SimulatedShare::over(&dir);
         share.before_new_file_is_locked(move |_| {
             let (dir, held) = in_hook;
-            let files: Vec<std::fs::File> = (std::fs::read_dir(&dir).unwrap().flatten())
+            let files: Vec<fs::File> = (fs::read_dir(&dir).unwrap().flatten())
                 .filter(|e| e.file_type().unwrap().is_file())
                 .filter_map(|e| super::read_job_log(&e.path()).ok().map(|(file, _)| file))
                 .collect();
@@ -1306,7 +1304,7 @@ mod tests {
             "{refused:?}"
         );
         assert_eq!(
-            std::fs::read_dir(&dir).unwrap().count(),
+            fs::read_dir(&dir).unwrap().count(),
             1,
             "the hidden folder is gone"
         );
@@ -1317,8 +1315,8 @@ mod tests {
     /// Risk: every start tells that its log could not be removed.
     #[test]
     fn a_start_on_a_share_without_rename_flags_tells_nothing() {
-        let dir = crate::support::test_support::temp_dir();
-        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        let dir = temp_dir();
+        let share = SimulatedShare::over(&dir);
         share.cannot_rename_in_one_step();
         share.unlinks_of_every_name_fail(libc::EBUSY);
         let log = super::JobLog::start_new(&dir, "rename", &[]);
@@ -1326,8 +1324,8 @@ mod tests {
         assert_eq!(share.take_rules_not_reached(), 2, "the log was linked");
         drop(share);
         let log = log.unwrap();
-        assert_eq!(crate::files::file_io::take_save_error(), None);
-        let names: Vec<_> = (std::fs::read_dir(&dir).unwrap().flatten())
+        assert_eq!(file_io::take_save_error(), None);
+        let names: Vec<_> = (fs::read_dir(&dir).unwrap().flatten())
             .map(|e| e.file_name())
             .collect();
         assert_eq!(
@@ -1353,7 +1351,7 @@ mod tests {
     #[test]
     fn survives_broken_job_logs() {
         let seed = log_bytes("1", &every_record());
-        for bytes in crate::support::test_support::broken(&seed) {
+        for bytes in broken(&seed) {
             let LogRead::Log { records, .. } = parsed(&bytes) else {
                 continue;
             };

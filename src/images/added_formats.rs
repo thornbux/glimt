@@ -253,19 +253,25 @@ pub fn for_path(path: &Path) -> Option<&'static AddedFormat> {
 
 #[cfg(test)]
 mod tests {
+    use crate::support::test_support::{broken, temp_dir};
+    use crate::support::threads;
+    use std::ffi::OsString;
+    use std::fs;
     use std::path::Path;
+    use std::thread;
     use std::time::Duration;
+    use std::time::Instant;
 
     /// One that takes too long is stopped, also when it ignores TERM, and a file without %f or
     /// extensions is left out.
     #[test]
     fn decodes_through_a_program() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         // A PPM under another name: `cat` is the program, the path given inside a word (x%f).
         let file = dir.join("a picture.xyz");
         image::RgbImage::new(6, 3)
             .write_to(
-                &mut std::fs::File::create(&file).unwrap(),
+                &mut fs::File::create(&file).unwrap(),
                 image::ImageFormat::Pnm,
             )
             .unwrap();
@@ -287,7 +293,7 @@ mod tests {
         assert_eq!((img.width(), img.height()), (6, 3));
         // What it wrote was taken from the decodes' budget, as that stays in memory beside the
         // pixels, and no more than that.
-        let written = std::fs::metadata(&file).unwrap().len();
+        let written = fs::metadata(&file).unwrap().len();
         let held = crate::images::decode::held_by_this_job().unwrap();
         assert!(held >= written + 6 * 3 * 3 && held < 1 << 20, "{held}");
         drop(job);
@@ -297,7 +303,7 @@ mod tests {
         // What it wrote before the time limit ended it changes nothing, also a word of memory.
         let slow = "Name=Slow\nExtensions=xyz\nExec=sh -c \"echo reserve memory >&2; sleep 30\" %f";
         let slow = super::parse(slow, &dir).unwrap();
-        let start = std::time::Instant::now();
+        let start = Instant::now();
         let error = slow
             .run(&file, Duration::from_millis(300), 4096)
             .unwrap_err();
@@ -310,7 +316,7 @@ mod tests {
         // One that ignores TERM: killed a second later.
         let stubborn = "Name=Stubborn\nExtensions=xyz\nExec=sh -c \"trap '' TERM; sleep 30\" %f";
         let stubborn = super::parse(stubborn, &dir).unwrap();
-        let start = std::time::Instant::now();
+        let start = Instant::now();
         assert!(
             stubborn
                 .run(&file, Duration::from_millis(300), 4096)
@@ -320,7 +326,7 @@ mod tests {
         // One that leaves a helper holding its errors open: stopped too, not waited for.
         let left = "Name=Left\nExtensions=xyz\nExec=sh -c \"sleep 30 >/dev/null & exit 0\" %f";
         let left = super::parse(left, &dir).unwrap();
-        let start = std::time::Instant::now();
+        let start = Instant::now();
         assert!(left.run(&file, Duration::from_millis(300), 4096).is_err());
         assert!(start.elapsed() < Duration::from_secs(5));
         // Its memory is limited, and that of what it starts. The limit is the setting's, also told
@@ -363,23 +369,23 @@ mod tests {
     /// it.
     #[test]
     fn a_running_program_holds_none_of_the_budget() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("slow.xyz");
         image::RgbImage::new(6, 3)
             .write_to(
-                &mut std::fs::File::create(&file).unwrap(),
+                &mut fs::File::create(&file).unwrap(),
                 image::ImageFormat::Pnm,
             )
             .unwrap();
         let slow = "Name=Slow\nExtensions=xyz\nExec=sh -c \"sleep 2; cat \\\"$0\\\"\" %f";
         let slow = super::parse(slow, &dir).unwrap();
         let share_budget = crate::images::decode::share_this_threads_budget();
-        let thumbnail = crate::support::threads::spawn_in_a_test(move || {
+        let thumbnail = threads::spawn_in_a_test(move || {
             share_budget();
             slow.decode(&file).map(|img| img.width())
         });
-        std::thread::sleep(Duration::from_millis(300));
-        let start = std::time::Instant::now();
+        thread::sleep(Duration::from_millis(300));
+        let start = Instant::now();
         let whole =
             crate::images::decode::reserve_from_budget(crate::images::decode::DECODE_BUDGET)
                 .unwrap();
@@ -393,18 +399,18 @@ mod tests {
     /// budget.
     #[test]
     fn a_running_programs_output_counts_in_the_budget() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("writes.xyz");
-        std::fs::write(&file, b"x").unwrap();
+        fs::write(&file, b"x").unwrap();
         let writes = "Name=Writes\nExtensions=xyz\n\
                       Exec=sh -c \"head -c 3000000 /dev/zero; sleep 2\" %f";
         let writes = super::parse(writes, &dir).unwrap();
         let share_budget = crate::images::decode::share_this_threads_budget();
-        let decode = crate::support::threads::spawn_in_a_test(move || {
+        let decode = threads::spawn_in_a_test(move || {
             share_budget();
             writes.decode(&file).is_err()
         });
-        std::thread::sleep(Duration::from_secs(1));
+        thread::sleep(Duration::from_secs(1));
         let free = crate::images::decode::free_in_this_threads_budget();
         assert!(decode.join().unwrap());
         let total = crate::images::decode::DECODE_BUDGET;
@@ -416,9 +422,9 @@ mod tests {
     #[test]
     fn a_missing_program_or_module_is_not_the_files_fault() {
         use crate::images::decode::DecodeFailure::{NotOfTheFile, OfTheFile};
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("a.xyz");
-        std::fs::write(&file, b"not read").unwrap();
+        fs::write(&file, b"not read").unwrap();
         let ten_seconds = Duration::from_secs(10);
         let missing = [
             "Exec=glimt-test-no-such-program %f",
@@ -444,7 +450,7 @@ mod tests {
     fn survives_broken_format_files() {
         let seed = b"[Glimt Format]\nName=JPEG 2000\nExtensions=jp2;j2k\n\
                      Exec=ffmpeg -v error -i \"%f\" -f image2pipe -vcodec ppm -\n";
-        for bytes in crate::support::test_support::broken(seed) {
+        for bytes in broken(seed) {
             super::parse(&String::from_utf8_lossy(&bytes), Path::new("/"));
         }
     }
@@ -460,10 +466,7 @@ mod tests {
         assert_eq!(format.name, "Test");
         assert_eq!(format.exts, [".a", ".b", ".nii.gz"]);
         let words = format.arguments(Path::new("/p/a.b"));
-        assert_eq!(
-            words,
-            ["conv", "/p/a.b[0]", "100%"].map(std::ffi::OsString::from)
-        );
+        assert_eq!(words, ["conv", "/p/a.b[0]", "100%"].map(OsString::from));
         assert!(super::parse(&format!("[Glimt Decoder]\n{entry}"), dir).is_none());
         // A `%%` is read before the `f` after it, so `%%f` is the text "%f", and a command with no
         // `%f` but that one is no format.
@@ -471,10 +474,7 @@ mod tests {
         let words = super::parse(text, dir)
             .unwrap()
             .arguments(Path::new("/p/a.a"));
-        assert_eq!(
-            words,
-            ["conv", "/p/a.a", "x%f"].map(std::ffi::OsString::from)
-        );
+        assert_eq!(words, ["conv", "/p/a.a", "x%f"].map(OsString::from));
         let text = "[Glimt Format]\nName=T\nExtensions=a\nExec=conv %%f\n";
         assert!(super::parse(text, dir).is_none());
         // Words without `%%` are given as 0.75.0 gave them: `%f` the path, any other `%` kept.
@@ -483,7 +483,7 @@ mod tests {
         let words = super::parse(&text, dir)
             .unwrap()
             .arguments(Path::new("/p/a.a"));
-        let old: Vec<std::ffi::OsString> = (exec.split(' '))
+        let old: Vec<OsString> = (exec.split(' '))
             .map(|w| w.split("%f").collect::<Vec<_>>().join("/p/a.a").into())
             .collect();
         assert_eq!(words, old);

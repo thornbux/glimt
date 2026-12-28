@@ -750,12 +750,19 @@ extern "C" fn on_termination_signal(_signal: libc::c_int) {
 
 #[cfg(test)]
 mod tests {
+    use crate::files::file_io;
     use crate::support::test_support::{app_on, contract_folder, run_background_until};
+    use crate::support::test_support::{open_now, temp_dir};
+    use crate::support::threads;
+    use std::fs;
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::{Duration, Instant};
 
     /// Risk: a slideshow on a projector goes blank.
     #[test]
     fn the_projector_in_full_screen_keeps_the_screen_saver_off() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, ctx) = app_on(&dir);
         app.config.inhibit_screensaver = true;
         let asked = |app: &mut crate::App| {
@@ -789,7 +796,7 @@ mod tests {
     /// The default order shows when it is empty or all its fields are.
     #[test]
     fn window_title_from_the_template() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
         let (mut app, ctx) = app_on(&dir);
         assert_eq!(app.title_text(), "a.png - Glimt");
@@ -812,7 +819,7 @@ mod tests {
         // doubled.
         let gqv = dir.join("c.gqv");
         let text = format!("#GQview collection\n\"{}\"\n", dir.join("a.png").display());
-        std::fs::write(&gqv, text).unwrap();
+        fs::write(&gqv, text).unwrap();
         let (mut col, _) = app_on(&gqv);
         col.config.window_title = "%folder% | %name%".into();
         assert_eq!(col.title_text(), format!("{} · a.png", dir.display()));
@@ -827,7 +834,7 @@ mod tests {
         app.config.hide_pointer = true;
         assert!(app.pointer_hides(true));
         assert!(!app.pointer_hides(false));
-        let job = crate::support::threads::Working::new(&app.busy);
+        let job = threads::Working::new(&app.busy);
         assert!(!app.pointer_hides(true));
         drop(job);
         app.start_listing(&ctx);
@@ -845,8 +852,8 @@ mod tests {
     #[test]
     fn closing_saves_a_turn_once() {
         use eframe::egui::{RawInput, ViewportCommand, ViewportEvent, ViewportId, ViewportInfo};
-        let dir = crate::support::test_support::temp_dir();
-        crate::files::file_io::create_file(&dir.join("a.png"), b"not a PNG").unwrap();
+        let dir = temp_dir();
+        file_io::create_file(&dir.join("a.png"), b"not a PNG").unwrap();
         let (mut app, ctx) = app_on(&dir);
         app.config.save_orientation = true;
         app.viewing.set_turn((1, false), dir.join("a.png"));
@@ -867,7 +874,7 @@ mod tests {
         };
         // The save is held until the close has seen it started, as on a slow disk.
         let a = dir.join("a.png");
-        let held = crate::support::threads::HeldStarts::on_this_thread();
+        let held = threads::HeldStarts::on_this_thread();
         close(&mut app);
         assert!(app.file_operations.is_saving(&a));
         // A warning kept until drawn, such as an edit without its lock, gives the close's message a
@@ -882,7 +889,7 @@ mod tests {
                 break;
             }
             let _ = ctx.run_logic(&RawInput::default(), |ctx| app.guard_close(ctx));
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            thread::sleep(Duration::from_millis(10));
         }
         assert!(over(&app));
         app.poll_background(&ctx);
@@ -902,7 +909,7 @@ mod tests {
         assert!(!app.file_operations.is_saving(&a));
         // A turn made after that, while the window waits for other work, is saved.
         app.viewing.set_turn((2, false), a.clone());
-        let held = crate::support::threads::HeldStarts::on_this_thread();
+        let held = threads::HeldStarts::on_this_thread();
         close(&mut app);
         assert!(app.file_operations.is_saving(&a));
         drop(held);
@@ -913,8 +920,8 @@ mod tests {
     /// never told.
     #[test]
     fn a_turn_that_fails_at_once_at_closing_keeps_the_window_open() {
-        let dir = crate::support::test_support::temp_dir();
-        crate::files::file_io::create_file(&dir.join("a.png"), b"not a PNG").unwrap();
+        let dir = temp_dir();
+        file_io::create_file(&dir.join("a.png"), b"not a PNG").unwrap();
         let (mut app, ctx) = app_on(&dir);
         app.config.save_orientation = true;
         app.viewing.set_turn((1, false), dir.join("a.png"));
@@ -956,7 +963,7 @@ mod tests {
             let held = app
                 .hold_back_while_writing(vec![a.clone()], any_work)
                 .unwrap();
-            let writing = crate::support::threads::Working::new(&crate::files::file_io::WRITING);
+            let writing = threads::Working::new(&file_io::WRITING);
             for _ in 0..user_closes {
                 assert!(!close_pass(&mut app, &ctx, true));
             }
@@ -965,7 +972,7 @@ mod tests {
             assert!(shown.contains("The rotation was not saved"), "{shown}");
             // The work ends, and the close that waited is sent again.
             drop((held, writing));
-            let start = std::time::Instant::now();
+            let start = Instant::now();
             while !close_pass(&mut app, &ctx, false) {
                 assert!(
                     start.elapsed().as_secs() < 5,
@@ -1003,7 +1010,7 @@ mod tests {
             };
             let _ = ctx.run_logic(&input, |ctx| app.guard_close(ctx));
         };
-        let writing = crate::support::threads::Working::new(&crate::files::file_io::WRITING);
+        let writing = threads::Working::new(&file_io::WRITING);
         close(&mut app);
         close(&mut app);
         assert!(app.window.waits_at_exit());
@@ -1061,7 +1068,7 @@ mod tests {
         closes_or_waits(&mut app, commands);
         // A close while files are written waits for them, and a later pass without `ui` closes the
         // window once they are done.
-        let writing = crate::support::threads::Working::new(&crate::files::file_io::WRITING);
+        let writing = threads::Working::new(&file_io::WRITING);
         let commands = logic_only(&mut app, true);
         drop(writing);
         assert!(commands.contains(&ViewportCommand::CancelClose));
@@ -1069,7 +1076,7 @@ mod tests {
         let closed = (0..500).any(|_| {
             let closed = logic_only(&mut app, false).contains(&ViewportCommand::Close);
             closed || {
-                std::thread::sleep(std::time::Duration::from_millis(10));
+                thread::sleep(Duration::from_millis(10));
                 false
             }
         });
@@ -1109,10 +1116,10 @@ mod tests {
         use std::sync::atomic::{AtomicUsize, Ordering};
         let (waiting, mut handler) = std::os::unix::net::UnixStream::pair().unwrap();
         let signals = std::sync::Arc::new(AtomicUsize::new(0));
-        let (woken_tx, woken) = std::sync::mpsc::channel();
-        let (ended_tx, ended) = std::sync::mpsc::channel();
+        let (woken_tx, woken) = mpsc::channel();
+        let (ended_tx, ended) = mpsc::channel();
         let counted = signals.clone();
-        crate::support::threads::spawn_in_a_test(move || {
+        threads::spawn_in_a_test(move || {
             let wake = || {
                 let _ = woken_tx.send(());
             };
@@ -1121,7 +1128,7 @@ mod tests {
             };
             super::wake_at_signals(waiting, &counted, wake, end);
         });
-        let wait = std::time::Duration::from_secs(5);
+        let wait = Duration::from_secs(5);
         for _ in 0..2 {
             signals.fetch_add(1, Ordering::Relaxed);
             handler.write_all(&[1]).unwrap();
@@ -1217,7 +1224,7 @@ mod tests {
     #[test]
     fn a_still_pointer_hides_after_the_timer() {
         use eframe::egui::{CursorIcon, Event, RawInput, pos2};
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, ctx) = app_on(&dir);
         app.config.hide_pointer = true;
         let pass = |app: &mut crate::App, events: Vec<Event>, fullscreen: bool| {
@@ -1228,9 +1235,9 @@ mod tests {
             let out = ctx.run_ui(input, |ui| app.hide_still_pointer(ui.ctx(), fullscreen));
             out.platform_output.cursor_icon == CursorIcon::None
         };
-        let long_ago = || std::time::Instant::now() - super::HIDE_POINTER_AFTER * 2;
+        let long_ago = || Instant::now() - super::HIDE_POINTER_AFTER * 2;
         // Just moved: shown, until the timer has run.
-        app.window.pointer_moved = std::time::Instant::now();
+        app.window.pointer_moved = Instant::now();
         assert!(!pass(&mut app, vec![], true));
         app.window.pointer_moved = long_ago();
         assert!(pass(&mut app, vec![], true));
@@ -1254,7 +1261,7 @@ mod tests {
     /// Risk: a slideshow flashes the pointer at each image not preloaded.
     #[test]
     fn the_shown_image_decoded_lets_the_pointer_hide() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, _ctx) = app_on(&dir);
         app.config.hide_pointer = true;
         app.list.set_files(vec!["a.png".into()]);
@@ -1266,10 +1273,10 @@ mod tests {
     /// The window looks again soon while work goes on, even if nothing else repaints.
     #[test]
     fn the_pointer_hides_after_work_without_a_repaint() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, ctx) = app_on(&dir);
         app.config.hide_pointer = true;
-        app.window.pointer_moved = std::time::Instant::now() - super::HIDE_POINTER_AFTER * 2;
+        app.window.pointer_moved = Instant::now() - super::HIDE_POINTER_AFTER * 2;
         let pass = |app: &mut crate::App| {
             let out = ctx.run_ui(Default::default(), |ui| {
                 app.hide_still_pointer(ui.ctx(), true)
@@ -1286,7 +1293,7 @@ mod tests {
         let waits = |app: &mut crate::App| {
             (0..5)
                 .map(|_| pass(app))
-                .find(|&(_, d)| d > std::time::Duration::from_secs(1))
+                .find(|&(_, d)| d > Duration::from_secs(1))
         };
         // egui repaints at once for a few passes after a change (the first, the cursor).
         app.busy.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -1294,10 +1301,7 @@ mod tests {
             let _ = pass(&mut app);
         }
         let (hidden, delay) = pass(&mut app);
-        assert!(
-            !hidden && delay <= std::time::Duration::from_secs(1),
-            "{delay:?}"
-        );
+        assert!(!hidden && delay <= Duration::from_secs(1), "{delay:?}");
         app.busy.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
         assert!(waits(&mut app).is_some_and(|(hidden, _)| hidden));
         // The shown image decoded does not keep the pointer, so it needs no look again either.
@@ -1328,16 +1332,13 @@ mod tests {
     }
 
     /// It fails once the returned sender sends.
-    fn failing_write(
-        app: &mut crate::App,
-        ctx: &eframe::egui::Context,
-    ) -> std::sync::mpsc::Sender<()> {
-        let (go, wait) = std::sync::mpsc::channel::<()>();
+    fn failing_write(app: &mut crate::App, ctx: &eframe::egui::Context) -> mpsc::Sender<()> {
+        let (go, wait) = mpsc::channel::<()>();
         let kept = crate::files::file_ops::Names::Kept;
         assert!(app.run_in_background(ctx, Vec::new(), kept, move || {
             let _ = wait.recv();
             let failure = "Could not crop the image: test";
-            Some(crate::support::threads::Told::FailedWrite(failure.into()))
+            Some(threads::Told::FailedWrite(failure.into()))
         }));
         go
     }
@@ -1351,7 +1352,7 @@ mod tests {
         assert!(!close_pass(&mut app, &ctx, true));
         assert_eq!(app.window.close_requests, 1);
         go.send(()).unwrap();
-        let start = std::time::Instant::now();
+        let start = Instant::now();
         while app.window.failed_writes_told == 0 && start.elapsed().as_secs() < 5 {
             assert!(!close_pass(&mut app, &ctx, false));
         }
@@ -1372,9 +1373,9 @@ mod tests {
     #[test]
     fn a_close_tells_the_edits_that_wait_for_the_list() {
         let dir = contract_folder();
-        std::fs::write(dir.join("show.m3u"), "a.png\n").unwrap();
+        fs::write(dir.join("show.m3u"), "a.png\n").unwrap();
         let (mut app, ctx) = app_on(&dir);
-        crate::support::test_support::open_now(&mut app, &ctx, dir.join("show.m3u"));
+        open_now(&mut app, &ctx, dir.join("show.m3u"));
         assert!(app.list.has_unchecked_entries());
         let files = vec![(app.listed_file(0), ())];
         app.write_sidecars(&ctx, "Keywords", files, |_, ()| Ok(()), |_, _| None);
@@ -1397,7 +1398,7 @@ mod tests {
         assert!(close_pass(&mut app, &ctx, false));
         assert!(!close_pass(&mut app, &ctx, true));
         go.send(()).unwrap();
-        let start = std::time::Instant::now();
+        let start = Instant::now();
         let mut closes = false;
         while !closes && start.elapsed().as_secs() < 5 {
             closes = close_pass(&mut app, &ctx, false);

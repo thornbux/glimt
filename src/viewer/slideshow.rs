@@ -683,12 +683,14 @@ impl crate::App {
 
 #[cfg(test)]
 mod tests {
+    use crate::support::test_support::{TempDir, temp_dir};
     use crate::support::test_support::{app_on, run_background_until};
     use std::collections::HashSet;
     use std::ffi::OsString;
+    use std::time::{Duration, Instant};
 
-    fn folder_of(names: &[&str]) -> crate::support::test_support::TempDir {
-        let d = crate::support::test_support::temp_dir();
+    fn folder_of(names: &[&str]) -> TempDir {
+        let d = temp_dir();
         for name in names {
             std::fs::create_dir_all(d.join(name).parent().unwrap()).unwrap();
             image::RgbImage::new(2, 2).save(d.join(name)).unwrap();
@@ -702,14 +704,11 @@ mod tests {
 
     /// Lets the delay run out, takes the decodes in flight and gives the slideshow its tick.
     fn tick(app: &mut crate::App, ctx: &eframe::egui::Context) {
-        let start = std::time::Instant::now();
-        while !app.list.decodes_pending().is_empty()
-            && start.elapsed() < std::time::Duration::from_secs(5)
-        {
+        let start = Instant::now();
+        while !app.list.decodes_pending().is_empty() && start.elapsed() < Duration::from_secs(5) {
             app.receive_decoded(ctx);
         }
-        app.slideshow.shown_at =
-            Some(std::time::Instant::now() - std::time::Duration::from_secs(9999));
+        app.slideshow.shown_at = Some(Instant::now() - Duration::from_secs(9999));
         app.slideshow_tick(ctx);
     }
 
@@ -755,7 +754,7 @@ mod tests {
         app.config.slideshow_delay = 3600;
         app.start_slideshow(&ctx);
         // The first slide would come at once, while the tree is read.
-        app.slideshow.shown_at = Some(std::time::Instant::now());
+        app.slideshow.shown_at = Some(Instant::now());
         let mut seen = vec![shown(&app)];
         assert!(run_background_until(&mut app, &ctx, |a| !a
             .folder
@@ -794,7 +793,7 @@ mod tests {
             app.config.slideshow_random = true;
             app.config.slideshow_delay = 3600;
             app.start_slideshow(&ctx);
-            app.slideshow.shown_at = Some(std::time::Instant::now());
+            app.slideshow.shown_at = Some(Instant::now());
             assert!(run_background_until(&mut app, &ctx, |a| !a
                 .folder
                 .is_listing()));
@@ -837,10 +836,9 @@ mod tests {
         // Only the decodes are taken here. The 5 s leave room for a decode on a loaded machine.
         let stepped = (0..250).any(|_| {
             app.receive_decoded(&ctx);
-            app.slideshow.shown_at =
-                Some(std::time::Instant::now() - std::time::Duration::from_secs(99));
+            app.slideshow.shown_at = Some(Instant::now() - Duration::from_secs(99));
             app.slideshow_tick(&ctx);
-            std::thread::sleep(std::time::Duration::from_millis(20));
+            std::thread::sleep(Duration::from_millis(20));
             shown(&app) != first
         });
         assert!(app.folder.is_listing(), "the list is still being read");
@@ -1015,8 +1013,7 @@ mod tests {
         let awaited = app.decoding.images_awaited().paths();
         assert!(awaited.contains(&app.path(newest)), "awaited: {awaited:?}");
         // Its decode is not taken yet, so the tick waits for it.
-        app.slideshow.shown_at =
-            Some(std::time::Instant::now() - std::time::Duration::from_secs(9999));
+        app.slideshow.shown_at = Some(Instant::now() - Duration::from_secs(9999));
         app.slideshow_tick(&ctx);
         assert_eq!(
             app.list.shown(),
@@ -1043,9 +1040,8 @@ mod tests {
         let bound = 2 + (1 + app.decoding.preload_count());
         for press in 0..30 {
             app.move_along(&ctx, Action::Previous);
-            let start = std::time::Instant::now();
-            while !app.list.decodes_pending().is_empty()
-                && start.elapsed() < std::time::Duration::from_secs(5)
+            let start = Instant::now();
+            while !app.list.decodes_pending().is_empty() && start.elapsed() < Duration::from_secs(5)
             {
                 app.receive_decoded(&ctx);
             }
@@ -1194,7 +1190,7 @@ mod tests {
             }
             let took = used() - start;
             assert!(
-                took < std::time::Duration::from_millis(50),
+                took < Duration::from_millis(50),
                 "1,000 picks in {took:?}, random {random}"
             );
             let one_match: &[usize] = &[7];
@@ -1210,7 +1206,7 @@ mod tests {
             }
             let took = used() - start;
             assert!(
-                took < std::time::Duration::from_millis(50),
+                took < Duration::from_millis(50),
                 "1,000 rounds of one match in {took:?}, random {random}"
             );
         }

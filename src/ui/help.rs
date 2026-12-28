@@ -1751,6 +1751,8 @@ fn english(text: &'static str) -> ShownText {
 
 #[cfg(test)]
 mod tests {
+    use eframe::egui;
+
     /// WCAG AA (4.5), in every built-in theme on a dark and on a light desktop. Risk: the strong
     /// text on a key used alone, which is the accent.
     #[test]
@@ -1759,7 +1761,7 @@ mod tests {
         use crate::ui::theme::{BUILT_IN, apply, built_in_theme};
         for (name, _) in BUILT_IN {
             for desktop_dark in [true, false] {
-                let ctx = eframe::egui::Context::default();
+                let ctx = egui::Context::default();
                 apply(&ctx, &built_in_theme(name), Some(desktop_dark), None);
                 let visuals = ctx.global_style().visuals.clone();
                 for used in [super::KeyUse::Alone, super::KeyUse::WithModifiers] {
@@ -1897,7 +1899,7 @@ mod tests {
     /// Risk: a part left out drops text from the manual and from what a screen reader hears.
     #[test]
     fn the_manual_is_drawn_whole_with_its_lists_indented() {
-        let ctx = eframe::egui::Context::default();
+        let ctx = egui::Context::default();
         let _ = ctx.run_ui(Default::default(), |ui| {
             for (heading, text) in super::MANUAL {
                 let parts = super::paragraphs(ui, text);

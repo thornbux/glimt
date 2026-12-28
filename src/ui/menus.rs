@@ -1558,6 +1558,7 @@ fn open_one_in(words: &[String], path: &Path) -> Result<(), ShownText> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::support::test_support::temp_dir;
 
     /// Waits for the answer.
     fn answer(open_with: &mut OpenWith, key: &str, ask: fn() -> Apps) -> Apps {
@@ -1659,7 +1660,7 @@ mod tests {
     /// Risk: an action it does not know turns the info panel on or off.
     #[test]
     fn only_a_view_toggle_changes_its_setting() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, _ctx) = crate::support::test_support::app_on(&dir);
         let panel = app.config.info_panel;
         app.toggle_setting(Action::Next);

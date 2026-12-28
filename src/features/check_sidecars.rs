@@ -624,8 +624,11 @@ fn row_text(path: &Path, lacking: &Lacking, fields: SidecarFields) -> ShownText 
 #[cfg(test)]
 mod tests {
     use super::CheckSidecars;
+    use crate::metadata::xmp;
     use crate::support::test_support::{app_on, click_at, middle_of, temp_dir, texts_drawn};
     use eframe::egui;
+    use std::fs;
+    use std::time::Duration;
 
     /// Draws `window` until its check and its writes have ended, as it takes the answers when it is
     /// drawn.
@@ -639,8 +642,8 @@ mod tests {
             if !is_checking && window.written_rx.is_none() {
                 return app.dialogs.check_sidecars().take().unwrap();
             }
-            assert!(start.elapsed() < std::time::Duration::from_secs(30));
-            std::thread::sleep(std::time::Duration::from_millis(5));
+            assert!(start.elapsed() < Duration::from_secs(30));
+            std::thread::sleep(Duration::from_millis(5));
         }
     }
 
@@ -661,13 +664,13 @@ mod tests {
             <dc:description><rdf:Alt><rdf:li xml:lang=\"x-default\">Harbour</rdf:li></rdf:Alt>\
             </dc:description>";
         for name in ["breaks.jpg", "no_field.jpg", "tree.jpg"] {
-            crate::metadata::xmp::jpeg_holding(&dir.join(name), both);
+            xmp::jpeg_holding(&dir.join(name), both);
         }
-        std::fs::write(dir.join("no_field.jpg.xmp"), packet("")).unwrap();
+        fs::write(dir.join("no_field.jpg.xmp"), packet("")).unwrap();
         let tree = "<rdf:Description rdf:about=\"\" \
             xmlns:lr=\"http://ns.adobe.com/lightroom/1.0/\"><lr:hierarchicalSubject><rdf:Bag>\
             <rdf:li>Places|Norway</rdf:li></rdf:Bag></lr:hierarchicalSubject></rdf:Description>";
-        std::fs::write(dir.join("tree.jpg.xmp"), packet(tree)).unwrap();
+        fs::write(dir.join("tree.jpg.xmp"), packet(tree)).unwrap();
         let (mut app, ctx) = app_on(&dir);
         super::toggle_type(&mut app.config.check_sidecars_types, "JPEG");
         let broken = dir.join("breaks.jpg");
@@ -696,7 +699,7 @@ mod tests {
     fn the_window_saves_the_types_and_waits_for_the_list() {
         use crate::files::{config::config_path, file_io::WRITING};
         let dir = temp_dir();
-        std::fs::write(dir.join("a.jpg"), b"x").unwrap();
+        fs::write(dir.join("a.jpg"), b"x").unwrap();
         let (mut app, ctx) = app_on(&dir);
         *app.dialogs.check_sidecars() = Some(CheckSidecars::default());
         let draw = |app: &mut crate::App, events| {
@@ -708,7 +711,7 @@ mod tests {
         draw(&mut app, click_at(middle_of(&texts, "JPEG (1)")));
         assert_eq!(app.config.check_sidecars_types, "JPEG");
         let is_saved = WRITING.load(super::Ordering::Relaxed) > 0
-            || std::fs::read_to_string(config_path().unwrap())
+            || fs::read_to_string(config_path().unwrap())
                 .is_ok_and(|text| text.contains("check_sidecars_types=JPEG"));
         assert!(is_saved);
 
@@ -745,12 +748,12 @@ mod tests {
         let dir = temp_dir();
         let keywords = "><dc:subject><rdf:Bag><rdf:li>Oslo</rdf:li></rdf:Bag></dc:subject>";
         for name in ["a.jpg", "b.jpg", "link.jpg"] {
-            crate::metadata::xmp::jpeg_holding(&dir.join(name), keywords);
+            xmp::jpeg_holding(&dir.join(name), keywords);
         }
         image::RgbImage::new(4, 4).save(dir.join("c.png")).unwrap();
-        std::fs::write(dir.join("d.raf"), b"raw").unwrap();
+        fs::write(dir.join("d.raf"), b"raw").unwrap();
         std::os::unix::fs::symlink(dir.join("away"), dir.join("link.jpg.xmp")).unwrap();
-        let before = std::fs::read(dir.join("a.jpg")).unwrap();
+        let before = fs::read(dir.join("a.jpg")).unwrap();
         let (mut app, ctx) = app_on(&dir);
         #[cfg(feature = "marks")]
         app.marks.rate(&[app.listed_file(0)], 4);
@@ -780,7 +783,7 @@ mod tests {
             xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description \
             rdf:about=\"\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:subject><rdf:Bag>\
             <rdf:li>Bergen</rdf:li></rdf:Bag></dc:subject></rdf:Description></rdf:RDF></x:xmpmeta>";
-        std::fs::write(dir.join("b.jpg.xmp"), other).unwrap();
+        fs::write(dir.join("b.jpg.xmp"), other).unwrap();
         // The stars given since the check are the ones written.
         #[cfg(feature = "marks")]
         {
@@ -799,13 +802,10 @@ mod tests {
             1,
             "what the check could not read is still told"
         );
-        let a = std::fs::read_to_string(dir.join("a.jpg.xmp")).unwrap();
+        let a = fs::read_to_string(dir.join("a.jpg.xmp")).unwrap();
         assert!(a.contains("Oslo"), "{a}");
         assert_eq!(a.contains("Rating=\"2\""), cfg!(feature = "marks"), "{a}");
-        assert_eq!(
-            std::fs::read_to_string(dir.join("b.jpg.xmp")).unwrap(),
-            other
-        );
-        assert_eq!(std::fs::read(dir.join("a.jpg")).unwrap(), before);
+        assert_eq!(fs::read_to_string(dir.join("b.jpg.xmp")).unwrap(), other);
+        assert_eq!(fs::read(dir.join("a.jpg")).unwrap(), before);
     }
 }

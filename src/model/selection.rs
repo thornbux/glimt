@@ -510,23 +510,26 @@ fn position_of(row: Option<usize>, total: usize, separator: &'static str) -> Sho
 
 #[cfg(test)]
 mod tests {
+    use crate::files::file_ops;
     use crate::support::test_support::app_on;
+    use crate::support::test_support::{contract_folder, open_now, run_background_until, temp_dir};
+    use crate::ui::actions;
+    use std::fs;
 
     /// Risk: a mark or stars set on a name where no listed file is, which the next file of that
     /// name then shows.
     #[test]
     fn an_entry_no_listing_has_checked_is_refused() {
-        let dir = crate::support::test_support::contract_folder();
-        std::fs::write(dir.join("show.m3u"), "a.png\n").unwrap();
+        let dir = contract_folder();
+        fs::write(dir.join("show.m3u"), "a.png\n").unwrap();
         let (mut app, ctx) = app_on(&dir);
-        crate::support::test_support::open_now(&mut app, &ctx, dir.join("show.m3u"));
+        open_now(&mut app, &ctx, dir.join("show.m3u"));
         assert!(app.list.has_unchecked_entries());
         assert!(app.listed_file(0).check().is_err());
-        assert!(crate::support::test_support::run_background_until(
-            &mut app,
-            &ctx,
-            |a| !a.list.has_unchecked_entries() && !a.folder.is_listing()
-        ));
+        assert!(run_background_until(&mut app, &ctx, |a| !a
+            .list
+            .has_unchecked_entries()
+            && !a.folder.is_listing()));
         assert!(app.listed_file(0).check().is_ok());
     }
 
@@ -534,7 +537,7 @@ mod tests {
     /// (#189).
     #[test]
     fn a_name_is_shown_with_its_control_characters_escaped() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let planted = "a.jpg\"?\n\nOnly the cached copy goes.\u{202e}.png";
         image::RgbImage::new(2, 2).save(dir.join(planted)).unwrap();
         let (app, _ctx) = app_on(&dir);
@@ -548,18 +551,18 @@ mod tests {
     /// its own row.
     #[test]
     fn the_shown_image_stays_as_it_is_when_it_stays() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, ctx) = app_on(&dir);
         app.list.set_files(vec!["a.png".into(), "b.png".into()]);
         app.list.set_shown(1);
         app.viewing.set_turn((1, false), dir.join("b.png"));
-        app.move_along(&ctx, crate::ui::actions::Action::Next);
+        app.move_along(&ctx, actions::Action::Next);
         assert_eq!((app.list.shown(), app.viewing.turn()), (1, (1, false)));
         app.show_file(&ctx, 1);
         assert_eq!(app.viewing.turn(), (1, false));
         app.list.set_shown(0);
         app.viewing.set_turn((1, false), dir.join("a.png"));
-        app.go_to_pane(&ctx, crate::ui::actions::Action::PaneLeft);
+        app.go_to_pane(&ctx, actions::Action::PaneLeft);
         assert_eq!((app.list.shown(), app.viewing.turn()), (0, (1, false)));
         // A decode of the shown image that failed is tried again when it is gone to again.
         app.list.decode_failed(0, "the share is away".into());
@@ -577,7 +580,7 @@ mod tests {
     /// A right-click on the shown image selects it, so its menu acts on it.
     #[test]
     fn a_selection_the_search_hides_is_not_the_shown_image() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, ctx) = app_on(&dir);
         let names = ["apple.jpg", "banana.jpg", "cherry.jpg"];
         app.list.set_files(names.iter().map(Into::into).collect());
@@ -588,7 +591,7 @@ mod tests {
         assert!(app.targets().is_none());
         assert!(app.notice.set_aside().is_some());
         // Neither the delete's question nor a query names the shown image.
-        app.run(&ctx, crate::ui::actions::Action::Delete);
+        app.run(&ctx, actions::Action::Delete);
         assert!(!app.asking_about_selection());
         assert!(app.notice.set_aside().is_some());
         assert!(app.remote_query("selection").is_empty());
@@ -602,7 +605,7 @@ mod tests {
     /// image.
     #[test]
     fn selecting_no_files_for_an_action_gives_no_targets() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, ctx) = app_on(&dir);
         app.list.set_files(vec!["a.jpg".into(), "b.jpg".into()]);
         app.list.set_shown(1);
@@ -618,7 +621,7 @@ mod tests {
     /// The count when it asked, whatever changes while the question is open.
     #[test]
     fn a_partly_hidden_selection_says_what_it_leaves_out() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, ctx) = app_on(&dir);
         let names = ["apple.jpg", "banana.jpg", "cherry.jpg", "cherry2.jpg"];
         app.list.set_files(names.iter().map(Into::into).collect());
@@ -629,7 +632,7 @@ mod tests {
         let left_out = app.hidden_selection_notice().unwrap();
         assert!(left_out.contains("2 files"), "{left_out}");
         app.config.confirm_trash = true;
-        app.request_delete(&ctx, crate::files::file_ops::Removal::Trash);
+        app.request_delete(&ctx, file_ops::Removal::Trash);
         app.list.select([0, 2].into());
         assert_eq!(app.dialogs.asked_left_out(), Some(&left_out));
         assert_eq!(
@@ -640,23 +643,21 @@ mod tests {
         app.list.select([2, 3].into());
         assert_eq!(app.targets().as_deref(), Some(&[2, 3][..]));
         assert_eq!(app.hidden_selection_notice(), None);
-        app.request_delete(&ctx, crate::files::file_ops::Removal::Trash);
+        app.request_delete(&ctx, file_ops::Removal::Trash);
         assert_eq!(app.dialogs.asked_left_out(), None);
     }
 
     /// Risk: an answer takes in the photo that took the name of the one asked about.
     #[test]
     fn an_answer_leaves_out_a_name_another_file_took_meanwhile() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         for name in ["a.png", "b.png", "c.png"] {
-            std::fs::write(dir.join(name), name).unwrap();
+            fs::write(dir.join(name), name).unwrap();
         }
         let (mut app, ctx) = app_on(&dir);
-        assert!(crate::support::test_support::run_background_until(
-            &mut app,
-            &ctx,
-            |a| !a.folder.is_listing()
-        ));
+        assert!(run_background_until(&mut app, &ctx, |a| !a
+            .folder
+            .is_listing()));
         let listed = |names: [&str; 3]| {
             let identity = |n: &str| crate::files::file_io::identity_of(&dir.join(n));
             names
@@ -666,10 +667,10 @@ mod tests {
         app.take_listed_files(&ctx, listed(["a.png", "b.png", "c.png"]), true);
         app.list.select([0, 1].into());
         app.config.confirm_trash = true;
-        app.request_delete(&ctx, crate::files::file_ops::Removal::Trash);
+        app.request_delete(&ctx, file_ops::Removal::Trash);
         // Another program gives a.png's name to c.png, and the folder is read again.
-        std::fs::rename(dir.join("a.png"), dir.join("t.png")).unwrap();
-        std::fs::rename(dir.join("c.png"), dir.join("a.png")).unwrap();
+        fs::rename(dir.join("a.png"), dir.join("t.png")).unwrap();
+        fs::rename(dir.join("c.png"), dir.join("a.png")).unwrap();
         app.take_listed_files(&ctx, listed(["a.png", "b.png", "t.png"]), true);
         assert_eq!(
             app.asked_targets().map(|(found, _)| found.to_vec()),
@@ -680,7 +681,7 @@ mod tests {
     /// In the list and among search matches, also across the anchor.
     #[test]
     fn a_range_end_moved_is_the_range_anew() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, ctx) = app_on(&dir);
         app.list
             .set_files((0..10).map(|i| format!("{i}.png").into()).collect());

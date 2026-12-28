@@ -2281,12 +2281,20 @@ fn folder_of(name: &[u8]) -> &[u8] {
 
 #[cfg(test)]
 mod tests {
+    use crate::images::save;
+    use crate::support::test_support::temp_dir;
+    use crate::support::threads;
+    use std::ffi::{OsStr, OsString};
+    use std::io;
+    use std::path::PathBuf;
+    use std::thread;
+
     /// Risk: the slideshow shows a renamed folder's images twice and tries the old names until the
     /// whole list comes. A folder read that holds every name of the list is not noted, so its part
     /// costs the window no look at the list.
     #[test]
     fn a_part_leaves_out_what_its_folders_no_longer_hold() {
-        let names = |v: &[&str]| -> Vec<std::ffi::OsString> { v.iter().map(Into::into).collect() };
+        let names = |v: &[&str]| -> Vec<OsString> { v.iter().map(Into::into).collect() };
         let list = names(&["t.png", "a/1.png", "a/2.png", "b/c/3.png", "d/4.png"]);
         let hashes = super::NameHashes::of(&list).sorted();
         let found = |v: &[&str]| -> Vec<super::ListedName> {
@@ -2295,11 +2303,7 @@ mod tests {
         let mut read = super::ReadWhole::default();
         // The top holds t.png and the folders a and d, and b is renamed to e.
         let top = found(&["t.png"]);
-        let dirs = [
-            std::path::PathBuf::from("/x/a"),
-            "/x/d".into(),
-            "/x/e".into(),
-        ];
+        let dirs = [PathBuf::from("/x/a"), "/x/d".into(), "/x/e".into()];
         let folder = |so_far, folder, dirs| super::FolderReadWhole {
             so_far,
             first: 0,
@@ -2314,7 +2318,7 @@ mod tests {
         let d = found(&["d/4.png"]);
         hashes.note_folder(&folder(&d, std::path::Path::new("d"), &[]), &mut read);
         assert!(!read.folders.contains(b"d".as_slice()), "d lost nothing");
-        let gone: Vec<&std::ffi::OsString> = list.iter().filter(|n| read.leaves_out(n)).collect();
+        let gone: Vec<&OsString> = list.iter().filter(|n| read.leaves_out(n)).collect();
         assert_eq!(gone, [&list[2], &list[3]]);
         let names = ["a/1.png", "a/2.png", "b/c/3.png", "d/4.png", "t.png"];
         let by_name = (super::Sort::Name, true, true);
@@ -2337,7 +2341,7 @@ mod tests {
     /// only with the whole list, minutes later on a share.
     #[test]
     fn a_hidden_folder_reached_through_a_link_keeps_its_names() {
-        let list: Vec<std::ffi::OsString> = ["a.png", ".inner/c.png", "b/1.png", "sub/2.png"]
+        let list: Vec<OsString> = ["a.png", ".inner/c.png", "b/1.png", "sub/2.png"]
             .map(Into::into)
             .to_vec();
         let hashes = super::NameHashes::of(&list).sorted();
@@ -2346,7 +2350,7 @@ mod tests {
         };
         // The top holds a.png and sub, which holds the link in -> ../.inner, and b is gone.
         let top = found(&["a.png"]);
-        let dirs = [std::path::PathBuf::from("/x/sub")];
+        let dirs = [PathBuf::from("/x/sub")];
         for hidden in [false, true] {
             let types = super::Types {
                 hidden,
@@ -2374,21 +2378,20 @@ mod tests {
                 !read.folders.contains(b".inner".as_slice()),
                 "it lost nothing"
             );
-            let gone: Vec<&std::ffi::OsString> =
-                list.iter().filter(|n| read.leaves_out(n)).collect();
+            let gone: Vec<&OsString> = list.iter().filter(|n| read.leaves_out(n)).collect();
             match hidden {
                 false => assert_eq!(gone, [&list[2]], "hidden off"),
                 true => assert_eq!(gone, [&list[1], &list[2]], "hidden on"),
             }
             // One that a new link leads to, which the list did not hold, stays as well.
-            let new_there = std::ffi::OsStr::new("..new/d.png");
+            let new_there = OsStr::new("..new/d.png");
             assert_eq!(read.leaves_out(new_there), hidden, "a new hidden folder");
         }
     }
 
     #[test]
     fn the_names_listed_before_cost_eight_bytes_each() {
-        let names: Vec<std::ffi::OsString> = (0..10_000)
+        let names: Vec<OsString> = (0..10_000)
             .map(|i| format!("{:02}/IMG_{i:06}.JPG", i / 1000).into())
             .collect();
         let hashes = super::NameHashes::of(&names).sorted();
@@ -2397,7 +2400,7 @@ mod tests {
             8 * names.len()
         );
         assert!(names.iter().all(|n| hashes.holds(n)));
-        assert!(!hashes.holds(std::ffi::OsStr::new("10/IMG_010000.JPG")));
+        assert!(!hashes.holds(OsStr::new("10/IMG_010000.JPG")));
         assert!(super::NameHashes::default().is_empty() && !hashes.is_empty());
     }
 
@@ -2410,7 +2413,7 @@ mod tests {
         let now = Instant::now();
         assert!(is_starting(Some(now), now) && !is_starting(None, now));
         assert!(!is_starting(Some(now), now + PROGRAM_STARTS_FOR));
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         for sub in ["a", "b"] {
             std::fs::create_dir_all(dir.join(sub)).unwrap();
             std::fs::write(dir.join(sub).join("1.jpg"), "x").unwrap();
@@ -2436,14 +2439,14 @@ mod tests {
         };
         // The program was started long enough ago that 400 ms of its time are left.
         let started = Instant::now().checked_sub(PROGRAM_STARTS_FOR - Duration::from_millis(400));
-        *crate::support::threads::lock_even_if_poisoned(&super::PROGRAM_STARTED_AT) = started;
+        *threads::lock_even_if_poisoned(&super::PROGRAM_STARTED_AT) = started;
         assert!(list() < Duration::from_millis(300), "a disk of its own");
         crate::files::new_names::test_mount(&dir, Some("fuse.gvfsd-fuse"));
         assert!(list() >= Duration::from_millis(200), "a share");
         crate::files::new_names::test_mount(&dir, None);
         // A share mounted in a folder of a tree on a disk of its own, such as ~/Pictures/nas.
         let started = Instant::now().checked_sub(PROGRAM_STARTS_FOR - Duration::from_millis(400));
-        *crate::support::threads::lock_even_if_poisoned(&super::PROGRAM_STARTED_AT) = started;
+        *threads::lock_even_if_poisoned(&super::PROGRAM_STARTED_AT) = started;
         crate::files::new_names::test_mount(&dir.join("b"), Some("cifs"));
         assert!(
             list() >= Duration::from_millis(200),
@@ -2469,7 +2472,7 @@ mod tests {
         assert!(!awaited.holds_the_walk_at(now + IMAGE_AWAITED_FOR + Duration::from_secs(1), None));
         awaited.set(Vec::new());
         assert!(!awaited.holds_the_walk_at(Instant::now(), None));
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         for sub in ["a", "b"] {
             std::fs::create_dir_all(dir.join(sub)).unwrap();
             std::fs::write(dir.join(sub).join("1.jpg"), "x").unwrap();
@@ -2493,8 +2496,8 @@ mod tests {
         );
         crate::files::new_names::test_mount(&dir, Some("cifs"));
         let decoded = awaited.clone();
-        let decoded = crate::support::threads::spawn_in_a_test(move || {
-            std::thread::sleep(Duration::from_millis(400));
+        let decoded = threads::spawn_in_a_test(move || {
+            thread::sleep(Duration::from_millis(400));
             decoded.set(Vec::new());
         });
         let took = list(&awaited);
@@ -2514,7 +2517,7 @@ mod tests {
         use super::ImagesAwaited;
         use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
         use std::time::{Duration, Instant};
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         std::fs::write(dir.join("1.jpg"), "x").unwrap();
         std::fs::write(dir.join("sub").join("2.jpg"), "x").unwrap();
@@ -2528,13 +2531,13 @@ mod tests {
         awaited.set(vec!["first.jpg".into()]);
         let decodes = {
             let (awaited, walked) = (awaited.clone(), walked.clone());
-            crate::support::threads::spawn_in_a_test(move || {
+            threads::spawn_in_a_test(move || {
                 for n in 0..160 {
                     if walked.load(Relaxed) {
                         break;
                     }
                     awaited.set(vec![format!("{n}.jpg").into()]);
-                    std::thread::sleep(Duration::from_millis(50));
+                    thread::sleep(Duration::from_millis(50));
                 }
             })
         };
@@ -2569,7 +2572,7 @@ mod tests {
     #[test]
     fn a_local_fuse_folder_is_not_a_share() {
         use crate::files::new_names::test_mount;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         for (kind, is_share) in [
             ("fuse.gocryptfs", false),
             ("fuse.cryfs", false),
@@ -2600,7 +2603,7 @@ mod tests {
     #[test]
     fn tree_told_a_folder_at_a_time() {
         use std::sync::atomic::AtomicBool;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         for (sub, name) in [
             ("a/deep", "1.jpg"),
             ("a", "2.jpg"),
@@ -2616,7 +2619,7 @@ mod tests {
             videos: true,
             hidden: false,
         };
-        let mut parts: Vec<Vec<std::ffi::OsString>> = Vec::new();
+        let mut parts: Vec<Vec<OsString>> = Vec::new();
         let (_, all, _, _) = super::list_tree(
             &dir,
             types,
@@ -2632,7 +2635,7 @@ mod tests {
         .unwrap();
         assert_eq!(all.len(), 4);
         assert_eq!(parts.len(), 4);
-        assert_eq!(parts[0], [std::ffi::OsString::from("a/2.jpg")]);
+        assert_eq!(parts[0], [OsString::from("a/2.jpg")]);
         assert_eq!(parts[1].last().unwrap(), "a/deep/1.jpg");
         assert_eq!(parts[2].last().unwrap(), "b/3.jpg");
     }
@@ -2641,7 +2644,7 @@ mod tests {
     #[test]
     fn a_tree_follows_a_link_only_inside_it() {
         use std::os::unix::fs::symlink;
-        let base = crate::support::test_support::temp_dir();
+        let base = temp_dir();
         let tree = base.join("tree");
         std::fs::create_dir_all(tree.join("sub")).unwrap();
         std::fs::create_dir_all(tree.join(".inner")).unwrap();
@@ -2680,7 +2683,7 @@ mod tests {
     /// Risk: its images leave the list with nothing told (#432).
     #[test]
     fn a_subfolder_whose_look_fails_is_told() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         // The system refuses to look at a name this long, but not because it is gone.
         let fails = dir.join("x".repeat(300));
         let walked: Vec<_> = super::walk_by(
@@ -2691,7 +2694,7 @@ mod tests {
                 videos: true,
                 hidden: false,
             },
-            crate::images::save::disk_identity,
+            save::disk_identity,
             |p: &std::path::Path| std::fs::canonicalize(p),
             |_, _| Ok((vec![fails.clone()], Vec::new())),
         )
@@ -2705,7 +2708,7 @@ mod tests {
     #[test]
     fn a_folder_with_its_time_put_back_is_seen_to_change() {
         use crate::files::file_io::look_through;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let was = super::FolderState::of(&dir, look_through);
         assert!(!super::FolderState::of(&dir, look_through).differs_from(&was));
         let start = std::time::Instant::now();
@@ -2738,7 +2741,7 @@ mod tests {
     #[test]
     fn a_subfolder_read_again_stays_inside_it() {
         use std::os::unix::fs::symlink;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         for sub in ["s1/deep", "s2"] {
             std::fs::create_dir_all(dir.join(sub)).unwrap();
         }
@@ -2759,7 +2762,7 @@ mod tests {
         let walked = super::walk_by_from(
             (&dir, Some(&["s1".into()])),
             types,
-            (crate::images::save::disk_identity, real),
+            (save::disk_identity, real),
             super::list_folder,
             |_| false,
             |passed| match passed {
@@ -2767,19 +2770,18 @@ mod tests {
                 other => panic!("{other:?}"),
             },
         );
-        let mut folders: Vec<std::path::PathBuf> =
-            walked.map(Result::unwrap).map(|(rel, ..)| rel).collect();
+        let mut folders: Vec<PathBuf> = walked.map(Result::unwrap).map(|(rel, ..)| rel).collect();
         folders.sort();
         led_to.sort();
-        assert_eq!(led_to, ["", "s1/deep", "s2"].map(std::path::PathBuf::from));
-        assert_eq!(folders, ["s1", "s1/deep"].map(std::path::PathBuf::from));
+        assert_eq!(led_to, ["", "s1/deep", "s2"].map(PathBuf::from));
+        assert_eq!(folders, ["s1", "s1/deep"].map(PathBuf::from));
     }
 
     /// By both tellings the listing knows that a walk of the whole tree could not read the folder
     /// either.
     #[test]
     fn a_link_to_a_folder_left_out_leads_to_a_folder_tried_again() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         for sub in ["s1", "s2/locked"] {
             std::fs::create_dir_all(dir.join(sub)).unwrap();
         }
@@ -2795,11 +2797,11 @@ mod tests {
         let walked: Vec<_> = super::walk_by_from(
             (&dir, Some(&["s1".into(), "s2/locked".into()])),
             types,
-            (crate::images::save::disk_identity, |p: &std::path::Path| {
+            (save::disk_identity, |p: &std::path::Path| {
                 std::fs::canonicalize(p)
             }),
             |p, types| match p.ends_with("locked") || p.ends_with("in") {
-                true => Err(std::io::ErrorKind::PermissionDenied.into()),
+                true => Err(io::ErrorKind::PermissionDenied.into()),
                 false => super::list_folder(p, types),
             },
             |_| false,
@@ -2816,7 +2818,7 @@ mod tests {
     /// Only a walk of the whole tree knows which name it has.
     #[test]
     fn a_folder_with_a_second_name_is_told() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         for sub in ["s1/twin", "s2/twin"] {
             std::fs::create_dir_all(dir.join(sub)).unwrap();
         }
@@ -2828,7 +2830,7 @@ mod tests {
         };
         let identity = |p: &std::path::Path| match p.ends_with("twin") {
             true => Some(Ok((0, 0))),
-            false => crate::images::save::disk_identity(p),
+            false => save::disk_identity(p),
         };
         let mut second_names = 0;
         let walked = super::walk_by_from(
@@ -2840,17 +2842,14 @@ mod tests {
             |passed| second_names += usize::from(matches!(passed, super::PassedOver::SecondName)),
         );
         let folders: Vec<_> = walked.map(Result::unwrap).map(|(rel, ..)| rel).collect();
-        assert_eq!(
-            folders,
-            ["s1", "s1/twin", "s2"].map(std::path::PathBuf::from)
-        );
+        assert_eq!(folders, ["s1", "s1/twin", "s2"].map(PathBuf::from));
         assert_eq!(second_names, 1);
     }
 
     /// Risk: `--remote select` misses it in a tree with Include Subfolders.
     #[test]
     fn a_file_through_a_link_in_the_tree_has_its_real_name() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         std::fs::create_dir_all(dir.join("real")).unwrap();
         std::fs::write(dir.join("real/x.jpg"), "x").unwrap();
         // Before "real" in name order, so the walk reaches the folder through the link first.
@@ -2872,7 +2871,7 @@ mod tests {
     /// gives anew at each look, so the tree is read again and again (#382).
     #[test]
     fn a_folder_of_the_tree_that_cannot_be_read_is_left_out_and_not_watched() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         std::fs::create_dir_all(dir.join("locked")).unwrap();
         std::fs::write(dir.join("1.jpg"), "x").unwrap();
         let types = super::Types {
@@ -2885,7 +2884,7 @@ mod tests {
         // Once the top folder is read, "locked" becomes a file, which no one, also root, can read
         // as a folder.
         let locked = dir.join("locked");
-        let lock = |_: &[std::path::PathBuf]| {
+        let lock = |_: &[PathBuf]| {
             std::fs::remove_dir(&locked).unwrap();
             std::fs::write(&locked, "").unwrap();
         };
@@ -2902,7 +2901,7 @@ mod tests {
     /// counts as read already.
     #[test]
     fn a_tree_without_unique_inodes_is_listed_whole() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         std::fs::create_dir_all(dir.join("a/deep")).unwrap();
         for f in ["1.jpg", "a/2.jpg", "a/deep/3.jpg"] {
             std::fs::write(dir.join(f), "x").unwrap();
@@ -2914,10 +2913,9 @@ mod tests {
             videos: true,
             hidden: false,
         };
-        let disk_identity =
-            |p: &std::path::Path| Some(crate::images::save::disk_identity_from_inode(p, (1, 0)));
+        let disk_identity = |p: &std::path::Path| Some(save::disk_identity_from_inode(p, (1, 0)));
         let real = |p: &std::path::Path| std::fs::canonicalize(p);
-        let mut files: Vec<std::path::PathBuf> =
+        let mut files: Vec<PathBuf> =
             super::walk_by(&dir, types, disk_identity, real, super::list_folder)
                 .map(Result::unwrap)
                 .flat_map(|(rel, _, files, _)| files.into_iter().map(move |f| rel.join(f.0)))
@@ -2925,7 +2923,7 @@ mod tests {
         files.sort();
         assert_eq!(
             files,
-            ["1.jpg", "a/2.jpg", "a/deep/3.jpg"].map(std::path::PathBuf::from)
+            ["1.jpg", "a/2.jpg", "a/deep/3.jpg"].map(PathBuf::from)
         );
     }
 
@@ -2933,7 +2931,7 @@ mod tests {
     /// whole tree unlisted. A folder that is gone has nothing in it.
     #[test]
     fn only_the_top_folder_that_cannot_be_read_fails_the_walk() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         for sub in ["a", "b", "c"] {
             std::fs::create_dir_all(dir.join(sub)).unwrap();
             std::fs::write(dir.join(sub).join("1.jpg"), "x").unwrap();
@@ -2945,29 +2943,22 @@ mod tests {
             hidden: false,
         };
         let real = |p: &std::path::Path| std::fs::canonicalize(p);
-        let walked = |failing: std::path::PathBuf, kind: std::io::ErrorKind| {
+        let walked = |failing: PathBuf, kind: io::ErrorKind| {
             let list = move |folder: &std::path::Path, types| match folder == failing {
-                true => Err(std::io::Error::from(kind)),
+                true => Err(io::Error::from(kind)),
                 false => super::list_folder(folder, types),
             };
-            let found: Vec<_> =
-                super::walk_by(&dir, types, crate::images::save::disk_identity, real, list)
-                    .map(|w| w.map(|(rel, _, files, _)| (rel, files.len())))
-                    .map(|w| w.map_err(|(path, e)| (path, e.kind())))
-                    .collect();
+            let found: Vec<_> = super::walk_by(&dir, types, save::disk_identity, real, list)
+                .map(|w| w.map(|(rel, _, files, _)| (rel, files.len())))
+                .map(|w| w.map_err(|(path, e)| (path, e.kind())))
+                .collect();
             found
         };
-        let top = walked(dir.clone(), std::io::ErrorKind::PermissionDenied);
-        assert_eq!(
-            top,
-            [Err((dir.clone(), std::io::ErrorKind::PermissionDenied))]
-        );
-        for kind in [
-            std::io::ErrorKind::Other,
-            std::io::ErrorKind::PermissionDenied,
-        ] {
+        let top = walked(dir.clone(), io::ErrorKind::PermissionDenied);
+        assert_eq!(top, [Err((dir.clone(), io::ErrorKind::PermissionDenied))]);
+        for kind in [io::ErrorKind::Other, io::ErrorKind::PermissionDenied] {
             let broken = walked(dir.join("b"), kind);
-            let ok = |r: &str, n| Ok((std::path::PathBuf::from(r), n));
+            let ok = |r: &str, n| Ok((PathBuf::from(r), n));
             assert_eq!(
                 broken,
                 [
@@ -2978,7 +2969,7 @@ mod tests {
                 ]
             );
         }
-        let gone = walked(dir.join("b"), std::io::ErrorKind::NotFound);
+        let gone = walked(dir.join("b"), io::ErrorKind::NotFound);
         assert_eq!(gone.len(), 4);
         assert!(gone.iter().all(Result::is_ok), "{gone:?}");
 
@@ -2989,7 +2980,7 @@ mod tests {
     /// Risk: counts that run ahead of the list, or the old listing's counts shown.
     #[test]
     fn a_listing_counts_only_the_folders_and_images_it_read() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         for (sub, images) in [("a", 2), ("b", 1), ("c", 1)] {
             std::fs::create_dir_all(dir.join(sub)).unwrap();
             for i in 0..images {
@@ -3011,11 +3002,11 @@ mod tests {
         // The walk goes on past b, which cannot be read, and counts the top, a and c.
         let failing = dir.join("b");
         let list = |folder: &std::path::Path, types| match folder == failing {
-            true => Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied)),
+            true => Err(io::Error::from(io::ErrorKind::PermissionDenied)),
             false => super::list_folder_counted(folder, types, &counted),
         };
         let real = |p: &std::path::Path| std::fs::canonicalize(p);
-        let walked = super::walk_by(&dir, types, crate::images::save::disk_identity, real, list);
+        let walked = super::walk_by(&dir, types, save::disk_identity, real, list);
         assert_eq!(walked.count(), 4);
         assert_eq!(progress.folders_and_images(), (3, 3));
         // A folder whose reading fails after two images is taken back out with them.
@@ -3039,7 +3030,7 @@ mod tests {
         let top = std::path::Path::new("/home/a/pics");
         assert_eq!(super::inside(Ok(top.join("sub")), top), Some("sub".into()));
         assert_eq!(super::inside(Ok("/home/a".into()), top), None);
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         // The folder is hidden, so it is reached only through the link.
         std::fs::create_dir_all(dir.join(".in")).unwrap();
         std::fs::write(dir.join(".in/b.jpg"), "x").unwrap();
@@ -3052,25 +3043,20 @@ mod tests {
             hidden: false,
         };
         let real = |p: &std::path::Path| match p.ends_with("long") {
-            true => Err(std::io::Error::from_raw_os_error(36)),
+            true => Err(io::Error::from_raw_os_error(36)),
             false => std::fs::canonicalize(p),
         };
-        let files: Vec<std::path::PathBuf> = super::walk_by(
-            &dir,
-            types,
-            crate::images::save::disk_identity,
-            real,
-            super::list_folder,
-        )
-        .map(Result::unwrap)
-        .flat_map(|(rel, _, files, _)| files.into_iter().map(move |f| rel.join(f.0)))
-        .collect();
-        assert_eq!(files, [std::path::PathBuf::from("a.jpg")]);
+        let files: Vec<PathBuf> =
+            super::walk_by(&dir, types, save::disk_identity, real, super::list_folder)
+                .map(Result::unwrap)
+                .flat_map(|(rel, _, files, _)| files.into_iter().map(move |f| rel.join(f.0)))
+                .collect();
+        assert_eq!(files, [PathBuf::from("a.jpg")]);
     }
 
     #[test]
     fn real_path_follows_the_folder_not_the_file() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         std::fs::create_dir_all(dir.join("real")).unwrap();
         std::os::unix::fs::symlink(dir.join("real"), dir.join("link")).unwrap();
         std::os::unix::fs::symlink(dir.join("real/a.jpg"), dir.join("real/b.jpg")).unwrap();
@@ -3098,11 +3084,11 @@ mod tests {
     /// Risk: a file made while the folder is read, which the read misses, stays out of the list.
     #[test]
     fn a_folder_is_timed_before_it_is_read() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         // The folder's own changes are left a clock tick behind, so the file made below is the only
         // change in its tick.
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        thread::sleep(std::time::Duration::from_millis(50));
         let types = super::Types {
             images: true,
             raw: true,
@@ -3116,8 +3102,7 @@ mod tests {
         };
         let real = |p: &std::path::Path| std::fs::canonicalize(p);
         for (rel, _, files, state) in
-            super::walk_by(&dir, types, crate::images::save::disk_identity, real, list)
-                .map(Result::unwrap)
+            super::walk_by(&dir, types, save::disk_identity, real, list).map(Result::unwrap)
         {
             assert!(files.is_empty());
             let now = std::fs::metadata(dir.join(&rel))
@@ -3131,7 +3116,7 @@ mod tests {
     #[test]
     fn tree_listing_stops() {
         use std::sync::atomic::AtomicBool;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         std::fs::write(dir.join("sub/a.jpg"), "x").unwrap();
         let types = super::Types {
@@ -3189,7 +3174,7 @@ mod tests {
     #[test]
     fn lists_only_files_as_images() {
         use std::os::unix::fs::symlink;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         std::fs::create_dir_all(dir.join("2019.jpg")).unwrap();
         std::fs::write(dir.join("a.jpg"), "").unwrap();
         symlink(dir.join("a.jpg"), dir.join("b.jpg")).unwrap();
@@ -3246,7 +3231,7 @@ mod tests {
         assert_eq!(super::pattern_name("trip_###", old, 7), "trip_007.JPG");
         // Latin-1 "r\xf8ntgen.jpg": its ø kept as the byte it is, not made "\u{fffd}".
         use std::os::unix::ffi::OsStrExt;
-        let latin = std::path::Path::new(std::ffi::OsStr::from_bytes(b"/p/r\xf8ntgen.jpg"));
+        let latin = std::path::Path::new(OsStr::from_bytes(b"/p/r\xf8ntgen.jpg"));
         assert_eq!(
             super::pattern_name("*-#", latin, 1).as_bytes(),
             b"r\xf8ntgen-1.jpg"
@@ -3273,7 +3258,7 @@ mod tests {
         // Equal numbers in name order.
         let mut v = listed(&["a1", "a01"]);
         super::sort_by_names(&mut v, super::Sort::Number, true, false);
-        let os = |v: &[&str]| v.iter().map(std::ffi::OsString::from).collect::<Vec<_>>();
+        let os = |v: &[&str]| v.iter().map(OsString::from).collect::<Vec<_>>();
         let kept = super::kept_order(os(&["c", "a", "gone", "b"]), &listed(&["a", "b", "c"]));
         assert_eq!(kept, Some(listed(&["c", "a", "b"])));
         assert_eq!(
@@ -3377,7 +3362,7 @@ mod tests {
             let place = |rows: &super::Rows, name: &str| {
                 rows.files().iter().position(|f| f == name).unwrap()
             };
-            let at: Vec<(usize, std::ffi::OsString)> = (renames.iter())
+            let at: Vec<(usize, OsString)> = (renames.iter())
                 .map(|(old, new)| (place(&rows, old), (*new).into()))
                 .collect();
             ROWS_COMPARED.set(0);
@@ -3401,7 +3386,7 @@ mod tests {
     /// A name that another file has taken since is told apart.
     #[test]
     fn the_order_kept_has_the_identities_listed() {
-        let names = |v: &[&str]| v.iter().map(std::ffi::OsString::from).collect::<Vec<_>>();
+        let names = |v: &[&str]| v.iter().map(OsString::from).collect::<Vec<_>>();
         let mut new = listed(&["a", "b", "d"]);
         new[0].1 = std::num::NonZeroU64::new(1000);
         let kept = super::kept_order(names(&["b", "d", "a"]), &new).unwrap();
@@ -3547,7 +3532,7 @@ mod tests {
     #[test]
     fn a_part_goes_in_by_the_order_of_the_whole_list() {
         use super::{SORTS, in_order, sort_key};
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let names = [
             "b.png",
             "B.png",
@@ -3632,7 +3617,7 @@ mod tests {
         let wanted = Arc::new(AtomicBool::new(true));
         let (tx, rx) = mpsc::channel();
         let (gate_b, still) = (share(), wanted.clone());
-        let waiter = crate::support::threads::spawn_in_a_test(move || {
+        let waiter = threads::spawn_in_a_test(move || {
             let mut gate = gate_b;
             tx.send(
                 gate.before_work_nobody_waits_for(b, || still.load(Ordering::Relaxed))
@@ -3640,7 +3625,7 @@ mod tests {
             )
             .unwrap();
         });
-        std::thread::sleep(Duration::from_millis(200));
+        thread::sleep(Duration::from_millis(200));
         assert!(rx.try_recv().is_err(), "it waits for the image awaited");
         wanted.store(false, Ordering::Relaxed);
         assert!(rx.recv_timeout(Duration::from_secs(1)).unwrap());
@@ -3650,18 +3635,18 @@ mod tests {
         awaited.set(Vec::new());
         let ((tx, rx), (release, released)) = (mpsc::channel(), mpsc::channel::<()>());
         let gate_b = share();
-        let waiter = crate::support::threads::spawn_in_a_test(move || {
+        let waiter = threads::spawn_in_a_test(move || {
             let mut gate = gate_b;
             let turn = gate.before_work_nobody_waits_for(b, || true).unwrap();
             tx.send(turn.held.is_some()).unwrap();
             // Held until the test has seen that another work cannot take it.
             released.recv().unwrap();
         });
-        std::thread::sleep(Duration::from_millis(200));
+        thread::sleep(Duration::from_millis(200));
         assert!(rx.try_recv().is_err(), "the turn is held");
         awaited.set(vec![a.into()]);
         drop(held);
-        std::thread::sleep(Duration::from_millis(200));
+        thread::sleep(Duration::from_millis(200));
         assert!(rx.try_recv().is_err(), "an image is awaited");
         awaited.set(Vec::new());
         assert!(rx.recv_timeout(Duration::from_secs(5)).unwrap());
@@ -3676,14 +3661,14 @@ mod tests {
         let before = TURN.queue(super::mount_point(a));
         let (tx, rx) = mpsc::channel();
         let gate_b = share();
-        let waiter = crate::support::threads::spawn_in_a_test(move || {
+        let waiter = threads::spawn_in_a_test(move || {
             let mut gate = gate_b;
             let turn = gate.before_work_nobody_waits_for(b, || true).unwrap();
             tx.send(turn.held.is_some()).unwrap();
         });
-        std::thread::sleep(IMAGE_AWAITED_FOR - Duration::from_secs(1));
+        thread::sleep(IMAGE_AWAITED_FOR - Duration::from_secs(1));
         let held = before.take(Instant::now()).unwrap();
-        std::thread::sleep(Duration::from_millis(1500));
+        thread::sleep(Duration::from_millis(1500));
         assert!(rx.try_recv().is_err(), "the turn is held");
         drop(held);
         assert!(rx.recv_timeout(Duration::from_secs(5)).unwrap());
@@ -3711,10 +3696,10 @@ mod tests {
         use std::time::Duration;
         // A program that another test notes as started holds every turn for up to
         // `PROGRAM_STARTS_FOR`, as it should, so a run during which one was noted is run again.
-        let noted = || *crate::support::threads::lock_even_if_poisoned(&super::PROGRAM_STARTED_AT);
+        let noted = || *threads::lock_even_if_poisoned(&super::PROGRAM_STARTED_AT);
         for _ in 0..5 {
             while super::a_program_is_starting() {
-                std::thread::sleep(Duration::from_millis(20));
+                thread::sleep(Duration::from_millis(20));
             }
             let before = noted();
             let longest = longest_wait_behind_a_loop_of_turns();
@@ -3740,22 +3725,22 @@ mod tests {
         };
         let looping = Arc::new(AtomicBool::new(true));
         let (still, mut gate) = (looping.clone(), share());
-        let looper = crate::support::threads::spawn_in_a_test(move || {
+        let looper = threads::spawn_in_a_test(move || {
             let is_wanted = || still.load(Ordering::Relaxed);
             while is_wanted() {
                 let _turn = gate
                     .before_work_nobody_waits_for(std::path::Path::new("/share/a.jpg"), is_wanted);
-                std::thread::sleep(Duration::from_millis(20));
+                thread::sleep(Duration::from_millis(20));
             }
         });
-        std::thread::sleep(Duration::from_millis(100));
+        thread::sleep(Duration::from_millis(100));
         // Each waits for at most about one turn of the loop.
         let (tx, rx) = mpsc::channel();
         let mut gate = share();
-        let waiter = crate::support::threads::spawn_in_a_test(move || {
+        let waiter = threads::spawn_in_a_test(move || {
             let mut longest = Duration::ZERO;
             for _ in 0..5 {
-                std::thread::sleep(Duration::from_millis(30));
+                thread::sleep(Duration::from_millis(30));
                 let began = Instant::now();
                 let turn = gate
                     .before_work_nobody_waits_for(std::path::Path::new("/share/b.jpg"), || true);
@@ -3779,12 +3764,12 @@ mod tests {
         use super::TurnHolder;
         use std::time::{Duration, Instant};
         static TURN: TurnHolder = TurnHolder::new();
-        let mount = std::path::PathBuf::from("/share");
+        let mount = PathBuf::from("/share");
         let mut hand_overs = Vec::new();
         for _ in 0..20 {
             let held = TURN.queue(mount.clone()).take(Instant::now()).unwrap();
             let ticket = TURN.queue(mount.clone());
-            let waiter = crate::support::threads::spawn_in_a_test(move || {
+            let waiter = threads::spawn_in_a_test(move || {
                 loop {
                     let at_most = Duration::from_millis(20);
                     if let Some(_turn) = ticket.take_or_wait(Instant::now(), true, at_most) {
@@ -3792,7 +3777,7 @@ mod tests {
                     }
                 }
             });
-            std::thread::sleep(Duration::from_millis(50));
+            thread::sleep(Duration::from_millis(50));
             let given_back = Instant::now();
             drop(held);
             hand_overs.push(waiter.join().unwrap().duration_since(given_back));
@@ -3811,7 +3796,7 @@ mod tests {
         use std::time::{Duration, Instant};
         static TURN: TurnHolder = TurnHolder::new();
         let share = || {
-            let dir = crate::support::test_support::temp_dir();
+            let dir = temp_dir();
             test_mount(&dir, Some("cifs"));
             dir
         };
@@ -3832,20 +3817,16 @@ mod tests {
         );
         let (tx, rx) = mpsc::channel();
         let path = one.join("c.jpg");
-        let waiter = crate::support::threads::spawn_in_a_test(move || {
+        let waiter = threads::spawn_in_a_test(move || {
             let turn = gate().before_work_nobody_waits_for(&path, || true);
             tx.send(turn.is_some_and(|t| t.held.is_some())).unwrap();
         });
-        std::thread::sleep(Duration::from_millis(300));
+        thread::sleep(Duration::from_millis(300));
         assert!(rx.try_recv().is_err(), "the turn of its share is held");
         drop(held);
         assert!(rx.recv_timeout(Duration::from_secs(2)).unwrap());
         waiter.join().unwrap();
-        assert!(
-            crate::support::threads::lock_even_if_poisoned(&TURN.0)
-                .shares
-                .is_empty()
-        );
+        assert!(threads::lock_even_if_poisoned(&TURN.0).shares.is_empty());
         test_mount(&one, None);
         test_mount(&other, None);
     }
@@ -3857,7 +3838,7 @@ mod tests {
         use super::{ImagesAwaited, ReadsFirst, Sort, SortKey};
         use std::sync::Arc;
         use std::sync::atomic::{AtomicBool, Ordering};
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("a.jpg");
         std::fs::write(&file, [0u8; 7]).unwrap();
         let stop = Arc::new(AtomicBool::new(false));

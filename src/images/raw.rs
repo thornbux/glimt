@@ -121,15 +121,17 @@ pub fn jpeg_size(jpeg: &[u8]) -> Option<(u32, u32)> {
 
 #[cfg(test)]
 mod tests {
+    use crate::images::decode;
+    use crate::model::listing;
+    use crate::support::test_support::{broken, temp_dir};
+    use std::io;
+
     /// One cut off in the middle of its image data is not whole.
     #[test]
     fn tells_a_whole_jpeg() {
         let mut jpeg = Vec::new();
         image::RgbImage::from_pixel(64, 64, image::Rgb([200, 30, 30]))
-            .write_to(
-                &mut std::io::Cursor::new(&mut jpeg),
-                image::ImageFormat::Jpeg,
-            )
+            .write_to(&mut io::Cursor::new(&mut jpeg), image::ImageFormat::Jpeg)
             .unwrap();
         assert!(super::is_whole_jpeg(&jpeg));
         assert!(!super::is_whole_jpeg(&jpeg[..jpeg.len() - 40]));
@@ -142,10 +144,7 @@ mod tests {
         let jpeg = |w, h| {
             let mut out = Vec::new();
             image::RgbImage::new(w, h)
-                .write_to(
-                    &mut std::io::Cursor::new(&mut out),
-                    image::ImageFormat::Jpeg,
-                )
+                .write_to(&mut io::Cursor::new(&mut out), image::ImageFormat::Jpeg)
                 .unwrap();
             out
         };
@@ -168,34 +167,31 @@ mod tests {
     /// Sony's pixel-shift .arq, GoPro's .gpr and Panasonic's old .raw.
     #[test]
     fn lists_and_shows_more_raw() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let mut preview = Vec::new();
         image::RgbImage::new(60, 40)
-            .write_to(
-                &mut std::io::Cursor::new(&mut preview),
-                image::ImageFormat::Jpeg,
-            )
+            .write_to(&mut io::Cursor::new(&mut preview), image::ImageFormat::Jpeg)
             .unwrap();
         for name in ["a.arq", "b.gpr", "c.raw"] {
             let mut data = b"II*\0\x08\0\0\0".to_vec();
             data.extend(&preview);
             std::fs::write(dir.join(name), data).unwrap();
         }
-        let types = crate::model::listing::Types {
+        let types = listing::Types {
             images: false,
             raw: true,
             videos: false,
             hidden: false,
         };
-        let (_, listed) = crate::model::listing::list_folder(&dir, types).unwrap();
+        let (_, listed) = listing::list_folder(&dir, types).unwrap();
         let listed: Vec<_> = listed.into_iter().map(|f| f.0).collect();
         assert_eq!(
             listed,
             ["a.arq", "b.gpr", "c.raw"].map(std::ffi::OsString::from)
         );
         for name in listed {
-            let _job = crate::images::decode::start_decode_job();
-            let data = crate::images::decode::read_limited(dir.join(name)).unwrap();
+            let _job = decode::start_decode_job();
+            let data = decode::read_limited(dir.join(name)).unwrap();
             let img = super::load_data(&data, true).unwrap();
             assert_eq!((img.width(), img.height()), (60, 40));
         }
@@ -205,13 +201,13 @@ mod tests {
     #[test]
     fn survives_broken_raw() {
         let mut out = Vec::new();
-        let mut cursor = std::io::Cursor::new(&mut out);
+        let mut cursor = io::Cursor::new(&mut out);
         image::RgbImage::new(16, 8)
             .write_to(&mut cursor, image::ImageFormat::Jpeg)
             .unwrap();
         let mut seed = b"FUJIFILMCCD-RAW ".to_vec();
         seed.extend(&out);
-        for data in crate::support::test_support::broken(&seed) {
+        for data in broken(&seed) {
             super::preview(&data);
         }
         let markers = [0xff, 0xd8, 0xff, 0xe0, 0, 4].repeat(1 << 20);

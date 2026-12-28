@@ -237,7 +237,9 @@ fn images_for_new_sidecars(
 
 #[cfg(test)]
 mod tests {
+    use crate::metadata::xmp;
     use crate::support::test_support::{app_on, run_background_until, temp_dir};
+    use std::fs;
 
     /// Not for an image that has a sidecar, one in a subfolder or one that holds nothing. A refresh
     /// makes none, and with the setting off none are made.
@@ -245,13 +247,13 @@ mod tests {
     fn a_folder_opened_gets_new_sidecars() {
         let dir = temp_dir();
         let keywords = "><dc:subject><rdf:Bag><rdf:li>Oslo</rdf:li></rdf:Bag></dc:subject>";
-        std::fs::create_dir(dir.join("sub")).unwrap();
+        fs::create_dir(dir.join("sub")).unwrap();
         for name in ["a.jpg", "b.jpg", "sub/c.jpg"] {
-            crate::metadata::xmp::jpeg_holding(&dir.join(name), keywords);
+            xmp::jpeg_holding(&dir.join(name), keywords);
         }
         image::RgbImage::new(4, 4).save(dir.join("d.jpg")).unwrap();
-        std::fs::write(dir.join("b.jpg.xmp"), "another program's").unwrap();
-        let before = std::fs::read(dir.join("a.jpg")).unwrap();
+        fs::write(dir.join("b.jpg.xmp"), "another program's").unwrap();
+        let before = fs::read(dir.join("a.jpg")).unwrap();
         let (mut app, ctx) = app_on(&dir);
         app.config.auto_refresh = false;
         app.folder.include_subfolders(true);
@@ -284,16 +286,16 @@ mod tests {
         app.config.check_sidecars_types = "JPEG".into();
         app.dialogs.new_sidecars().looked_in = None;
         looks(&mut app);
-        let text = std::fs::read_to_string(&made).unwrap();
+        let text = fs::read_to_string(&made).unwrap();
         assert!(text.contains("Oslo"), "{text}");
-        let of_b = std::fs::read(dir.join("b.jpg.xmp")).unwrap();
+        let of_b = fs::read(dir.join("b.jpg.xmp")).unwrap();
         assert_eq!(of_b, b"another program's");
         for name in ["d.jpg.xmp", "sub/c.jpg.xmp"] {
             assert!(!dir.join(name).exists(), "{name}");
         }
-        assert_eq!(std::fs::read(dir.join("a.jpg")).unwrap(), before);
+        assert_eq!(fs::read(dir.join("a.jpg")).unwrap(), before);
 
-        std::fs::remove_file(&made).unwrap();
+        fs::remove_file(&made).unwrap();
         app.start_listing(&ctx);
         assert!(run_background_until(&mut app, &ctx, |a| !a
             .folder
@@ -310,7 +312,7 @@ mod tests {
         let dir = temp_dir();
         let keywords = "><dc:subject><rdf:Bag><rdf:li>Oslo</rdf:li></rdf:Bag></dc:subject>";
         for name in ["a.jpg", "b.jpg", "c.jpg"] {
-            crate::metadata::xmp::jpeg_holding(&dir.join(name), keywords);
+            xmp::jpeg_holding(&dir.join(name), keywords);
         }
         let (mut app, ctx) = app_on(&dir);
         app.config.new_sidecars = true;
@@ -323,14 +325,14 @@ mod tests {
         }
         let files: Vec<_> = (0..3).map(|i| app.listed_file(i)).collect();
         // The first sidecar waits for its lock, so the job runs while other work asks to start.
-        let lock = crate::metadata::xmp::lock_sidecar(&dir.join("a.jpg"));
+        let lock = xmp::lock_sidecar(&dir.join("a.jpg"));
         app.write_new_sidecars(&ctx, files);
         assert_eq!(app.file_operations.jobs().len(), 1);
         assert!(!app.file_operations.is_any_job_running());
         assert!(app.are_free_to_change(&[dir.join("b.jpg")]));
         assert!(app.file_operations.jobs()[0].was_stopped());
         assert_eq!(app.dialogs.new_sidecars_seen().found.len(), 3);
-        std::fs::remove_file(dir.join("b.jpg")).unwrap();
+        fs::remove_file(dir.join("b.jpg")).unwrap();
         drop(lock);
         let failed = app.window.failed_writes_told();
         assert!(run_background_until(&mut app, &ctx, |a| {
@@ -340,11 +342,11 @@ mod tests {
         let there = |name: &str| dir.join(name).exists();
         assert!(there("a.jpg.xmp") && !there("b.jpg.xmp") && there("c.jpg.xmp"));
         assert_eq!(app.window.failed_writes_told(), failed);
-        let text = std::fs::read_to_string(dir.join("c.jpg.xmp")).unwrap();
+        let text = fs::read_to_string(dir.join("c.jpg.xmp")).unwrap();
         assert!(!text.contains("Rating"), "{text}");
 
         // A job of a folder left since says nothing when it is put off.
-        let lock = crate::metadata::xmp::lock_sidecar(&dir.join("a.jpg"));
+        let lock = xmp::lock_sidecar(&dir.join("a.jpg"));
         let files: Vec<_> = [0, 2].map(|i| app.listed_file(i)).into();
         app.write_new_sidecars(&ctx, files);
         let new = app.dialogs.new_sidecars();
@@ -364,7 +366,7 @@ mod tests {
         let keywords = "><dc:subject><rdf:Bag><rdf:li>Oslo</rdf:li></rdf:Bag></dc:subject>";
         let names = ["a.jpg", "b.jpg", "c.jpg", "d.jpg", "e.jpg"];
         for name in names {
-            crate::metadata::xmp::jpeg_holding(&dir.join(name), keywords);
+            xmp::jpeg_holding(&dir.join(name), keywords);
         }
         let made = || {
             let is_made = |name: &&str| dir.join(format!("{name}.xmp")).exists();
@@ -381,8 +383,8 @@ mod tests {
         // The last two are taken first, and "d.jpg" waits for its lock. Other work that comes right
         // after the Stop does not have it go on.
         for is_other_work_next in [true, false] {
-            let _ = std::fs::remove_file(dir.join("d.jpg.xmp"));
-            let lock = crate::metadata::xmp::lock_sidecar(&dir.join("d.jpg"));
+            let _ = fs::remove_file(dir.join("d.jpg.xmp"));
+            let lock = xmp::lock_sidecar(&dir.join("d.jpg"));
             app.dialogs.new_sidecars().found = files.clone();
             let has_begun = |a: &crate::App| !a.file_operations.jobs().is_empty();
             assert!(run_background_until(&mut app, &ctx, has_begun));
@@ -411,29 +413,29 @@ mod tests {
         let dir = temp_dir();
         let keywords = "><dc:subject><rdf:Bag><rdf:li>Oslo</rdf:li></rdf:Bag></dc:subject>";
         let image = dir.join("a.jpg");
-        crate::metadata::xmp::jpeg_holding(&image, keywords);
+        xmp::jpeg_holding(&image, keywords);
         let (app, _) = app_on(&dir);
         let found = |is_wanted: bool| {
             let gate = super::ReadsFirst::for_files_anywhere(app.decoding.images_awaited());
             images_for_new_sidecars(&dir, vec![app.listed_file(0)], gate, || is_wanted).len()
         };
         assert_eq!((found(true), found(false)), (1, 0));
-        std::fs::write(dir.join("a.jpg.xmp"), "another program's").unwrap();
+        fs::write(dir.join("a.jpg.xmp"), "another program's").unwrap();
         let is_made = |is_put_off: bool| {
             let file = app.listed_file(0);
-            crate::metadata::xmp::make_sidecar(&file, None, &is_put_off.into()).unwrap()
+            xmp::make_sidecar(&file, None, &is_put_off.into()).unwrap()
         };
         assert!(!is_made(false));
         assert_eq!(found(true), 0);
-        std::fs::remove_file(dir.join("a.jpg.xmp")).unwrap();
+        fs::remove_file(dir.join("a.jpg.xmp")).unwrap();
         assert!(!is_made(true), "put off");
         let set_mode = |mode| {
             let mode = std::os::unix::fs::PermissionsExt::from_mode(mode);
-            std::fs::set_permissions(&dir, mode).unwrap();
+            fs::set_permissions(&dir, mode).unwrap();
         };
         set_mode(0o555);
         // Root writes there all the same.
-        let is_refused = std::fs::File::create(dir.join("x")).is_err();
+        let is_refused = fs::File::create(dir.join("x")).is_err();
         let found_there = found(true);
         set_mode(0o755);
         assert_eq!(found_there == 0, is_refused, "in a folder not writable");

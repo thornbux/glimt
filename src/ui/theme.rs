@@ -734,6 +734,11 @@ fn parse_accent(text: &str) -> Option<egui::Color32> {
 
 #[cfg(test)]
 mod tests {
+    use crate::support::test_support::broken;
+    use std::fs;
+    use std::thread;
+    use std::time::{Duration, Instant};
+
     /// Risk: a theme file's name adds a line of its own to the menu or the notice (#320).
     #[test]
     fn an_own_themes_name_is_shown_escaped() {
@@ -772,11 +777,11 @@ mod tests {
         let ctx = eframe::egui::Context::default();
         let mut settings = super::DesktopSettings::new(&ctx, false);
         assert!(!settings.is_answered());
-        let took = std::time::Instant::now();
+        let took = Instant::now();
         while !settings.is_answered() {
             assert!(took.elapsed().as_secs() < 30, "no answer");
             settings.receive();
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            thread::sleep(Duration::from_millis(10));
         }
     }
 
@@ -785,18 +790,18 @@ mod tests {
     #[test]
     fn a_theme_is_taken_from_the_files_read() {
         let dir = super::own_themes_dir().unwrap();
-        std::fs::create_dir_all(&dir).unwrap();
+        fs::create_dir_all(&dir).unwrap();
         let name = format!("glimt-test-theme-{}", std::process::id());
         let file = dir.join(format!("{name}.theme"));
-        std::fs::write(&file, "dark=false\nradius=3\n").unwrap();
+        fs::write(&file, "dark=false\nradius=3\n").unwrap();
         let ctx = eframe::egui::Context::default();
         let mut settings = super::DesktopSettings::new(&ctx, false);
-        let took = std::time::Instant::now();
+        let took = Instant::now();
         while !settings.theme_names(&ctx).contains(&name) && took.elapsed().as_secs() < 5 {
             settings.receive();
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            thread::sleep(Duration::from_millis(10));
         }
-        std::fs::remove_file(&file).unwrap();
+        fs::remove_file(&file).unwrap();
         let names = settings.theme_names(&ctx);
         let built_in_count = super::BUILT_IN.len();
         assert_eq!(
@@ -837,7 +842,7 @@ mod tests {
     #[test]
     fn survives_broken_desktop_answers() {
         for seed in ["(<uint32 1>,)", "(<(0.93, 0.36, 0.0)>,)", "(<1.25>,)"] {
-            for bytes in crate::support::test_support::broken(seed.as_bytes()) {
+            for bytes in broken(seed.as_bytes()) {
                 let text = String::from_utf8_lossy(&bytes);
                 super::parse_scheme(&text);
                 super::parse_contrast(&text);
@@ -1061,7 +1066,7 @@ mod tests {
     #[test]
     fn survives_broken_themes() {
         let seed = "dark = true\naccent=#88c0d0\nradius=9\ntext=#fff\ntext_size=15\n";
-        for bytes in crate::support::test_support::broken(seed.as_bytes()) {
+        for bytes in broken(seed.as_bytes()) {
             super::Theme::parse(&String::from_utf8_lossy(&bytes));
         }
     }

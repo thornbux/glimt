@@ -129,12 +129,13 @@ pub(crate) fn speak_notice(ui: &egui::Ui, area: egui::Rect, notice: &crate::view
 #[cfg(test)]
 mod tests {
     use crate::support::test_support::app_on;
+    use crate::support::test_support::temp_dir;
     use eframe::egui;
 
     /// Risk: the place is read out as "– of 3".
     #[test]
     fn a_hidden_image_is_not_among_the_matches() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, _ctx) = app_on(&dir);
         app.list
             .set_files((0..5).map(|i| format!("{i}.png").into()).collect());
@@ -148,7 +149,7 @@ mod tests {
     /// A move in it with the arrows is heard, and each of its cells says which file it is.
     #[test]
     fn the_grid_in_the_image_area_speaks() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, ctx) = app_on(&dir);
         (app.list).set_files(["a.png", "b.png", "c.png"].map(Into::into).to_vec());
         app.panel.toggle_area_grid();
@@ -168,7 +169,7 @@ mod tests {
     /// no notice.
     #[test]
     fn notices_are_read_out() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, ctx) = app_on(&dir);
         (app.list).set_files(["a.png", "b.png"].map(Into::into).to_vec());
         ctx.enable_accesskit();

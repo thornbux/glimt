@@ -2408,8 +2408,20 @@ pub fn close() {
 
 #[cfg(test)]
 mod tests {
+    use crate::files::file_io;
+    use crate::model::list;
+    use crate::support::format;
     use crate::support::test_support::app_on;
+    use crate::support::test_support::{
+        CANON_EXIF, broken, png_with_raw_profile, run_background_until, temp_dir,
+    };
+    use crate::support::threads;
     use eframe::egui;
+    use std::ffi::OsStr;
+    use std::path::Path;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::thread;
+    use std::time::{Duration, Instant};
 
     /// Risk: one window that did not answer makes the exit 1 ("none answered") though another did
     /// the command, and a script that retries does it twice there.
@@ -2452,7 +2464,7 @@ mod tests {
     /// It does not look for a file of that name.
     #[test]
     fn an_open_uri_is_mounted() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, ctx) = app_on(&dir);
         // An address that starts with "-" is refused before gio runs, so no program starts.
         app.remote_command(&ctx, "open -glimt-test://nas/photos")
@@ -2469,11 +2481,11 @@ mod tests {
     /// one loses its edit.
     #[test]
     fn a_flatpak_takes_the_sidecar_locks_where_a_native_window_does() {
-        let runtime = std::path::Path::new("/run/user/1000");
-        let id = Some(std::ffi::OsStr::new("io.github.thornbux.Glimt"));
+        let runtime = Path::new("/run/user/1000");
+        let id = Some(OsStr::new("io.github.thornbux.Glimt"));
         let native = super::glimt_folder_for(runtime, None, |_| false);
         assert_eq!(native, runtime.join("glimt"));
-        let shown = |folder: &std::path::Path| folder == runtime.join("glimt");
+        let shown = |folder: &Path| folder == runtime.join("glimt");
         assert_eq!(super::glimt_folder_for(runtime, id, shown), native);
         let apps = runtime.join("app/io.github.thornbux.Glimt/glimt");
         assert_eq!(super::glimt_folder_for(runtime, id, |_| false), apps);
@@ -2507,7 +2519,7 @@ mod tests {
     /// a process ID.
     #[test]
     fn a_shared_name_finds_each_window() {
-        let named = |file: &str, name: &str| super::is_named(std::path::Path::new(file), name);
+        let named = |file: &str, name: &str| super::is_named(Path::new(file), name);
         assert!(named("/run/glimt/glimt-left.sock", "left"));
         assert!(named("/run/glimt/glimt-left.4242.sock", "left"));
         assert!(named("/run/glimt/glimt-left.app-1-4242.sock", "left"));
@@ -2529,7 +2541,7 @@ mod tests {
     /// socket is made. Risk: `--remote … --wait` answers before the title shows the ID (#333).
     #[test]
     fn the_listening_at_start_is_answered_to_the_window() {
-        let busy = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let busy = std::sync::Arc::new(AtomicUsize::new(0));
         let ctx = eframe::egui::Context::default();
         let (socket_made, wait_for_socket) = std::sync::mpsc::channel::<()>();
         let mut listener = super::Listener::start(
@@ -2541,13 +2553,13 @@ mod tests {
                 Ok(())
             }),
         );
-        assert_eq!(busy.load(std::sync::atomic::Ordering::Acquire), 1);
+        assert_eq!(busy.load(Ordering::Acquire), 1);
         socket_made.send(()).unwrap();
         let answered = (0..250).any(|_| {
-            std::thread::sleep(std::time::Duration::from_millis(20));
+            thread::sleep(Duration::from_millis(20));
             matches!(
                 listener.name_answers.next(),
-                crate::support::threads::Took::Answer((
+                threads::Took::Answer((
                     super::NameAnswer {
                         asked: super::NameAskedBy::Start,
                         done: Ok(Ok(()))
@@ -2563,27 +2575,23 @@ mod tests {
     /// `--remote name` given the end of its stream rather than a refusal (#395).
     #[test]
     fn a_naming_that_panics_is_refused() {
-        let busy = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let busy = std::sync::Arc::new(AtomicUsize::new(0));
         let ctx = eframe::egui::Context::default();
         let mut listener = super::Listener::start(
             &ctx,
             &busy,
             false,
-            Some(|_, _| -> Result<(), crate::support::format::ShownText> {
-                panic!("a broken socket")
-            }),
+            Some(|_, _| -> Result<(), format::ShownText> { panic!("a broken socket") }),
         );
-        let answer = listener
-            .name_answers
-            .wait(std::time::Duration::from_secs(20));
-        let crate::support::threads::Took::Answer((answer, pointer)) = answer else {
+        let answer = listener.name_answers.wait(Duration::from_secs(20));
+        let threads::Took::Answer((answer, pointer)) = answer else {
             panic!("the start's naming was not answered");
         };
         assert!(matches!(answer.asked, super::NameAskedBy::Start));
         assert_eq!(answer.done.err(), Some(super::Broke));
         drop(pointer);
-        assert_eq!(busy.load(std::sync::atomic::Ordering::Acquire), 0);
-        let dir = crate::support::test_support::temp_dir();
+        assert_eq!(busy.load(Ordering::Acquire), 0);
+        let dir = temp_dir();
         let (mut app, ctx) = app_on(&dir);
         let (reply, answer) = std::sync::mpsc::channel();
         let broke = super::NameAnswer {
@@ -2608,7 +2616,7 @@ mod tests {
     /// Never over the socket of a Glimt that answers. One left by a Glimt gone is replaced.
     #[test]
     fn a_new_name_links_the_socket() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (a, b, c) = (dir.join("a.sock"), dir.join("b.sock"), dir.join("c.sock"));
         let _listener = std::os::unix::net::UnixListener::bind(&a).unwrap();
         super::link_socket(&a, &b).unwrap();
@@ -2619,7 +2627,7 @@ mod tests {
         // A process another test starts holds a copy of the closed socket until it runs its
         // program, so it can answer a moment longer, as in `claims_only_a_left_socket`.
         let replaced = (0..50).any(|_| {
-            std::thread::sleep(std::time::Duration::from_millis(20));
+            thread::sleep(Duration::from_millis(20));
             super::link_socket(&a, &c).is_ok()
         });
         assert!(replaced);
@@ -2630,15 +2638,13 @@ mod tests {
     /// removes the new link and takes the name, and the renamed window has none.
     #[test]
     fn a_new_names_first_link_waits_for_the_lock() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (a, b) = (dir.join("a.sock"), dir.join("b.sock"));
         let _listener = std::os::unix::net::UnixListener::bind(&a).unwrap();
-        let starting_windows_lock =
-            crate::files::file_io::open_and_lock(&b.with_extension("lock")).unwrap();
+        let starting_windows_lock = file_io::open_and_lock(&b.with_extension("lock")).unwrap();
         let (a_too, b_too) = (a.clone(), b.clone());
-        let linking =
-            crate::support::threads::spawn_in_a_test(move || super::link_socket(&a_too, &b_too));
-        std::thread::sleep(std::time::Duration::from_millis(300));
+        let linking = threads::spawn_in_a_test(move || super::link_socket(&a_too, &b_too));
+        thread::sleep(Duration::from_millis(300));
         let linked_while_held = b.exists();
         drop(starting_windows_lock);
         linking.join().unwrap().unwrap();
@@ -2655,19 +2661,13 @@ mod tests {
     #[test]
     fn a_connection_held_back_counts_as_answered_without_waiting() {
         let slow = || {
-            std::thread::sleep(std::time::Duration::from_secs(10));
+            thread::sleep(Duration::from_secs(10));
             false
         };
-        let started = std::time::Instant::now();
-        assert!(super::connected_in_time(
-            slow,
-            std::time::Duration::from_millis(100)
-        ));
-        assert!(started.elapsed() < std::time::Duration::from_secs(5));
-        assert!(!super::connected_in_time(
-            || false,
-            std::time::Duration::from_secs(5)
-        ));
+        let started = Instant::now();
+        assert!(super::connected_in_time(slow, Duration::from_millis(100)));
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(!super::connected_in_time(|| false, Duration::from_secs(5)));
     }
 
     /// As when its thread does not run in time under heavy load, so a socket that refuses it counts
@@ -2682,17 +2682,17 @@ mod tests {
         use std::sync::{Arc, Mutex, mpsc};
         let (release, released) = mpsc::channel::<()>();
         let released = Arc::new(Mutex::new(released));
-        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let calls = Arc::new(AtomicUsize::new(0));
         let late = move || {
-            if calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
-                let _ = crate::support::threads::lock_even_if_poisoned(&released).recv();
+            if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                let _ = threads::lock_even_if_poisoned(&released).recv();
                 return false;
             }
             let _ = release.send(());
-            std::thread::sleep(std::time::Duration::from_secs(10));
+            thread::sleep(Duration::from_secs(10));
             true
         };
-        let limit = std::time::Duration::from_millis(300);
+        let limit = Duration::from_millis(300);
         assert!(!super::connected_in_time(late, limit));
         let failed = |kind| Err(std::io::Error::from(kind));
         assert!(!super::is_answered(failed(
@@ -2708,7 +2708,7 @@ mod tests {
     /// Too long for a client to connect to. Risk: the window loses its remote control.
     #[test]
     fn a_name_too_long_for_the_socket_keeps_the_old_one() {
-        let base = crate::support::test_support::temp_dir();
+        let base = temp_dir();
         // The path of `glimt-left.sock` takes the 107 bytes exactly, and `left.123456` more.
         let padding = 107 - "//glimt-left.sock".len() - base.as_os_str().len();
         let dir = base.join("x".repeat(padding));
@@ -2726,7 +2726,7 @@ mod tests {
     #[test]
     fn a_rename_moves_the_listening_socket() {
         use std::os::unix::net::{UnixListener, UnixStream};
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let socket = |id: &str| dir.join(super::socket_name(id));
         let _own = UnixListener::bind(socket("old")).unwrap();
         let focused = dir.join(super::FOCUSED_FILE);
@@ -2755,7 +2755,7 @@ mod tests {
     /// Risk: a window of another name sees a connection that sends nothing.
     #[test]
     fn a_command_to_a_name_connects_only_to_its_windows() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let other = std::os::unix::net::UnixListener::bind(dir.join("glimt-right.sock")).unwrap();
         other.set_nonblocking(true).unwrap();
         assert!(!super::send_to(Some(dir.clone()), "left", "next"));
@@ -2783,12 +2783,12 @@ mod tests {
     /// It is told as done, and the client takes the word alone.
     #[test]
     fn identify_shows_the_id_for_a_while() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, ctx) = app_on(&dir);
         assert_eq!(app.remote.identify_until, None);
         app.remote_command(&ctx, "identify").unwrap();
-        let left = app.remote.identify_until.unwrap() - std::time::Instant::now();
-        assert!(left > std::time::Duration::ZERO && left <= super::IDENTIFY_TIME);
+        let left = app.remote.identify_until.unwrap() - Instant::now();
+        assert!(left > Duration::ZERO && left <= super::IDENTIFY_TIME);
         let words = |s: &str| s.split(' ').map(String::from).collect::<Vec<_>>();
         assert!(super::is_known_command(&words("identify")));
         assert!(!super::is_known_command(&words("identify left")));
@@ -2797,7 +2797,7 @@ mod tests {
     /// As its key would. Risk: a script deletes files, or opens the question for it.
     #[test]
     fn run_does_only_the_actions_for_scripts() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         for name in ["a.png", "b.png", "c.png"] {
             std::fs::write(dir.join(name), b"").unwrap();
         }
@@ -2826,8 +2826,8 @@ mod tests {
         // Nor a script's action while a dialog asks the user: the Rename prompt stays.
         app.remote_command(&ctx, "run First").unwrap();
         assert_eq!(app.list.shown(), 0);
-        let none = crate::files::file_io::PickedFiles::new(Vec::new());
-        let a = crate::model::list::FileId::in_a_test("a.png", None);
+        let none = file_io::PickedFiles::new(Vec::new());
+        let a = list::FileId::in_a_test("a.png", None);
         let asked = crate::ui::dialogs::Asked::new(0, vec![a], None, none);
         let rename = crate::ui::dialogs::Prompt::Rename;
         app.dialogs.ask_about(asked, rename, "a.png".into());
@@ -2843,7 +2843,7 @@ mod tests {
     /// types in. The named commands still act, as a remote control's buttons.
     #[test]
     fn run_does_nothing_while_a_text_field_has_the_focus() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, ctx) = app_on(&dir);
         app.list
             .set_files(["a.png", "b.png", "c.png"].map(Into::into).to_vec());
@@ -2876,7 +2876,7 @@ mod tests {
     /// here, so a new one must be too.
     #[test]
     fn a_kiosk_takes_the_operators_commands() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, ctx) = app_on(&dir);
         app.list.set_files(vec!["a.png".into(), "b.png".into()]);
         app.window = crate::ui::window::Window::new(true);
@@ -2934,7 +2934,7 @@ mod tests {
     /// script exits 0.
     #[test]
     fn a_run_refused_is_not_done() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, ctx) = app_on(&dir);
         let why = app.remote_command(&ctx, "run CopyPath").unwrap_err();
         assert_eq!(why, "there is no image to act on");
@@ -3005,7 +3005,7 @@ mod tests {
     #[test]
     fn uses_only_its_own_runtime_folder() {
         use std::os::unix::fs::MetadataExt;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let uid = std::fs::metadata(&dir).unwrap().uid();
         assert!(super::is_own_or_missing(&dir, uid));
         assert!(!super::is_own_or_missing(&dir, uid + 1));
@@ -3022,8 +3022,8 @@ mod tests {
     fn answers_a_query_that_comes_while_closing() {
         let mut client = Some(super::UnfinishedAnswer::new());
         let (query, queries) = std::sync::mpsc::channel();
-        crate::support::threads::spawn_in_a_test(move || {
-            std::thread::sleep(std::time::Duration::from_millis(50));
+        threads::spawn_in_a_test(move || {
+            thread::sleep(Duration::from_millis(50));
             let _ = query.send(());
         });
         let mut answered = 0;
@@ -3033,7 +3033,7 @@ mod tests {
                 client = None;
             }
         };
-        super::wait_answered(answer, std::time::Duration::from_secs(30));
+        super::wait_answered(answer, Duration::from_secs(30));
         assert_eq!(answered, 1);
         assert!(client.is_none());
     }
@@ -3042,7 +3042,7 @@ mod tests {
     /// waits for it too.
     #[test]
     fn sees_a_client_queued_for_accept() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let path = dir.join("path.sock");
         let listener = super::bind_socket(&path).unwrap();
         let fd = std::os::fd::AsRawFd::as_raw_fd(&listener);
@@ -3061,7 +3061,7 @@ mod tests {
     #[test]
     fn a_command_not_done_is_told() {
         use std::io::{Read, Write};
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, ctx) = app_on(&dir);
         app.list
             .set_files(["a.png", "b.png"].map(Into::into).to_vec());
@@ -3076,8 +3076,8 @@ mod tests {
             let why = super::not_done_reason(&answer(&mut app, command));
             assert!(why.is_some_and(|w| !w.is_empty()), "{command}");
         }
-        let none = crate::files::file_io::PickedFiles::new(Vec::new());
-        let a = crate::model::list::FileId::in_a_test("a.png", None);
+        let none = file_io::PickedFiles::new(Vec::new());
+        let a = list::FileId::in_a_test("a.png", None);
         let asked = crate::ui::dialogs::Asked::new(0, vec![a], None, none);
         app.dialogs
             .ask_about(asked, crate::ui::dialogs::Prompt::Rename, "a.png".into());
@@ -3092,7 +3092,7 @@ mod tests {
         // The listener writes the window's answer back to the client.
         let (mut client, window) = std::os::unix::net::UnixStream::pair().unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
-        crate::support::threads::spawn_in_a_test(move || {
+        threads::spawn_in_a_test(move || {
             serve_alone(window, &tx, &eframe::egui::Context::default())
         });
         writeln!(client, "nxet").unwrap();
@@ -3109,7 +3109,7 @@ mod tests {
     /// after its last writes, or at once when a write failed.
     #[test]
     fn a_command_sent_with_wait_tells_the_outcome_of_its_work() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, ctx) = app_on(&dir);
         app.list
             .set_files(["a.png", "b.png", "c.png"].map(Into::into).to_vec());
@@ -3123,13 +3123,13 @@ mod tests {
         };
         // Other tests write Glimt's own files beside this one, so the window may wait for them.
         let outcome = |app: &mut crate::App, answer: &std::sync::mpsc::Receiver<Vec<u8>>| {
-            let start = std::time::Instant::now();
-            while start.elapsed() < std::time::Duration::from_secs(20) {
+            let start = Instant::now();
+            while start.elapsed() < Duration::from_secs(20) {
                 app.receive_remote(&ctx);
                 if let Ok(got) = answer.try_recv() {
                     return Some(got);
                 }
-                std::thread::sleep(std::time::Duration::from_millis(10));
+                thread::sleep(Duration::from_millis(10));
             }
             None
         };
@@ -3141,7 +3141,7 @@ mod tests {
         );
         assert_eq!(app.list.shown(), 1);
         // Work in the background holds the answer, and a write that fails meanwhile is told.
-        let work = crate::support::threads::Working::new(&app.busy);
+        let work = threads::Working::new(&app.busy);
         let answer = send(&mut app, "wait next");
         app.receive_remote(&ctx);
         assert_eq!(app.list.shown(), 2);
@@ -3166,11 +3166,9 @@ mod tests {
         }
         assert!(answer.try_recv().is_err());
         // As `on_exit` does it, after the writes, which here are other tests'.
-        let start = std::time::Instant::now();
-        while app.take_saves_and_check_writing(&ctx)
-            && start.elapsed() < std::time::Duration::from_secs(20)
-        {
-            std::thread::sleep(std::time::Duration::from_millis(10));
+        let start = Instant::now();
+        while app.take_saves_and_check_writing(&ctx) && start.elapsed() < Duration::from_secs(20) {
+            thread::sleep(Duration::from_millis(10));
         }
         app.answer_awaited_outcomes(&ctx, true);
         assert_eq!(answer.try_recv().unwrap(), super::OUTCOME_DONE.as_bytes());
@@ -3184,7 +3182,7 @@ mod tests {
     /// They are put off when the command comes, and go on once it is answered (#438).
     #[test]
     fn wait_is_not_held_by_new_sidecars() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let keywords = "><dc:subject><rdf:Bag><rdf:li>Oslo</rdf:li></rdf:Bag></dc:subject>";
         for name in ["a.jpg", "b.jpg"] {
             crate::metadata::xmp::jpeg_holding(&dir.join(name), keywords);
@@ -3202,15 +3200,15 @@ mod tests {
         app.receive_remote(&ctx);
         assert!(app.file_operations.jobs()[0].was_stopped());
         drop(lock);
-        let start = std::time::Instant::now();
+        let start = Instant::now();
         while answer.try_recv().is_err() {
-            assert!(start.elapsed() < std::time::Duration::from_secs(20));
+            assert!(start.elapsed() < Duration::from_secs(20));
             assert!(!dir.join("b.jpg.xmp").exists(), "made before the answer");
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            thread::sleep(Duration::from_millis(10));
             app.receive_remote(&ctx);
         }
         let is_made = |_: &crate::App| dir.join("b.jpg.xmp").exists();
-        let made = crate::support::test_support::run_background_until(&mut app, &ctx, is_made);
+        let made = run_background_until(&mut app, &ctx, is_made);
         assert!(made, "not gone on with");
     }
 
@@ -3218,13 +3216,13 @@ mod tests {
     /// a notice. Risk: the command is answered "not done" although the edit was made.
     #[test]
     fn wait_answers_done_after_an_edit_without_its_lock() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         std::fs::create_dir_all(dir.join(".marks.lock")).unwrap();
         let (mut app, ctx) = app_on(&dir);
         app.list
             .set_files(["a.png", "b.png"].map(Into::into).to_vec());
-        crate::files::file_io::take_saves_failed();
-        let work = crate::support::threads::Working::new(&app.busy);
+        file_io::take_saves_failed();
+        let work = threads::Working::new(&app.busy);
         let (reply, answer) = std::sync::mpsc::channel();
         app.remote
             .tx
@@ -3232,21 +3230,21 @@ mod tests {
             .unwrap();
         app.receive_remote(&ctx);
         let marks = dir.join("marks");
-        let edited = crate::files::file_io::edit_shared(&marks, |_| (b"1".to_vec(), ()));
+        let edited = file_io::edit_shared(&marks, |_| (b"1".to_vec(), ()));
         assert!(edited.is_ok());
         drop(work);
-        let start = std::time::Instant::now();
+        let start = Instant::now();
         let got = loop {
             app.receive_remote(&ctx);
             if let Ok(got) = answer.try_recv() {
                 break got;
             }
-            assert!(start.elapsed() < std::time::Duration::from_secs(20));
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            assert!(start.elapsed() < Duration::from_secs(20));
+            thread::sleep(Duration::from_millis(10));
         };
         assert_eq!(got, super::OUTCOME_DONE.as_bytes(), "{got:?}");
         assert_eq!(app.window.failed_writes_told(), 0);
-        let failed = crate::files::file_io::take_saves_failed();
+        let failed = file_io::take_saves_failed();
         assert!(failed.is_empty(), "told as a failed write: {failed:?}");
         let shown = app.notice.text().unwrap_or_default();
         assert!(shown.starts_with("Could not lock"), "{shown:?}");
@@ -3256,7 +3254,7 @@ mod tests {
     /// window is told "no answer".
     #[test]
     fn a_hidden_window_answers_what_waits_for_its_work() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let other = dir.join("other");
         std::fs::create_dir_all(&other).unwrap();
         image::RgbImage::new(4, 4)
@@ -3266,17 +3264,14 @@ mod tests {
         let (reply, answer) = std::sync::mpsc::channel();
         let open = format!("wait open {}", other.display());
         app.remote.tx.send((open, Some(reply), later())).unwrap();
-        let start = std::time::Instant::now();
+        let start = Instant::now();
         let got = loop {
             app.receive_remote(&ctx);
             if let Ok(got) = answer.try_recv() {
                 break got;
             }
-            assert!(
-                start.elapsed() < std::time::Duration::from_secs(20),
-                "no answer"
-            );
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            assert!(start.elapsed() < Duration::from_secs(20), "no answer");
+            thread::sleep(Duration::from_millis(10));
         };
         assert_eq!(got, super::OUTCOME_DONE.as_bytes());
         assert_eq!(app.list.files(), [std::ffi::OsString::from("b.png")]);
@@ -3296,7 +3291,7 @@ mod tests {
     /// shown.
     #[test]
     fn a_close_before_the_folder_is_read_is_not_done() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let other = dir.join("other");
         std::fs::create_dir_all(&other).unwrap();
         let (mut app, ctx) = app_on(&dir);
@@ -3304,11 +3299,11 @@ mod tests {
         // test shares. Under load it could still be queued at the close, which is then rightly told
         // that its writes were not done. So the test waits for its writes, as a window rests before
         // a script runs.
-        let start = std::time::Instant::now();
+        let start = Instant::now();
         while app.take_saves_and_check_writing(&ctx) {
-            assert!(start.elapsed() < std::time::Duration::from_secs(5));
+            assert!(start.elapsed() < Duration::from_secs(5));
             app.poll_background(&ctx);
-            std::thread::sleep(std::time::Duration::from_millis(20));
+            thread::sleep(Duration::from_millis(20));
         }
         let (reply, answer) = std::sync::mpsc::channel();
         let open = format!("wait open {}", other.display());
@@ -3328,14 +3323,14 @@ mod tests {
     /// writing.
     #[test]
     fn wait_sees_a_failure_told_by_a_writing_thread() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, ctx) = app_on(&dir);
         app.list
             .set_files(["a.png", "b.png"].map(Into::into).to_vec());
         // The work runs when the command comes, so the command waits for it.
         let kept = crate::files::file_ops::Names::Kept;
         assert!(app.run_in_background(&ctx, Vec::new(), kept, || {
-            std::thread::sleep(std::time::Duration::from_millis(200));
+            thread::sleep(Duration::from_millis(200));
             panic!("a broken file")
         }));
         let (reply, answer) = std::sync::mpsc::channel();
@@ -3343,14 +3338,14 @@ mod tests {
             .tx
             .send(("wait next".to_owned(), Some(reply), later()))
             .unwrap();
-        let start = std::time::Instant::now();
+        let start = Instant::now();
         let got = loop {
             app.receive_remote(&ctx);
             if let Ok(got) = answer.try_recv() {
                 break got;
             }
-            assert!(start.elapsed() < std::time::Duration::from_secs(20));
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            assert!(start.elapsed() < Duration::from_secs(20));
+            thread::sleep(Duration::from_millis(10));
         };
         let why = super::not_done_reason(&got);
         assert!(
@@ -3363,7 +3358,7 @@ mod tests {
     /// without `--wait` counts as done.
     #[test]
     fn an_answer_without_the_outcome_is_not_done() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (running, gone) = (dir.join("glimt-old.sock"), dir.join("glimt-gone.sock"));
         let _old_window = std::os::unix::net::UnixListener::bind(&running).unwrap();
         let reason = |answer: &[u8], path| super::waited_outcome_reason(answer, path);
@@ -3384,16 +3379,16 @@ mod tests {
     #[test]
     fn survives_broken_commands() {
         let seed = b"select /x/a.png\0/x/b.png\nnext\r\nrun Next\nslideshow on\n";
-        for bytes in crate::support::test_support::broken(seed) {
+        for bytes in broken(seed) {
             let mut reader = std::io::Cursor::new(bytes);
             while let Some(Ok(_)) = super::read_command(&mut reader) {}
         }
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, ctx) = app_on(&dir);
         // The window acts on each command it takes, so the weekly run's millions are spent on the
         // socket's reader above, and the window takes the first 20,000 of each.
         for seed in ["select a.png\0b.png", "run Next", "slideshow on"] {
-            for bytes in crate::support::test_support::broken(seed.as_bytes()).take(20_000) {
+            for bytes in broken(seed.as_bytes()).take(20_000) {
                 drop(app.remote_command(&ctx, &String::from_utf8_lossy(&bytes)));
             }
         }
@@ -3450,13 +3445,13 @@ mod tests {
         use std::io::{Read, Write};
         let (mut client, server) = std::os::unix::net::UnixStream::pair().unwrap();
         let (tx, commands) = std::sync::mpsc::channel();
-        crate::support::threads::spawn_in_a_test(move || {
+        threads::spawn_in_a_test(move || {
             let place = super::ClientPlace {
                 free: std::sync::mpsc::channel().0,
-                accepted: std::time::Instant::now(),
+                accepted: Instant::now(),
             };
             let ctx = eframe::egui::Context::default();
-            let wait = std::time::Duration::from_millis(300);
+            let wait = Duration::from_millis(300);
             super::serve(server, place, &tx, &ctx, wait, &super::WAITING_PLACES);
         });
         client.write_all(b"open /tmp/a.p").unwrap();
@@ -3476,10 +3471,10 @@ mod tests {
         use std::io::{Read, Write};
         let (mut client, server) = std::os::unix::net::UnixStream::pair().unwrap();
         let (tx, commands) = std::sync::mpsc::channel();
-        crate::support::threads::spawn_in_a_test(move || {
+        threads::spawn_in_a_test(move || {
             let place = super::ClientPlace {
                 free: std::sync::mpsc::channel().0,
-                accepted: std::time::Instant::now(),
+                accepted: Instant::now(),
             };
             let ctx = eframe::egui::Context::default();
             super::serve(
@@ -3495,7 +3490,7 @@ mod tests {
         line.resize(super::MOST_FILES_LINE as usize + 100, b'x');
         line.push(b'\n');
         let mut writer = client.try_clone().unwrap();
-        crate::support::threads::spawn_in_a_test(move || {
+        threads::spawn_in_a_test(move || {
             let _ = writer.write_all(&line);
             let _ = writer.shutdown(std::net::Shutdown::Write);
         });
@@ -3510,9 +3505,7 @@ mod tests {
     fn the_client_reads_an_answer_up_to_its_most() {
         use std::io::Write;
         let (mut window, client) = std::os::unix::net::UnixStream::pair().unwrap();
-        crate::support::threads::spawn_in_a_test(
-            move || while window.write_all(&[b'x'; 4096]).is_ok() {},
-        );
+        threads::spawn_in_a_test(move || while window.write_all(&[b'x'; 4096]).is_ok() {});
         let (answer, read) = super::read_answer_up_to(client, 10_000);
         assert_eq!(answer.len(), 10_000);
         assert!(read.is_err());
@@ -3533,25 +3526,25 @@ mod tests {
     #[test]
     fn a_client_that_waited_for_a_place_is_not_served_past_its_time() {
         use std::io::Write;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let path = dir.join("path.sock");
         let _ = std::fs::remove_file(&path);
         let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
-        let wait = std::time::Duration::from_millis(1500);
+        let wait = Duration::from_millis(1500);
         static WAITING_PLACES: super::WaitingPlaces = super::WaitingPlaces::new(1);
         let serve = move |stream, place| {
             let ctx = eframe::egui::Context::default();
             super::serve(stream, place, &tx, &ctx, wait, &WAITING_PLACES);
         };
-        crate::support::threads::spawn_in_a_test(move || super::serve_clients(listener, 1, serve));
+        threads::spawn_in_a_test(move || super::serve_clients(listener, 1, serve));
         let connect = || std::os::unix::net::UnixStream::connect(&path).unwrap();
         let mut first = connect();
         writeln!(first, "current").unwrap();
-        let five_seconds = std::time::Duration::from_secs(5);
+        let five_seconds = Duration::from_secs(5);
         // The first is never answered, so it holds the one place for `wait` and a second more.
         let first_reply = rx.recv_timeout(five_seconds).unwrap();
-        let connected = std::time::Instant::now();
+        let connected = Instant::now();
         let mut second = connect();
         writeln!(second, "current").unwrap();
         let (_, reply, time_to_do) = rx
@@ -3584,7 +3577,7 @@ mod tests {
     #[test]
     fn a_link_at_the_socket_folder_changes_nothing() {
         use std::os::unix::fs::PermissionsExt;
-        let base = crate::support::test_support::temp_dir();
+        let base = temp_dir();
         let target = base.join("target");
         std::fs::create_dir_all(&target).unwrap();
         std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -3606,8 +3599,7 @@ mod tests {
         let (tx, _rx) = std::sync::mpsc::channel();
         let (mut client, window) = super::UnixStream::pair().unwrap();
         let ctx = eframe::egui::Context::default();
-        let server =
-            crate::support::threads::spawn_in_a_test(move || serve_alone(window, &tx, &ctx));
+        let server = threads::spawn_in_a_test(move || serve_alone(window, &tx, &ctx));
         let long = "x".repeat(4 * super::MOST_LINE as usize);
         client
             .write_all(format!("title {long}\n").as_bytes())
@@ -3622,7 +3614,7 @@ mod tests {
     /// Each by a thread; the next waits until one is done.
     #[test]
     fn serves_at_most_so_many_clients_at_once() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let path = dir.join("path.sock");
         let _ = std::fs::remove_file(&path);
         let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
@@ -3632,10 +3624,10 @@ mod tests {
             let _ = started.send(());
             let _ = std::io::copy(&mut stream, &mut std::io::sink());
         };
-        crate::support::threads::spawn_in_a_test(move || super::serve_clients(listener, 2, serve));
+        threads::spawn_in_a_test(move || super::serve_clients(listener, 2, serve));
         let connect = || std::os::unix::net::UnixStream::connect(&path).unwrap();
         let (first, _second, _third) = (connect(), connect(), connect());
-        let wait = |ms| starts.recv_timeout(std::time::Duration::from_millis(ms));
+        let wait = |ms| starts.recv_timeout(Duration::from_millis(ms));
         assert!(wait(5000).is_ok() && wait(5000).is_ok());
         assert!(wait(300).is_err(), "a third client was served beside two");
         drop(first);
@@ -3649,23 +3641,23 @@ mod tests {
     #[test]
     fn a_command_not_answered_in_time_frees_its_place() {
         use std::io::{Read, Write};
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let path = dir.join("path.sock");
         let _ = std::fs::remove_file(&path);
         let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
-        let wait = std::time::Duration::from_millis(200);
+        let wait = Duration::from_millis(200);
         static WAITING_PLACES: super::WaitingPlaces = super::WaitingPlaces::new(1);
         let serve = move |stream, place| {
             let ctx = eframe::egui::Context::default();
             super::serve(stream, place, &tx, &ctx, wait, &WAITING_PLACES);
         };
-        crate::support::threads::spawn_in_a_test(move || super::serve_clients(listener, 1, serve));
+        threads::spawn_in_a_test(move || super::serve_clients(listener, 1, serve));
         let connect = || std::os::unix::net::UnixStream::connect(&path).unwrap();
         let (mut first, mut second) = (connect(), connect());
         writeln!(first, "current").unwrap();
         writeln!(second, "current").unwrap();
-        let five_seconds = std::time::Duration::from_secs(5);
+        let five_seconds = Duration::from_secs(5);
         // Both replies are kept, as the window keeps a waiting command's, and never answered.
         let first_reply = rx.recv_timeout(five_seconds).unwrap();
         let second_reply = rx.recv_timeout(five_seconds);
@@ -3680,7 +3672,7 @@ mod tests {
     #[test]
     fn commands_that_wait_for_their_work_keep_no_query_out() {
         use std::io::{Read, Write};
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let path = dir.join("path.sock");
         let _ = std::fs::remove_file(&path);
         let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
@@ -3690,9 +3682,9 @@ mod tests {
             let ctx = eframe::egui::Context::default();
             super::serve(stream, place, &tx, &ctx, super::WAIT, &WAITING_PLACES);
         };
-        crate::support::threads::spawn_in_a_test(move || super::serve_clients(listener, 1, serve));
+        threads::spawn_in_a_test(move || super::serve_clients(listener, 1, serve));
         let connect = || std::os::unix::net::UnixStream::connect(&path).unwrap();
-        let five_seconds = std::time::Duration::from_secs(5);
+        let five_seconds = Duration::from_secs(5);
         let mut waits = connect();
         writeln!(waits, "wait next").unwrap();
         // The window holds the answer, as while the command's work runs.
@@ -3729,11 +3721,11 @@ mod tests {
         let (mut client, server) = std::os::unix::net::UnixStream::pair().unwrap();
         let (tx, _commands) = std::sync::mpsc::channel();
         let (ended_tx, ended) = std::sync::mpsc::channel();
-        let wait = std::time::Duration::from_millis(300);
-        crate::support::threads::spawn_in_a_test(move || {
+        let wait = Duration::from_millis(300);
+        threads::spawn_in_a_test(move || {
             let place = super::ClientPlace {
                 free: std::sync::mpsc::channel().0,
-                accepted: std::time::Instant::now(),
+                accepted: Instant::now(),
             };
             let ctx = eframe::egui::Context::default();
             super::serve(server, place, &tx, &ctx, wait, &super::WAITING_PLACES);
@@ -3742,7 +3734,7 @@ mod tests {
         // A byte every 100 ms for two seconds, with no line break: no one read waits `wait`.
         for byte in b"current".iter().cycle().take(20) {
             let _ = client.write_all(&[*byte]);
-            std::thread::sleep(std::time::Duration::from_millis(100));
+            thread::sleep(Duration::from_millis(100));
         }
         assert!(
             ended.try_recv().is_ok(),
@@ -3758,11 +3750,11 @@ mod tests {
         let (mut client, server) = std::os::unix::net::UnixStream::pair().unwrap();
         let (tx, commands) = std::sync::mpsc::channel();
         let (ended_tx, ended) = std::sync::mpsc::channel();
-        let wait = std::time::Duration::from_millis(300);
-        crate::support::threads::spawn_in_a_test(move || {
+        let wait = Duration::from_millis(300);
+        threads::spawn_in_a_test(move || {
             let place = super::ClientPlace {
                 free: std::sync::mpsc::channel().0,
-                accepted: std::time::Instant::now(),
+                accepted: Instant::now(),
             };
             let ctx = eframe::egui::Context::default();
             super::serve(server, place, &tx, &ctx, wait, &super::WAITING_PLACES);
@@ -3774,7 +3766,7 @@ mod tests {
         // The second record never comes, while the window keeps the reply.
         let reply = reply.unwrap();
         reply.send(b"path\t/a.png\n\n".to_vec()).unwrap();
-        let five_seconds = std::time::Duration::from_secs(5);
+        let five_seconds = Duration::from_secs(5);
         assert!(
             ended.recv_timeout(five_seconds).is_ok(),
             "the thread waits for the record"
@@ -3791,14 +3783,14 @@ mod tests {
         use std::io::{Read, Write};
         let (mut client, server) = std::os::unix::net::UnixStream::pair().unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
-        crate::support::threads::spawn_in_a_test(move || {
+        threads::spawn_in_a_test(move || {
             serve_alone(server, &tx, &eframe::egui::Context::default())
         });
         writeln!(client, "select /a.jpg\0").unwrap();
         let (_, reply, _) = rx.recv().unwrap();
         drop(reply);
         client
-            .set_read_timeout(Some(std::time::Duration::from_millis(300)))
+            .set_read_timeout(Some(Duration::from_millis(300)))
             .unwrap();
         let mut got = Vec::new();
         let read = client.read_to_end(&mut got);
@@ -3810,20 +3802,20 @@ mod tests {
     #[test]
     fn a_command_that_waits_reaches_every_window_before_it_waits() {
         use std::io::{BufRead, Write};
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let window = |id: &str,
                       has_it: std::sync::mpsc::Sender<()>,
                       other_has_it: std::sync::mpsc::Receiver<()>| {
             let socket = dir.join(super::socket_name(id));
             let listener = std::os::unix::net::UnixListener::bind(socket).unwrap();
-            crate::support::threads::spawn_in_a_test(move || {
+            threads::spawn_in_a_test(move || {
                 let (stream, _) = listener.accept().unwrap();
                 let mut line = String::new();
                 std::io::BufReader::new(&stream)
                     .read_line(&mut line)
                     .unwrap();
                 let _ = has_it.send(());
-                let three_seconds = std::time::Duration::from_secs(3);
+                let three_seconds = Duration::from_secs(3);
                 let other_had_it = other_has_it.recv_timeout(three_seconds).is_ok();
                 (&stream).write_all(super::OUTCOME_DONE.as_bytes()).unwrap();
                 (line, other_had_it)
@@ -3850,8 +3842,8 @@ mod tests {
     /// does not cut the answer.
     #[test]
     fn a_long_answer_is_read_whole_while_another_window_answers() {
-        let dir = crate::support::test_support::temp_dir();
-        let wait = std::time::Duration::from_secs(5);
+        let dir = temp_dir();
+        let wait = Duration::from_secs(5);
         let long_answer = b"/a/long/path/to/a/file.jpg\0".repeat(40_000);
         let window = |id: &str,
                       answer: Vec<u8>,
@@ -3865,10 +3857,8 @@ mod tests {
                 super::serve(stream, place, &tx, &ctx, wait, &super::WAITING_PLACES);
                 let _ = after.send(());
             };
-            crate::support::threads::spawn_in_a_test(move || {
-                super::serve_clients(listener, 1, serve)
-            });
-            crate::support::threads::spawn_in_a_test(move || {
+            threads::spawn_in_a_test(move || super::serve_clients(listener, 1, serve));
+            threads::spawn_in_a_test(move || {
                 let (_, reply, _): super::Sent = commands.recv().unwrap();
                 let _ = before.recv();
                 let _ = reply.unwrap().send(answer);
@@ -3924,14 +3914,14 @@ mod tests {
     /// does. Risk: removing it leaves that Glimt unreachable.
     #[test]
     fn a_socket_not_answering_is_left_alone() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (quiet, answering) = (dir.join("glimt-1.sock"), dir.join("glimt-2.sock"));
         drop(std::os::unix::net::UnixListener::bind(&quiet).unwrap());
         let _listening = std::os::unix::net::UnixListener::bind(&answering).unwrap();
         // A process another test starts holds a copy of the closed socket until it runs its
         // program, so it can answer a moment longer, as in `claims_only_a_left_socket`.
         let passed_over = (0..50).any(|_| {
-            std::thread::sleep(std::time::Duration::from_millis(20));
+            thread::sleep(Duration::from_millis(20));
             !super::is_running(Some(dir.clone()), Some("1"))
         });
         assert!(passed_over);
@@ -3943,7 +3933,7 @@ mod tests {
     /// own ID. Risk: a new Glimt starts and takes the name.
     #[test]
     fn a_window_of_a_name_is_found_running_by_each_of_its_sockets() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let _listening =
             std::os::unix::net::UnixListener::bind(dir.join("glimt-left.4242.sock")).unwrap();
         assert!(super::is_running(Some(dir.clone()), Some("left")));
@@ -3955,7 +3945,7 @@ mod tests {
     /// One that a Glimt answers on is kept.
     #[test]
     fn claims_only_a_left_socket() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let path = dir.join("path.sock");
         let first = super::bind_socket(&path).unwrap();
         assert!(super::bind_socket(&path).is_err_and(|e| e.is_none()));
@@ -3963,7 +3953,7 @@ mod tests {
         // A process another test starts holds a copy of the socket until it runs its program, so it
         // can answer a moment longer.
         let taken = (0..50).any(|_| {
-            std::thread::sleep(std::time::Duration::from_millis(20));
+            thread::sleep(Duration::from_millis(20));
             super::bind_socket(&path).is_ok()
         });
         assert!(taken);
@@ -3973,7 +3963,7 @@ mod tests {
     /// Risk: the file the link points to is emptied or locked.
     #[test]
     fn the_socket_lock_leaves_a_planted_link_alone() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (path, target) = (dir.join("glimt.sock"), dir.join("notes.txt"));
         // A socket left by a Glimt gone, which answers no one.
         drop(std::os::unix::net::UnixListener::bind(&path).unwrap());
@@ -3987,7 +3977,7 @@ mod tests {
     /// ID. A folder stands in for the other window's socket.
     #[test]
     fn a_socket_taken_while_a_left_one_is_replaced_counts_as_taken() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let path = dir.join("path.sock");
         std::fs::create_dir_all(&path).unwrap();
         assert!(super::bind_where_removed(&path, Ok(())).is_err_and(|e| e.is_none()));
@@ -4012,7 +4002,7 @@ mod tests {
     /// neither, can remove it as a file.
     #[test]
     fn a_left_socket_that_stays_is_told_and_the_name_is_shared() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let socket = |id: &str| dir.join(super::socket_name(id));
         std::fs::create_dir_all(socket("left")).unwrap();
         assert!(super::bind_socket(&socket("left")).is_err_and(|e| e.is_some()));
@@ -4037,7 +4027,7 @@ mod tests {
     /// with the path made in one buffer.
     #[test]
     fn the_selection_is_answered_with_each_path() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, _ctx) = app_on(&dir);
         let names = ["a.png", "sub/b.png", "/elsewhere/c.png"];
         app.list.set_files(names.map(Into::into).to_vec());
@@ -4051,7 +4041,7 @@ mod tests {
     /// stays as it was.
     #[test]
     fn a_select_of_a_file_the_search_hides_selects_nothing() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, ctx) = app_on(&dir);
         app.list
             .set_files(["a.png", "b.png", "c.png"].map(Into::into).to_vec());
@@ -4072,7 +4062,7 @@ mod tests {
     /// file found.
     #[test]
     fn waiting_selects_each_get_their_answer() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
         let (mut app, ctx) = app_on(&dir);
         let (tx, rx) = std::sync::mpsc::channel();
@@ -4099,7 +4089,7 @@ mod tests {
     /// When more than 64 are waiting, the client is told to try again.
     #[test]
     fn commands_behind_a_waiting_select_wait_their_turn() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let other = dir.join("other");
         std::fs::create_dir_all(&other).unwrap();
         image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
@@ -4146,7 +4136,7 @@ mod tests {
             "a.png found in its own folder"
         );
         // The open runs once the select is answered, and its folder is looked up in the background.
-        app.receive_looked_up(&ctx, std::time::Duration::from_secs(5));
+        app.receive_looked_up(&ctx, Duration::from_secs(5));
         assert_eq!(app.folder.dir(), other);
         app.receive_remote(&ctx);
         assert!(current_after_open.try_recv().is_ok());
@@ -4169,7 +4159,7 @@ mod tests {
     #[cfg(feature = "marks")]
     #[test]
     fn select_mark_with_wait_answers_after_the_marks_read_again() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("marks");
         crate::metadata::marks::TEST_FILE.with(|f| *f.borrow_mut() = Some(file.clone()));
         let (mut app, ctx) = app_on(&dir);
@@ -4183,7 +4173,7 @@ mod tests {
         app.receive_remote(&ctx);
         // The read has sent its answer and no longer counts as writing, but the window has not
         // taken it yet.
-        crate::files::file_io::wait_for_queued_writes();
+        file_io::wait_for_queued_writes();
         app.answer_awaited_outcomes(&ctx, false);
         assert!(
             answer.try_recv().is_err(),
@@ -4191,21 +4181,21 @@ mod tests {
         );
         app.receive_remote(&ctx);
         assert_eq!(app.list.selected(), &[1].into());
-        let start = std::time::Instant::now();
+        let start = Instant::now();
         let got = loop {
             if let Ok(got) = answer.try_recv() {
                 break got;
             }
-            assert!(start.elapsed() < std::time::Duration::from_secs(20));
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            assert!(start.elapsed() < Duration::from_secs(20));
+            thread::sleep(Duration::from_millis(10));
             app.receive_remote(&ctx);
         };
         assert_eq!(got, super::OUTCOME_DONE.as_bytes());
         crate::metadata::marks::TEST_FILE.with(|f| *f.borrow_mut() = None);
     }
 
-    fn later() -> std::time::Instant {
-        std::time::Instant::now() + super::OUTCOME_WAIT
+    fn later() -> Instant {
+        Instant::now() + super::OUTCOME_WAIT
     }
 
     /// It waits here behind a look-up that has not answered. It is answered "not done", so a script
@@ -4213,12 +4203,12 @@ mod tests {
     /// done either. A select is answered so too, not with its paths.
     #[test]
     fn a_command_is_not_done_after_its_clients_time_runs_out() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, ctx) = app_on(&dir);
         app.list
             .set_files(["a.png", "b.png", "c.png"].map(Into::into).to_vec());
         let unanswered_look_up = app.folder.hold_look_up();
-        let soon = std::time::Instant::now() + std::time::Duration::from_millis(50);
+        let soon = Instant::now() + Duration::from_millis(50);
         let (reply, answer) = std::sync::mpsc::channel();
         app.remote
             .tx
@@ -4230,14 +4220,14 @@ mod tests {
         app.receive_remote(&ctx);
         assert!(answer.try_recv().is_err(), "next waits for the look-up");
         assert!(selected.try_recv().is_err(), "select waits for the look-up");
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        thread::sleep(Duration::from_millis(100));
         app.receive_remote(&ctx);
         for answer in [answer, selected] {
             let why = super::not_done_reason(&answer.try_recv().unwrap());
             assert_eq!(why.as_deref(), Some(super::TIME_RAN_OUT));
         }
         let (reply, late) = std::sync::mpsc::channel();
-        let now = std::time::Instant::now();
+        let now = Instant::now();
         app.remote
             .tx
             .send(("next".to_owned(), Some(reply), now))
@@ -4254,12 +4244,12 @@ mod tests {
     /// At least a second before, so that the answer "not done" reaches the client.
     #[test]
     fn the_window_gives_up_a_command_before_its_client_does() {
-        let read_started = std::time::Instant::now();
+        let read_started = Instant::now();
         for line in ["next", "select /a.png\0", "wait run Delete"] {
             let deadline = super::time_to_do(read_started, super::client_waits(line, super::WAIT));
             let client_gives_up = read_started + super::client_limit(line);
             assert!(
-                deadline + std::time::Duration::from_secs(1) <= client_gives_up,
+                deadline + Duration::from_secs(1) <= client_gives_up,
                 "{line}"
             );
         }
@@ -4292,7 +4282,7 @@ mod tests {
         assert_eq!(super::is_query("where Next"), cfg!(feature = "test-hooks"));
         #[cfg(not(feature = "test-hooks"))]
         {
-            let dir = crate::support::test_support::temp_dir();
+            let dir = temp_dir();
             let (mut app, ctx) = app_on(&dir);
             app.list.set_files(["a.png"].map(Into::into).to_vec());
             let (reply, answer) = std::sync::mpsc::channel();
@@ -4310,7 +4300,7 @@ mod tests {
     ) {
         let place = super::ClientPlace {
             free: std::sync::mpsc::channel().0,
-            accepted: std::time::Instant::now(),
+            accepted: Instant::now(),
         };
         super::serve(stream, place, tx, ctx, super::WAIT, &super::WAITING_PLACES);
     }
@@ -4322,13 +4312,13 @@ mod tests {
         ctx: &eframe::egui::Context,
         mut done: impl FnMut(&mut crate::App) -> bool,
     ) -> bool {
-        let start = std::time::Instant::now();
-        while start.elapsed() < std::time::Duration::from_secs(5) {
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(5) {
             app.receive_remote(ctx);
             if done(app) {
                 return true;
             }
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            thread::sleep(Duration::from_millis(10));
         }
         false
     }
@@ -4337,7 +4327,7 @@ mod tests {
     /// goes up from its folder.
     #[test]
     fn commands_after_an_open_act_on_the_place_it_opens() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let other = dir.join("other");
         std::fs::create_dir_all(&other).unwrap();
         image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
@@ -4372,7 +4362,7 @@ mod tests {
     /// With subfolders, in random order.
     #[test]
     fn a_slideshow_after_an_open_runs_on_the_folder_opened() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let other = dir.join("other");
         std::fs::create_dir_all(&other).unwrap();
         image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
@@ -4396,7 +4386,7 @@ mod tests {
     #[test]
     fn quit_does_not_wait_for_a_look_up() {
         use eframe::egui::{RawInput, ViewportCommand, ViewportId};
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, ctx) = app_on(&dir);
         let (tx, rx) = std::sync::mpsc::channel();
         app.remote.rx = rx;
@@ -4413,7 +4403,7 @@ mod tests {
     /// done, and a later one acts on the place opened.
     #[test]
     fn an_open_replaces_a_look_up_that_never_answers() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let other = dir.join("other");
         std::fs::create_dir_all(&other).unwrap();
         image::RgbImage::new(4, 4)
@@ -4463,15 +4453,10 @@ mod tests {
     #[test]
     fn info_prints_a_known_file_in_its_frozen_form() {
         use crate::metadata::xmp;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("a.png");
-        let exif = crate::support::test_support::CANON_EXIF;
-        crate::support::test_support::png_with_raw_profile(
-            &file,
-            "zTXt",
-            "Raw profile type exif",
-            exif,
-        );
+        let exif = CANON_EXIF;
+        png_with_raw_profile(&file, "zTXt", "Raw profile type exif", exif);
         let added = vec!["beach".to_owned(), "a;b".to_owned()];
         let keywords = xmp::KeywordChange {
             added,
@@ -4489,7 +4474,7 @@ mod tests {
             .modified()
             .unwrap()
             .duration_since(std::time::UNIX_EPOCH);
-        let modified = crate::support::format::utc_time(modified.unwrap().as_secs() as i64);
+        let modified = format::utc_time(modified.unwrap().as_secs() as i64);
         let expected = format!(
             "path\t{}\nfile_size\t{}\nmodified\t{modified}\nwidth\t8\nheight\t4\nformat\tpng\n\
              orientation\t6\nstars\t3\nmarks\t1,4\nkeywords\tbeach; a\\;b\n\
@@ -4513,7 +4498,7 @@ mod tests {
     /// And a path that is no file.
     #[test]
     fn info_of_a_file_without_metadata_has_every_key_empty() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("bare.png");
         let mut png = Vec::new();
         let mut cursor = std::io::Cursor::new(&mut png);
@@ -4558,7 +4543,7 @@ mod tests {
             b"a\\\\b\\tc\\nd\\re;f"
         );
         assert_eq!(super::escaped(b"a;b\\", b";"), b"a\\;b\\\\");
-        let path = std::path::Path::new(std::ffi::OsStr::from_bytes(b"/no/\xff\tx\\.png"));
+        let path = Path::new(OsStr::from_bytes(b"/no/\xff\tx\\.png"));
         let record = super::info_record(path, None);
         assert!(record.starts_with(b"path\t/no/\xff\\tx\\\\.png\nfile_size\t\n"));
     }
@@ -4571,7 +4556,7 @@ mod tests {
         let (mut client, window) = std::os::unix::net::UnixStream::pair().unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
         let ctx = eframe::egui::Context::default();
-        crate::support::threads::spawn_in_a_test(move || serve_alone(window, &tx, &ctx));
+        threads::spawn_in_a_test(move || serve_alone(window, &tx, &ctx));
         writeln!(client, "info /a.png\0/b.png").unwrap();
         client.shutdown(std::net::Shutdown::Write).unwrap();
         let (command, reply, _) = rx.recv().unwrap();
@@ -4598,7 +4583,7 @@ mod tests {
     #[test]
     fn info_is_answered_through_the_socket() {
         use std::io::{Read, Write};
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let other = dir.join("other");
         std::fs::create_dir_all(&other).unwrap();
         let mut png = Vec::new();
@@ -4619,7 +4604,7 @@ mod tests {
         let (mut client, window) = std::os::unix::net::UnixStream::pair().unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
         let window_ctx = ctx.clone();
-        crate::support::threads::spawn_in_a_test(move || serve_alone(window, &tx, &window_ctx));
+        threads::spawn_in_a_test(move || serve_alone(window, &tx, &window_ctx));
         let named = format!("{}\0{}", shown.display(), other.join("b.png").display());
         writeln!(client, "info").unwrap();
         writeln!(client, "info {named}").unwrap();
@@ -4650,9 +4635,7 @@ mod tests {
         app.list.set_files(Vec::new());
         let (reply, answer) = std::sync::mpsc::channel();
         app.handle_remote(&ctx, "info", Some(reply));
-        let answer = answer
-            .recv_timeout(std::time::Duration::from_secs(5))
-            .unwrap();
+        let answer = answer.recv_timeout(Duration::from_secs(5)).unwrap();
         assert!(super::not_done_reason(&answer).is_some(), "{answer:?}");
         let words = |s: &str| s.split(' ').map(String::from).collect::<Vec<_>>();
         assert!(super::is_known_command(&words("info")));
@@ -4687,7 +4670,7 @@ mod tests {
     /// to see, the test checks it too.
     #[test]
     fn the_window_takes_every_listed_command() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         std::fs::write(dir.join("a.png"), b"").unwrap();
         std::fs::write(dir.join("b.png"), b"").unwrap();
         let (mut app, ctx) = app_on(&dir);
@@ -4725,7 +4708,7 @@ mod tests {
                 let answer = (0..1000)
                     .find_map(|_| {
                         app.poll_background(&ctx);
-                        let wait = std::time::Duration::from_millis(10);
+                        let wait = Duration::from_millis(10);
                         answer.recv_timeout(wait).ok()
                     })
                     .unwrap();

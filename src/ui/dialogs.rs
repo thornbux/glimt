@@ -1645,16 +1645,23 @@ fn run_chooser(
 
 #[cfg(test)]
 mod tests {
+    use crate::files::file_ops;
+    use crate::model::collections;
+    use crate::support::lang;
     use crate::support::test_support::app_on;
+    use crate::support::test_support::{SimulatedShare, broken, open_now, temp_dir};
     use eframe::egui;
+    use std::fs;
+    use std::process;
+    use std::time::Duration;
 
     /// Risk: an image the search hides goes into the list, or the rows' order is lost.
     #[test]
     fn save_list_as_saves_the_rows_shown_in_their_order() {
         use super::Pick;
         use crate::support::test_support::run_background_until;
-        let dir = crate::support::test_support::temp_dir();
-        std::fs::create_dir_all(dir.join("lists")).unwrap();
+        let dir = temp_dir();
+        fs::create_dir_all(dir.join("lists")).unwrap();
         for name in ["a.png", "b.png", "c.png"] {
             image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
         }
@@ -1670,12 +1677,12 @@ mod tests {
         };
         assert_eq!(paths, [dir.join("c.png"), dir.join("a.png")]);
         let file = dir.join("lists/shown.txt");
-        let list = crate::model::collections::PickedListName::picked(file.clone(), None);
+        let list = collections::PickedListName::picked(file.clone(), None);
         let list = list.unwrap();
         app.save_list(&ctx, paths.clone(), list);
         assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
-        assert_eq!(crate::model::collections::load(&file).unwrap(), paths);
-        let text = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(collections::load(&file).unwrap(), paths);
+        let text = fs::read_to_string(&file).unwrap();
         // Outside the list's folder, so written absolute.
         let (c, a) = (paths[0].to_str().unwrap(), paths[1].to_str().unwrap());
         assert!(text.ends_with(&format!("\n{c}\n{a}\n")), "{text}");
@@ -1687,18 +1694,18 @@ mod tests {
     fn a_list_is_saved_only_at_a_name_that_is_a_list() {
         use super::Pick;
         use crate::support::test_support::run_background_until;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         image::RgbImage::new(2, 2).save(dir.join("a.png")).unwrap();
-        std::fs::write(dir.join("c.gqv"), "#GQview collection\n").unwrap();
+        fs::write(dir.join("c.gqv"), "#GQview collection\n").unwrap();
         let (mut app, ctx) = app_on(&dir);
-        let refused = crate::support::lang::tr("Not saved: a list's name must end in .txt or .m3u");
+        let refused = lang::tr("Not saved: a list's name must end in .txt or .m3u");
         for is_names_left in [false, true] {
             for name in ["a.png", "c.gqv", "list"] {
                 let pick = match is_names_left {
                     false => Pick::SaveList(vec![dir.join("a.png")]),
                     true => Pick::SaveNamesLeft("a.png → b.png\n".into()),
                 };
-                let before = std::fs::read(dir.join(name)).ok();
+                let before = fs::read(dir.join(name)).ok();
                 app.notice.clear();
                 // As the chooser answers when the user let it replace the file there.
                 let at_pick = crate::files::file_io::fingerprint(&dir.join(name));
@@ -1708,7 +1715,7 @@ mod tests {
                 app.dialogs.picked_path = crate::support::threads::Receiving::of(rx);
                 app.receive_picked(&ctx);
                 assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
-                assert_eq!(std::fs::read(dir.join(name)).ok(), before, "{name}");
+                assert_eq!(fs::read(dir.join(name)).ok(), before, "{name}");
                 assert_eq!(app.notice.text(), Some(refused.as_str()), "{name}");
             }
         }
@@ -1719,16 +1726,14 @@ mod tests {
     fn save_list_as_waits_until_the_folder_is_read() {
         use super::Pick;
         use crate::support::test_support::{app_on, run_background_until};
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         image::RgbImage::new(2, 2).save(dir.join("a.png")).unwrap();
         let (mut app, ctx) = app_on(&dir);
         app.visit(&ctx, dir.clone());
         assert!(app.folder.is_listing());
         app.run(&ctx, crate::ui::actions::Action::SaveListAs);
         assert!(app.dialogs.file_dialog.is_none());
-        let wait = crate::support::lang::tr(
-            "The folder is still being read: save the list when it is whole",
-        );
+        let wait = lang::tr("The folder is still being read: save the list when it is whole");
         assert_eq!(app.notice.text(), Some(wait.as_str()));
         assert!(run_background_until(&mut app, &ctx, |app| !app
             .folder
@@ -1764,7 +1769,7 @@ mod tests {
     /// Each folder taken from a damaged answer is a full path.
     #[test]
     fn survives_broken_folder_answers() {
-        for bytes in crate::support::test_support::broken(b"/x/trip\netc\n//\n/y\n//\n/") {
+        for bytes in broken(b"/x/trip\netc\n//\n/y\n//\n/") {
             for folder in super::picked_folders(&bytes).unwrap_or_default() {
                 assert!(folder.is_absolute());
             }
@@ -1777,10 +1782,10 @@ mod tests {
     fn a_refused_repair_is_asked_about_again_with_a_way_out() {
         use crate::files::journal;
         use crate::support::test_support::run_background_until;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (plans, p) = (dir.join("plans"), |n: &str| dir.join(n));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(p("a.txt"), "a").unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(p("a.txt"), "a").unwrap();
         let moves = vec![(p("a.txt"), p("b.txt"))];
         let mut plan = journal::start_journal(&plans, &moves).unwrap();
         journal::rename_step(
@@ -1792,7 +1797,7 @@ mod tests {
         plan.count_rename_done().unwrap();
         plan.keep_on_disk();
         // Another program changes the photo after "Later".
-        std::fs::write(p("b.txt"), "a, edited").unwrap();
+        fs::write(p("b.txt"), "a, edited").unwrap();
         let (mut app, ctx) = app_on(&dir);
         let found = journal::cut_short_plans(&plans);
         app.file_operations
@@ -1805,12 +1810,12 @@ mod tests {
         assert!(!is_kept);
         assert_eq!(app.file_operations.cut_short().len(), 1);
         let list = list.to_owned();
-        let left = crate::model::collections::PickedListName::picked(p("left.txt"), None);
+        let left = collections::PickedListName::picked(p("left.txt"), None);
         let left = left.unwrap();
         let save = super::CutShortWork::SaveList(list.clone(), left);
         app.work_on_cut_short(&ctx, save);
         assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
-        assert_eq!(std::fs::read_to_string(p("left.txt")).unwrap(), list);
+        assert_eq!(fs::read_to_string(p("left.txt")).unwrap(), list);
         assert_eq!(
             app.file_operations.names_left().map(|(_, kept)| kept),
             Some(true)
@@ -1819,7 +1824,7 @@ mod tests {
         assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
         assert!(app.file_operations.cut_short().is_empty());
         assert!(journal::cut_short_plans(&plans).is_empty());
-        assert_eq!(std::fs::read_to_string(p("b.txt")).unwrap(), "a, edited");
+        assert_eq!(fs::read_to_string(p("b.txt")).unwrap(), "a, edited");
         assert!(!p("a.txt").exists());
     }
 
@@ -1841,10 +1846,10 @@ mod tests {
             (false, Some((0, 4)), 4, 0, 2),
             (true, None, 5, 2, 5),
         ] {
-            let dir = crate::support::test_support::temp_dir();
+            let dir = temp_dir();
             let (plans, p) = (dir.join("plans"), |n: &str| dir.join(n));
-            std::fs::create_dir_all(&dir).unwrap();
-            std::fs::write(p("a.png"), "a").unwrap();
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(p("a.png"), "a").unwrap();
             let (mut app, ctx) = app_on(&dir);
             let rate = |app: &mut crate::App, n: &str, stars: u8| {
                 let file = crate::support::test_support::unlisted(&[p(n)]);
@@ -1891,11 +1896,11 @@ mod tests {
         use crate::files::file_io::write_later_in_user_folders;
         use crate::files::journal;
         use crate::support::test_support::run_background_until;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (plans, p) = (dir.join("plans"), |n: &str| dir.join(n));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(p("a.png"), "a").unwrap();
-        std::fs::write(p("b.png"), "b").unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(p("a.png"), "a").unwrap();
+        fs::write(p("b.png"), "b").unwrap();
         let moves = vec![
             (p("a.png"), p("a.hidden")),
             (p("b.png"), p("b.hidden")),
@@ -1939,15 +1944,15 @@ mod tests {
         let at_the_kill = dir.join("plan-at-the-kill");
         let (from_plan, to_copy) = (plan_path.clone(), at_the_kill.clone());
         write_later_in_user_folders(move || {
-            std::fs::copy(from_plan, to_copy).unwrap();
+            fs::copy(from_plan, to_copy).unwrap();
         });
         release.send(()).unwrap();
         let is_followed = |app: &crate::App| !app.working() && !plan_path.exists();
         assert!(run_background_until(&mut app, &ctx, is_followed));
-        std::fs::rename(&at_the_kill, &plan_path).unwrap();
+        fs::rename(&at_the_kill, &plan_path).unwrap();
         let found = journal::renames_done_in(&plans);
         assert_eq!(found.len(), 1, "the Finish's plan");
-        let report = crate::files::file_ops::OperationReport {
+        let report = file_ops::OperationReport {
             renames_done: found,
             ..Default::default()
         };
@@ -1964,18 +1969,18 @@ mod tests {
         use crate::files::file_io::PickedFiles;
         use crate::support::test_support::run_background_until;
         use crate::support::threads::lock_even_if_poisoned;
-        let dir = crate::support::test_support::temp_dir();
-        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        let dir = temp_dir();
+        fs::create_dir_all(dir.join("sub")).unwrap();
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
         for path in [&a, &b] {
             image::RgbImage::new(2, 2).save(path).unwrap();
         }
         let (mut app, ctx) = app_on(&dir);
         *lock_even_if_poisoned(&CHOOSER_PICKS) = Some(dir.join("sub"));
-        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        let share = SimulatedShare::over(&dir);
         share.stalls_the_pick_of(&a);
-        let picked = PickedFiles::new(vec![a.clone(), b.clone()])
-            .given_up_after(std::time::Duration::from_millis(200));
+        let picked =
+            PickedFiles::new(vec![a.clone(), b.clone()]).given_up_after(Duration::from_millis(200));
         app.pick(&ctx, Pick::MoveTo(picked));
         let answered =
             run_background_until(&mut app, &ctx, |app| app.dialogs.file_dialog.is_none());
@@ -1997,7 +2002,7 @@ mod tests {
     /// And not with the English reason that `--remote name` prints. The name is kept as it was.
     #[test]
     fn a_window_name_refused_is_told_in_the_users_language() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, ctx) = app_on(&dir);
         app.name_window(&ctx, "4242");
         let told = "Could not name this window: a name holds letters, digits, - and _, \
@@ -2011,7 +2016,7 @@ mod tests {
     #[test]
     fn opening_many_files_in_their_default_applications_asks_first() {
         use crate::ui::actions::Action;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         for i in 0..6 {
             image::RgbImage::new(2, 2)
                 .save(dir.join(format!("{i}.png")))
@@ -2046,7 +2051,7 @@ mod tests {
     fn a_new_name_that_would_be_hidden_is_refused() {
         use super::Prompt;
         use crate::ui::actions::Action;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         for name in ["a.png", "b.png"] {
             image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
         }
@@ -2072,7 +2077,7 @@ mod tests {
     fn rename_many_warns_of_what_fat_refuses() {
         use crate::files::new_names::test_mount;
         use std::ffi::OsStr;
-        let d = crate::support::test_support::temp_dir();
+        let d = temp_dir();
         image::RgbImage::new(2, 2).save(d.join("a.png")).unwrap();
         let (mut app, ctx) = app_on(&d);
         let listed = |a: &crate::App| !a.list.files().is_empty();
@@ -2085,7 +2090,7 @@ mod tests {
                 app.dialogs.receive_fat_file_system_type();
                 let done = app.dialogs.fat_file_system_answer.is_none();
                 if !done {
-                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    std::thread::sleep(Duration::from_millis(20));
                 }
                 done
             })
@@ -2111,7 +2116,7 @@ mod tests {
     /// Nor does the repeat of an Enter held down since then.
     #[test]
     fn an_enter_as_the_trash_refused_question_opens_does_not_delete() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, ctx) = app_on(&dir);
         // Only whether the dialog answers is tested here: what it then deletes is file_ops.rs's
         // `asks_to_delete_for_good_what_the_trash_refused_on_a_network_mount`.
@@ -2161,7 +2166,7 @@ mod tests {
     /// Risk: the dialog also reads the Enter from the whole input, and deletes the file for good.
     #[test]
     fn enter_on_a_focused_cancel_deletes_nothing() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         image::RgbImage::new(2, 2).save(dir.join("a.png")).unwrap();
         let (mut app, ctx) = app_on(&dir);
         let listed = |a: &crate::App| !a.list.files().is_empty();
@@ -2225,7 +2230,7 @@ mod tests {
     /// Risk: the window under it (Check Images, a crop, the pan view) closes too.
     #[test]
     fn esc_in_a_text_field_only_leaves_it() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (app, ctx) = app_on(&dir);
         let field = egui::Id::unique("a text field");
         let esc = |focus: bool| {
@@ -2258,7 +2263,7 @@ mod tests {
     /// It stays for the user's own shortcut.
     #[test]
     fn enter_with_ctrl_or_alt_is_no_answer() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (app, ctx) = app_on(&dir);
         let enter = |modifiers: egui::Modifiers| {
             let event = |pressed| egui::Event::Key {
@@ -2290,13 +2295,13 @@ mod tests {
     #[test]
     fn an_unchanged_name_renames_nothing() {
         use std::os::unix::ffi::OsStrExt;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let latin1 = std::ffi::OsStr::from_bytes(b"caf\xe9.png");
         for name in [latin1, " holiday.png".as_ref()] {
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(dir.join("trip ")).unwrap();
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(dir.join("trip ")).unwrap();
             image::RgbImage::new(2, 2).save(dir.join("a.png")).unwrap();
-            std::fs::rename(dir.join("a.png"), dir.join(name)).unwrap();
+            fs::rename(dir.join("a.png"), dir.join(name)).unwrap();
             let (mut app, ctx) = app_on(&dir);
             let listed = |a: &crate::App| !a.list.files().is_empty();
             assert!(crate::support::test_support::run_background_until(
@@ -2324,7 +2329,7 @@ mod tests {
     /// Through set_selection, so that what follows a selection happens too.
     #[test]
     fn new_collection_selects_what_it_asked_about() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, ctx) = app_on(&dir);
         app.list
             .set_files(["a.png", "b.png", "c.png"].map(Into::into).to_vec());
@@ -2332,7 +2337,7 @@ mod tests {
         app.run(&ctx, crate::ui::actions::Action::NewCollection);
         app.list.set_range_end(Some(2));
         // A name of its own, so a run never finds the collection of the run before.
-        let name = format!("trip-{}", std::process::id());
+        let name = format!("trip-{}", process::id());
         app.act_on_prompt_answer(&ctx, super::Prompt::NewCollection, &name);
         assert_eq!(
             app.list.selected().iter().copied().collect::<Vec<_>>(),
@@ -2346,15 +2351,14 @@ mod tests {
         let other = format!("{name}-hidden");
         app.notice.clear();
         app.act_on_prompt_answer(&ctx, super::Prompt::NewCollection, &other);
-        let hides =
-            crate::support::lang::tr("The search hides files this would act on: clear it first");
+        let hides = lang::tr("The search hides files this would act on: clear it first");
         assert_eq!(app.notice.text(), Some(hides.as_str()));
         assert_eq!(app.list.selected_with_hidden(), [0, 1].into());
-        let dir_of = crate::model::collections::collections_dir().unwrap();
+        let dir_of = collections::collections_dir().unwrap();
         assert!(!dir_of.join(format!("{other}.gqv")).exists());
         app.list.set_matches(None);
         // Written in the background, and removed once it is.
-        let file = crate::model::collections::collections_dir()
+        let file = collections::collections_dir()
             .unwrap()
             .join(format!("{name}.gqv"));
         let written = |a: &crate::App| !a.working_besides_image();
@@ -2372,19 +2376,19 @@ mod tests {
             name = crate::support::format::escaped_name(&name)
         );
         assert_eq!(app.notice.text(), Some(taken.as_str()));
-        std::fs::remove_file(&file).unwrap();
+        fs::remove_file(&file).unwrap();
     }
 
     /// Also after the selection changed while it was open.
     #[test]
     fn the_delete_dialog_names_the_files_it_asked_about() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, ctx) = app_on(&dir);
         app.list
             .set_files(["a.png", "b.png", "c.png"].map(Into::into).to_vec());
         app.list.select([0].into());
         app.config.confirm_trash = true;
-        app.request_delete(&ctx, crate::files::file_ops::Removal::Trash);
+        app.request_delete(&ctx, file_ops::Removal::Trash);
         app.list.select([1, 2].into());
         assert_eq!(app.delete_dialog_subject(), "\"a.png\"");
         assert_eq!(
@@ -2396,16 +2400,16 @@ mod tests {
     /// Also in a collection, whose folder is not the image's.
     #[test]
     fn a_frame_is_saved_beside_its_image() {
-        let d = crate::support::test_support::temp_dir();
+        let d = temp_dir();
         let images = d.join("images");
-        std::fs::create_dir_all(&images).unwrap();
+        fs::create_dir_all(&images).unwrap();
         let image = images.join("a.png");
         image::RgbImage::new(4, 4).save(&image).unwrap();
         let list = d.join("trip.gqv");
         let entry = format!("#GQview collection\n\"{}\"\n#end\n", image.display());
-        std::fs::write(&list, entry).unwrap();
+        fs::write(&list, entry).unwrap();
         let (mut app, ctx) = app_on(&d);
-        crate::support::test_support::open_now(&mut app, &ctx, list);
+        open_now(&mut app, &ctx, list);
         let how = app.shown_copy();
         let start = app.dialog_start(&super::Pick::SaveFrame(image.clone(), 2, how));
         assert_eq!(start, images.join("a-frame-3.png"));
@@ -2443,7 +2447,7 @@ mod tests {
     #[test]
     fn a_key_after_the_focused_widget_is_gone_runs() {
         use crate::ui::actions::Action;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, ctx) = app_on(&dir);
         let field = egui::Id::unique("a field that is drawn once");
         frame(&mut app, &ctx, None, |_, ctx| {
@@ -2463,7 +2467,7 @@ mod tests {
     #[test]
     fn the_key_after_esc_closed_a_prompt_runs() {
         use crate::ui::actions::Action;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         image::RgbImage::new(2, 2).save(dir.join("a.png")).unwrap();
         let (mut app, ctx) = app_on(&dir);
         let listed = |a: &crate::App| !a.list.files().is_empty();
@@ -2486,13 +2490,13 @@ mod tests {
     /// Risk: a close does not wait for the theme.
     #[test]
     fn a_theme_not_saved_is_a_failed_write() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, ctx) = app_on(&dir);
-        let name = format!("glimt-test-saved-theme-{}", std::process::id());
+        let name = format!("glimt-test-saved-theme-{}", process::id());
         let themes = crate::ui::theme::own_themes_dir().unwrap();
-        std::fs::create_dir_all(&themes).unwrap();
+        fs::create_dir_all(&themes).unwrap();
         let file = themes.join(format!("{name}.theme"));
-        std::fs::write(&file, "hand-edited").unwrap();
+        fs::write(&file, "hand-edited").unwrap();
         let _ = crate::files::file_io::take_saves_failed();
         app.save_theme(&ctx, &name);
         crate::files::file_io::wait_for_queued_writes();
@@ -2501,13 +2505,13 @@ mod tests {
             failed.iter().any(|e| e.contains("exists already")),
             "{failed:?}"
         );
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), "hand-edited");
-        std::fs::remove_file(file).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "hand-edited");
+        fs::remove_file(file).unwrap();
     }
 
     #[test]
     fn leaving_names_another_window_put_right_says_nothing_was_changed() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (app, _ctx) = crate::support::test_support::app_on(&dir);
         // The plan is gone: another window took it.
         let moves = vec![(dir.join("a.jpg"), dir.join("b.jpg"))];
@@ -2535,17 +2539,17 @@ mod tests {
     fn leaving_names_of_a_plan_open_elsewhere_is_told_as_not_done() {
         use crate::files::job_log::{LogRead, Record, read_job_log_without_lock};
         use crate::files::journal;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let plans = dir.join("plans");
-        std::fs::create_dir_all(&dir).unwrap();
+        fs::create_dir_all(&dir).unwrap();
         let (app, _ctx) = crate::support::test_support::app_on(&dir);
-        std::fs::write(dir.join("a.jpg"), "a").unwrap();
+        fs::write(dir.join("a.jpg"), "a").unwrap();
         let moves = vec![(dir.join("a.jpg"), dir.join("b.jpg"))];
         let started = journal::start_journal(&plans, &moves).unwrap();
         let plan = started.path().clone();
         started.keep_on_disk();
         let held = vec![journal::CutShort::in_a_test(&plan, &moves, Some(0))];
-        let other = std::fs::File::open(&plan).unwrap();
+        let other = fs::File::open(&plan).unwrap();
         other.lock().unwrap();
         let told = super::leave_names_as_they_are(
             (held, String::new()),
@@ -2574,11 +2578,11 @@ mod tests {
     fn leaving_names_whose_stick_is_not_mounted_asks_again() {
         use crate::files::journal;
         use crate::support::test_support::run_background_until;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (stick, plans) = (dir.join("stick"), dir.join("plans"));
-        std::fs::create_dir_all(&stick).unwrap();
+        fs::create_dir_all(&stick).unwrap();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
-        std::fs::write(stick.join("a.jpg"), "a").unwrap();
+        fs::write(stick.join("a.jpg"), "a").unwrap();
         let moves = vec![(stick.join("a.jpg"), stick.join("c.jpg"))];
         let mut plan = journal::start_journal(&plans, &moves).unwrap();
         journal::rename_step(
@@ -2622,24 +2626,24 @@ mod tests {
     #[test]
     fn leaving_names_tells_a_plan_held_elsewhere_beside_one_asked_again() {
         use crate::files::journal;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (stick, plans) = (dir.join("stick"), dir.join("plans"));
-        std::fs::create_dir_all(&stick).unwrap();
+        fs::create_dir_all(&stick).unwrap();
         let (app, _ctx) = crate::support::test_support::app_on(&dir);
         // A plan that another window has open.
-        std::fs::write(dir.join("a.jpg"), "a").unwrap();
+        fs::write(dir.join("a.jpg"), "a").unwrap();
         let held_moves = vec![(dir.join("a.jpg"), dir.join("b.jpg"))];
         let started = journal::start_journal(&plans, &held_moves).unwrap();
         let held = started.path().clone();
         started.keep_on_disk();
         // A second one, of another photo.
-        std::fs::write(dir.join("e.jpg"), "e").unwrap();
+        fs::write(dir.join("e.jpg"), "e").unwrap();
         let held_moves_2 = vec![(dir.join("e.jpg"), dir.join("f.jpg"))];
         let started = journal::start_journal(&plans, &held_moves_2).unwrap();
         let held_2 = started.path().clone();
         started.keep_on_disk();
         // A plan whose stick is not mounted.
-        std::fs::write(stick.join("c.jpg"), "c").unwrap();
+        fs::write(stick.join("c.jpg"), "c").unwrap();
         let moves = vec![(stick.join("c.jpg"), stick.join("d.jpg"))];
         let mut plan = journal::start_journal(&plans, &moves).unwrap();
         journal::rename_step(
@@ -2651,9 +2655,9 @@ mod tests {
         plan.count_rename_done().unwrap();
         let path = plan.path().clone();
         plan.keep_on_disk();
-        let other = std::fs::File::open(&held).unwrap();
+        let other = fs::File::open(&held).unwrap();
         other.lock().unwrap();
-        let other_2 = std::fs::File::open(&held_2).unwrap();
+        let other_2 = fs::File::open(&held_2).unwrap();
         other_2.lock().unwrap();
         journal::ON_ANOTHER_DEVICE.with_borrow_mut(|folders| folders.push(stick.clone()));
         let told = super::leave_names_as_they_are(

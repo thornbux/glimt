@@ -641,6 +641,9 @@ fn digit_of_reason(why: DecodeFailure) -> u8 {
 
 #[cfg(test)]
 mod tests {
+    use crate::files::external;
+    use crate::support::test_support::{broken, temp_dir};
+    use std::fs;
     use std::time::{Duration, Instant};
 
     /// Not a test of its own. The tests' `load` starts the test binary as its drawing child, which
@@ -658,7 +661,7 @@ mod tests {
     /// groups is still drawn.
     #[test]
     fn refuses_an_svg_that_takes_too_much_memory_or_time() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let svg = |body: &str| {
             format!(
                 "<svg xmlns=\"http://www.w3.org/2000/svg\" \
@@ -684,7 +687,7 @@ mod tests {
         let limit = Duration::from_secs(5);
         for (name, text) in [("nested.svg", nested), ("repeated.svg", repeated)] {
             let file = dir.join(name);
-            std::fs::write(&file, text).unwrap();
+            fs::write(&file, text).unwrap();
             let started = Instant::now();
             let why = super::draw_in_child(&file, Some([1920, 1080]), limit).unwrap_err();
             let ended = why.cause == "SVG needs too much memory to draw"
@@ -707,7 +710,7 @@ mod tests {
         let (out, errors, ended) = ran;
         assert_ne!(
             ended,
-            crate::files::external::Ended::TimedOut,
+            external::Ended::TimedOut,
             "the child's own limit of processor time did not end it in {hang:?}"
         );
         assert!(errors.contains(super::OUT_OF_TIME_MARK), "{errors}");
@@ -718,7 +721,7 @@ mod tests {
         let few = svg("<g opacity=\"0.5\"><g opacity=\"0.5\">\
                        <rect width=\"100\" height=\"100\" fill=\"red\"/></g></g>");
         let file = dir.join("few.svg");
-        std::fs::write(&file, few).unwrap();
+        fs::write(&file, few).unwrap();
         let (img, own) = super::draw_in_child(&file, Some([50, 50]), limit).unwrap();
         assert_eq!(
             (img.width(), img.height(), own),
@@ -734,7 +737,7 @@ mod tests {
     /// paths that clip each other ended it with a stack overflow (resvg #1194).
     #[test]
     fn draws_an_svg_whose_references_loop() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let svg = |body: &str| {
             format!(
                 "<svg xmlns=\"http://www.w3.org/2000/svg\" \
@@ -764,7 +767,7 @@ mod tests {
         let limit = Duration::from_secs(5);
         for (name, text) in [("gradients.svg", gradients), ("clips.svg", clips)] {
             let file = dir.join(name);
-            std::fs::write(&file, text).unwrap();
+            fs::write(&file, text).unwrap();
             if let Err(why) = super::draw_in_child(&file, Some([100, 100]), limit) {
                 panic!("{name}: {why}");
             }
@@ -775,7 +778,7 @@ mod tests {
     /// asks for. At 8192 pixels a clip group needs some 830 MB.
     #[test]
     fn draws_a_clipped_svg_at_the_largest_size() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let svg = |w: u32, h: u32| {
             format!(
                 "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{h}\">\
@@ -786,16 +789,16 @@ mod tests {
                 h / 2
             )
         };
-        let limit = crate::files::external::PROGRAM_TIME_LIMIT;
+        let limit = external::PROGRAM_TIME_LIMIT;
         let file = dir.join("icon.svg");
-        std::fs::write(&file, svg(100, 100)).unwrap();
+        fs::write(&file, svg(100, 100)).unwrap();
         let (img, _) =
             super::draw_in_child_outside_budget(&file, Some([16384, 16384]), limit, &[]).unwrap();
         assert_eq!((img.width(), img.height()), (8192, 8192));
         drop(img);
         // A poster as Save As draws it, at its own size.
         let file = dir.join("poster.svg");
-        std::fs::write(&file, svg(8000, 6000)).unwrap();
+        fs::write(&file, svg(8000, 6000)).unwrap();
         let (img, _) = super::draw_in_child_outside_budget(&file, None, limit, &[]).unwrap();
         assert_eq!((img.width(), img.height()), (8000, 6000));
     }
@@ -804,7 +807,7 @@ mod tests {
     /// photo takes while it is decoded, and the SVG is not shown.
     #[test]
     fn draws_an_svg_that_links_a_photo() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         // Noise in the lower four bits, so the PNG is some 40 MB, under the 64 MB a linked file may
         // have, as a photo's is.
         let noise: Vec<u8> = (0..6000 * 4000 * 3u32)
@@ -815,11 +818,11 @@ mod tests {
             .unwrap()
             .save(&photo)
             .unwrap();
-        assert!(std::fs::metadata(&photo).unwrap().len() < 64 << 20);
+        assert!(fs::metadata(&photo).unwrap().len() < 64 << 20);
         let file = dir.join("poster.svg");
         let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"600\" height=\"400\">\
                    <image href=\"photo.png\" width=\"600\" height=\"400\"/></svg>";
-        std::fs::write(&file, svg).unwrap();
+        fs::write(&file, svg).unwrap();
         for max in [[256, 256], [1920, 1080]] {
             let (img, _) = super::load(&file, Some(max)).unwrap();
             let [r, _, _, a] = img.to_rgba8().get_pixel(100, 100).0;
@@ -831,12 +834,12 @@ mod tests {
     /// Inter's face on the list it draws in Inter.
     #[test]
     fn a_drawing_child_takes_its_fonts_from_the_parent() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("text.svg");
         let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\">\
                    <text x=\"0\" y=\"90\" font-family=\"Inter\" font-size=\"90\">WW</text></svg>";
-        std::fs::write(&file, svg).unwrap();
-        let limit = crate::files::external::PROGRAM_TIME_LIMIT;
+        fs::write(&file, svg).unwrap();
+        let limit = external::PROGRAM_TIME_LIMIT;
         let inked = |fonts: &'static [u8]| {
             let (img, _) =
                 super::draw_in_child_outside_budget(&file, Some([200, 100]), limit, fonts).unwrap();
@@ -857,7 +860,7 @@ mod tests {
     #[test]
     fn survives_broken_font_lists() {
         let list = b"0\t400\t0\t5\t0\tInter-Regular\t/usr/share/fonts/Inter.ttf\tInter\tInter UI\n";
-        for broken in crate::support::test_support::broken(list) {
+        for broken in broken(list) {
             let _ = super::fonts_from_list(&broken);
         }
     }
@@ -913,9 +916,9 @@ mod tests {
         // A file gzipped twice is refused, not handed to usvg's own unpacking.
         let mut twice = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
         twice.write_all(&packed).unwrap();
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("file.svgz");
-        std::fs::write(&file, twice.finish().unwrap()).unwrap();
+        fs::write(&file, twice.finish().unwrap()).unwrap();
         assert_eq!(
             super::load(&file, None).err().map(|e| e.cause).as_deref(),
             Some("SVG gzipped twice")
@@ -926,7 +929,7 @@ mod tests {
     /// without them, at once.
     #[test]
     fn svg_pictures_have_limits() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         // A PNG header claims 100,000 × 100,000. Its CRC is right, so readers believe it.
         let mut ihdr = b"IHDR".to_vec();
         ihdr.extend(100_000u32.to_be_bytes());
@@ -936,9 +939,9 @@ mod tests {
         let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\x0d".to_vec();
         png.extend(&ihdr);
         png.extend(crc.to_be_bytes());
-        std::fs::write(dir.join("huge.png"), &png).unwrap();
+        fs::write(dir.join("huge.png"), &png).unwrap();
         let svg = dir.join("a.svg");
-        std::fs::write(
+        fs::write(
             &svg,
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">
                  <image href="/dev/zero" width="10" height="10"/>
@@ -969,14 +972,14 @@ mod tests {
             .filter(|_| (resolver.resolve_string)("big.png", &opts).is_some())
             .count();
         // As many are taken as fit in both budgets, `LINKED_BYTES` read and 1 GB decoded.
-        let size = std::fs::metadata(dir.join("big.png")).unwrap().len();
+        let size = fs::metadata(dir.join("big.png")).unwrap().len();
         let both = ((1u64 << 30) / (1024 * 1024 * 4)).min(super::LINKED_BYTES / size);
         assert_eq!(taken as u64, both);
         // A JPEG and an SVG linked by file are still drawn, told by their bytes from what was read
         // and checked, whatever their names say.
         let fresh = super::svg_images();
         image::RgbImage::new(4, 4).save(dir.join("p.jpg")).unwrap();
-        std::fs::copy(dir.join("p.jpg"), dir.join("p.dat")).unwrap();
+        fs::copy(dir.join("p.jpg"), dir.join("p.dat")).unwrap();
         let sub = "<svg xmlns='http://www.w3.org/2000/svg' width='4' height='4'/>";
         crate::files::file_io::create_file(&dir.join("sub.svg"), sub).unwrap();
         let kind = |href| (fresh.resolve_string)(href, &opts);
@@ -994,8 +997,8 @@ mod tests {
         ));
         // A picture outside the SVG's folder is not taken, by its whole path or through "..",
         // though the same file is taken from inside the folder.
-        std::fs::create_dir_all(dir.join("in")).unwrap();
-        std::fs::copy(dir.join("p.jpg"), dir.join("in/q.jpg")).unwrap();
+        fs::create_dir_all(dir.join("in")).unwrap();
+        fs::copy(dir.join("p.jpg"), dir.join("in/q.jpg")).unwrap();
         let inner = resvg::usvg::Options {
             resources_dir: Some(dir.join("in")),
             ..resvg::usvg::Options::default()
@@ -1011,8 +1014,8 @@ mod tests {
         std::os::unix::fs::symlink(&dir, dir.join("in/out")).unwrap();
         std::os::unix::fs::symlink(dir.join("p.jpg"), dir.join("in/p.jpg")).unwrap();
         std::os::unix::fs::symlink(dir.join("in/q.jpg"), dir.join("in/r.jpg")).unwrap();
-        std::fs::create_dir_all(dir.join("in/real")).unwrap();
-        std::fs::copy(dir.join("p.jpg"), dir.join("in/real/s.jpg")).unwrap();
+        fs::create_dir_all(dir.join("in/real")).unwrap();
+        fs::copy(dir.join("p.jpg"), dir.join("in/real/s.jpg")).unwrap();
         std::os::unix::fs::symlink(dir.join("in/real"), dir.join("in/linked")).unwrap();
         assert!(!from_inner("out/p.jpg") && !from_inner("p.jpg"));
         assert!(!from_inner("r.jpg") && !from_inner("linked/s.jpg"));
@@ -1022,10 +1025,10 @@ mod tests {
     /// Before usvg expands them. One with a few short entities, as Illustrator writes, is drawn.
     #[test]
     fn refuses_an_svg_of_growing_entities() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let bomb = svg_bomb();
         let file = dir.join("bomb.svg");
-        std::fs::write(&file, &bomb).unwrap();
+        fs::write(&file, &bomb).unwrap();
         // The check refuses it, before usvg does. It is not refused by usvg after expanding it, nor
         // by a timing that a busy machine running every test at once can miss.
         let why = super::load(&file, None).err().unwrap();
@@ -1034,7 +1037,7 @@ mod tests {
         let fine = "<?xml version=\"1.0\"?><!DOCTYPE svg [<!ENTITY ns \"http://www.w3.org/2000/svg\">]>\
                     <svg xmlns=\"&ns;\" width=\"10\" height=\"10\"><desc>a &amp; b</desc></svg>";
         let file = dir.join("fine.svg");
-        std::fs::write(&file, fine).unwrap();
+        fs::write(&file, fine).unwrap();
         assert!(super::load(&file, None).is_ok());
         // A quote hidden in a comment, a processing instruction or an attribute default before the
         // long entity does not stop it from being measured.
@@ -1066,7 +1069,7 @@ mod tests {
 
     #[test]
     fn survives_broken_svg_entities() {
-        for broken in crate::support::test_support::broken(&svg_bomb().as_bytes()[..400]) {
+        for broken in broken(&svg_bomb().as_bytes()[..400]) {
             let _ = super::entities_too_large(&broken);
         }
     }
@@ -1102,11 +1105,11 @@ mod tests {
     /// stays red.
     #[test]
     fn draws_a_huge_svg_at_the_size_shown() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("huge.svg");
         let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100000\" height=\"50000\">\
                    <rect width=\"100000\" height=\"50000\" fill=\"red\"/></svg>";
-        std::fs::write(&file, svg).unwrap();
+        fs::write(&file, svg).unwrap();
         let (frames, orig, _) = crate::images::decode::decode(&file, [64, 64], true, 0).unwrap();
         let [w, h] = frames[0].0.resolution();
         assert!(w <= 64 && h <= 33, "{w}×{h}");

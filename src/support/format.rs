@@ -528,6 +528,11 @@ pub(crate) fn escaped_file_name(path: &std::path::Path) -> ShownText {
 
 #[cfg(test)]
 mod tests {
+    use crate::files::config;
+    use crate::support::test_support::broken;
+    use std::io;
+    use std::path::Path;
+
     /// A library's error or a program's message. A text escaped once is not escaped again. Risk: a
     /// planted name inside an error's text breaks the failure's line.
     #[test]
@@ -535,9 +540,9 @@ mod tests {
         let planted = "a.jpg\nOnly the cached copy is removed.\u{202e}gpj";
         let shown = "a.jpg\\nOnly the cached copy is removed.\\u{202e}gpj";
         assert_eq!(super::ShownText::of_message(planted), shown);
-        let error = std::io::Error::other(planted);
+        let error = io::Error::other(planted);
         assert_eq!(super::ShownText::of_error(&error), shown);
-        let passed_on = std::io::Error::other(super::ShownText::of_error(&error));
+        let passed_on = io::Error::other(super::ShownText::of_error(&error));
         assert_eq!(super::ShownText::of_error(&passed_on), shown);
         assert_eq!(super::ShownText::of_message("C:\\photos"), "C:\\photos");
         // An error fills a placeholder escaped, as of_error shows it alone.
@@ -562,13 +567,13 @@ mod tests {
             super::escaped_name("Ferie/Bålet 2024.jpg"),
             "Ferie/Bålet 2024.jpg"
         );
-        let path = std::path::Path::new("/tmp/a\u{2066}b");
+        let path = Path::new("/tmp/a\u{2066}b");
         assert_eq!(super::escaped_name(path), "/tmp/a\\u{2066}b");
         // So the text "\n" in a name is no line break shown (#320).
         assert_eq!(super::escaped_name("a\\nb\n"), "a\\\\nb\\n");
         // A path's name alone, and the whole path when it ends in no name.
         assert_eq!(super::escaped_file_name(path), "a\\u{2066}b");
-        let up = std::path::Path::new("/tmp/..");
+        let up = Path::new("/tmp/..");
         assert_eq!(super::escaped_file_name(up), "/tmp/..");
     }
 
@@ -599,7 +604,7 @@ mod tests {
     #[test]
     fn survives_broken_templates() {
         let seed = b"%name% | %exif:DateTimeOriginal%\\n[%keywords%] %stars% %%";
-        for bytes in crate::support::test_support::broken(seed) {
+        for bytes in broken(seed) {
             super::fill_template(&String::from_utf8_lossy(&bytes), |_| "x".into());
         }
     }
@@ -666,7 +671,7 @@ mod tests {
             _ => super::ShownText::default(),
         };
         for template in [
-            crate::files::config::FULL_SCREEN_INFO_TEMPLATE,
+            config::FULL_SCREEN_INFO_TEMPLATE,
             "Scale 100% · %name% | %iso%",
             "50% %name% 20%",
             "%name%%iso%|%comment%\\n%keywords% 5%",
@@ -689,10 +694,7 @@ mod tests {
             _ => super::ShownText::default(),
         };
         let fill = |t| super::fill_template(t, value);
-        assert_eq!(
-            fill(crate::files::config::FULL_SCREEN_INFO_TEMPLATE),
-            "a.jpg\nISO 200"
-        );
+        assert_eq!(fill(config::FULL_SCREEN_INFO_TEMPLATE), "a.jpg\nISO 200");
         assert_eq!(
             fill("%taken%|x %name%|%comment%\\n%keywords%\\n50%"),
             "x a.jpg\n50%"

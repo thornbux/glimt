@@ -809,7 +809,17 @@ fn write_imported(path: &Path, (stars, keywords): &(u8, Vec<String>)) -> Result<
 
 #[cfg(test)]
 mod tests {
+    use crate::files::external;
+    use crate::model::collections;
+    use crate::support::test_support::{app_on, broken, run_background_until, temp_dir};
+    use crate::support::threads;
+    use eframe::egui;
+    use std::fs;
     use std::path::PathBuf;
+    use std::process;
+    use std::slice;
+    use std::thread;
+    use std::time::{Duration, Instant};
 
     /// As sqlite3 writes it: a root folder on a Mac, two images, a collection in a set, a smart
     /// collection, and keywords under Lightroom's nameless root.
@@ -880,9 +890,9 @@ mod tests {
     /// written beside them.
     #[test]
     fn plans_only_the_images_that_are_there() {
-        let dir = crate::support::test_support::temp_dir();
-        std::fs::write(dir.join("a.jpg"), b"").unwrap();
-        std::fs::write(dir.join("id_ed25519"), b"").unwrap();
+        let dir = temp_dir();
+        fs::write(dir.join("a.jpg"), b"").unwrap();
+        fs::write(dir.join("id_ed25519"), b"").unwrap();
         let rows = [
             format!("r\x1f1\x1f{}/\x1f\x1f", dir.display()),
             "i\x1f10\x1f1\x1fa.jpg\x1f4".to_owned(),
@@ -913,27 +923,27 @@ mod tests {
     /// a catalog of photos on a share.
     #[test]
     fn the_plan_is_made_in_the_background() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let a = dir.join("a.jpg");
-        std::fs::write(&a, b"").unwrap();
+        fs::write(&a, b"").unwrap();
         let rows = [
             format!("r\x1f1\x1f{}/\x1f\x1f", dir.display()),
             "i\x1f10\x1f1\x1fa.jpg\x1f4".to_owned(),
         ];
-        let (mut app, ctx) = crate::support::test_support::app_on(&dir);
+        let (mut app, ctx) = app_on(&dir);
         #[cfg(feature = "marks")]
         app.marks.rate(
-            &crate::support::test_support::unlisted(std::slice::from_ref(&a)),
+            &crate::support::test_support::unlisted(slice::from_ref(&a)),
             2,
         );
         let mut lr = super::import_dialog_for(super::parse(rows.join("\x1e").as_bytes()));
         lr.root_folders_now = vec![dir.display().to_string()];
         app.start_planning(&ctx, &mut lr);
         assert!(lr.plan.is_none() && lr.planning.is_some());
-        let took = std::time::Instant::now();
+        let took = Instant::now();
         while lr.plan.is_none() {
             assert!(took.elapsed().as_secs() < 5, "no plan came");
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            thread::sleep(Duration::from_millis(10));
             app.take_plan_of(&mut lr);
         }
         let plan = lr.plan.unwrap();
@@ -942,10 +952,10 @@ mod tests {
         lr.plan = None;
         app.start_planning(&ctx, &mut lr);
         lr.root_folders_now = vec![dir.join("other").display().to_string()];
-        let took = std::time::Instant::now();
+        let took = Instant::now();
         while lr.planning.is_some() {
             assert!(took.elapsed().as_secs() < 5, "no plan came");
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            thread::sleep(Duration::from_millis(10));
             app.take_plan_of(&mut lr);
         }
         assert!(lr.plan.is_none());
@@ -954,17 +964,17 @@ mod tests {
     /// A field changed since shows no ✓ until it has been looked at again.
     #[test]
     fn the_typed_folders_are_looked_at_in_the_background() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let rows = format!("r\x1f1\x1f{}/\x1f\x1f", dir.join("gone").display());
         let mut lr = super::import_dialog_for(super::parse(rows.as_bytes()));
         assert!(!lr.is_typed_folder_there(0));
         lr.root_folders_now = vec![dir.display().to_string()];
-        let ctx = eframe::egui::Context::default();
-        let took = std::time::Instant::now();
+        let ctx = egui::Context::default();
+        let took = Instant::now();
         while !lr.is_typed_folder_there(0) {
             assert!(took.elapsed().as_secs() < 5, "no answer came");
             lr.look_at_typed_folders(&ctx);
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            thread::sleep(Duration::from_millis(10));
         }
         lr.root_folders_now = vec![dir.join("gone").display().to_string()];
         assert!(!lr.is_typed_folder_there(0));
@@ -974,21 +984,21 @@ mod tests {
     /// dialog.
     #[test]
     fn a_look_that_hangs_is_replaced_by_the_next() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let rows = format!("r\x1f1\x1f{}/\x1f\x1f", dir.join("gone").display());
         let mut lr = super::import_dialog_for(super::parse(rows.as_bytes()));
         // On the share, never answered.
         let (_never_sent, hanging) = std::sync::mpsc::channel();
-        lr.typed_folders_answer = crate::support::threads::Receiving::of(hanging);
+        lr.typed_folders_answer = threads::Receiving::of(hanging);
         lr.root_folders_now = vec![dir.join("share").display().to_string()];
         lr.typed_folders_asked = lr.root_folders_now.clone();
         lr.root_folders_now = vec![dir.display().to_string()];
-        let ctx = eframe::egui::Context::default();
-        let took = std::time::Instant::now();
+        let ctx = egui::Context::default();
+        let took = Instant::now();
         while !lr.is_typed_folder_there(0) {
             assert!(took.elapsed().as_secs() < 5, "the field never got its ✓");
             lr.look_at_typed_folders(&ctx);
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            thread::sleep(Duration::from_millis(10));
         }
     }
 
@@ -996,10 +1006,10 @@ mod tests {
     /// and one with a virtual table is refused before it is read.
     #[test]
     fn refuses_a_catalog_with_views() {
-        if !crate::files::external::has_program("sqlite3") {
+        if !external::has_program("sqlite3") {
             return eprintln!("no sqlite3: not tested");
         }
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let make = |name: &str, root: &str| {
             let file = dir.join(name);
             let schema = format!(
@@ -1011,14 +1021,9 @@ mod tests {
                 CREATE TABLE AgLibraryKeyword(id_local, parent, name);
                 CREATE TABLE AgLibraryKeywordImage(image, tag);"
             );
-            let mut sqlite = crate::files::external::stoppable_command("sqlite3");
+            let mut sqlite = external::stoppable_command("sqlite3");
             sqlite.arg(&file).arg(schema);
-            crate::files::external::run_limited(
-                sqlite,
-                1 << 16,
-                crate::files::external::PROGRAM_TIME_LIMIT,
-            )
-            .unwrap();
+            external::run_limited(sqlite, 1 << 16, external::PROGRAM_TIME_LIMIT).unwrap();
             file
         };
         let tables = make(
@@ -1041,7 +1046,7 @@ mod tests {
         }
         // -safe lets it through: zipfile reads any file it is given.
         let secret = dir.join("secret");
-        std::fs::write(&secret, "private").unwrap();
+        fs::write(&secret, "private").unwrap();
         let zip = format!(
             "CREATE VIRTUAL TABLE AgLibraryRootFolder USING zipfile('{}')",
             secret.display()
@@ -1058,24 +1063,19 @@ mod tests {
     /// elsewhere.
     #[test]
     fn ignores_the_users_sqliterc() {
-        if !crate::files::external::has_program("sqlite3") {
+        if !external::has_program("sqlite3") {
             return eprintln!("no sqlite3: not tested");
         }
-        let config = crate::support::test_support::temp_dir();
-        std::fs::create_dir_all(config.join("sqlite3")).unwrap();
-        std::fs::write(config.join("sqlite3/sqliterc"), ".mode json\n").unwrap();
-        let mut sqlite = crate::files::external::stoppable_command("sqlite3");
+        let config = temp_dir();
+        fs::create_dir_all(config.join("sqlite3")).unwrap();
+        fs::write(config.join("sqlite3/sqliterc"), ".mode json\n").unwrap();
+        let mut sqlite = external::stoppable_command("sqlite3");
         sqlite
             .env("XDG_CONFIG_HOME", &*config)
             .args(super::ARGS)
             .arg(":memory:");
         sqlite.arg("SELECT 'r', 1, '/Photos/', '', '';");
-        let out = crate::files::external::run_limited(
-            sqlite,
-            1 << 16,
-            crate::files::external::PROGRAM_TIME_LIMIT,
-        )
-        .unwrap();
+        let out = external::run_limited(sqlite, 1 << 16, external::PROGRAM_TIME_LIMIT).unwrap();
         assert_eq!(super::parse(&out).roots, [(1, "/Photos/".to_owned())]);
     }
 
@@ -1099,7 +1099,7 @@ mod tests {
     #[test]
     fn survives_broken_output() {
         let now = [PathBuf::from("/x")];
-        for text in crate::support::test_support::broken(&sample()) {
+        for text in broken(&sample()) {
             let c = super::parse(&text);
             let paths = c.paths(&now);
             c.collections(&paths);
@@ -1113,10 +1113,10 @@ mod tests {
     /// they are being written.
     #[test]
     fn the_import_does_not_tell_sidecars_as_done() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let png = dir.join("a.png");
         image::RgbImage::new(4, 4).save(&png).unwrap();
-        let (mut app, ctx) = crate::support::test_support::app_on(&dir);
+        let (mut app, ctx) = app_on(&dir);
         app.config.lightroom_keywords = true;
         let plan = super::Plan {
             not_found: 0,
@@ -1129,32 +1129,26 @@ mod tests {
             takes_lightroom_stars: false,
         };
         assert!(app.import_lightroom(&ctx, plan).is_ok());
-        let imported = std::iter::from_fn(|| {
-            app.notices
-                .recv_timeout(std::time::Duration::from_secs(5))
-                .ok()
-        })
-        .find_map(|told| match told {
-            crate::support::threads::Told::Notice(text) if text.contains("Lightroom") => Some(text),
-            _ => None,
-        })
-        .unwrap();
+        let imported = std::iter::from_fn(|| app.notices.recv_timeout(Duration::from_secs(5)).ok())
+            .find_map(|told| match told {
+                threads::Told::Notice(text) if text.contains("Lightroom") => Some(text),
+                _ => None,
+            })
+            .unwrap();
         assert!(imported.contains("still being written"), "{imported}");
-        assert!(crate::support::test_support::run_background_until(
-            &mut app,
-            &ctx,
-            |a| !a.file_operations.is_writing_sidecars()
-        ));
+        assert!(run_background_until(&mut app, &ctx, |a| !a
+            .file_operations
+            .is_writing_sidecars()));
     }
 
     /// Risk: the entry added names another photo or none (#359).
     #[test]
     fn the_import_waits_for_a_move_of_its_photos() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let png = dir.join("a.png");
         image::RgbImage::new(4, 4).save(&png).unwrap();
-        let (mut app, ctx) = crate::support::test_support::app_on(&dir);
-        let name = format!("held-{}", std::process::id());
+        let (mut app, ctx) = app_on(&dir);
+        let name = format!("held-{}", process::id());
         let plan = || super::Plan {
             not_found: 0,
             collections: vec![(name.clone(), vec![png.clone()])],
@@ -1169,24 +1163,20 @@ mod tests {
         assert!(app.import_lightroom(&ctx, plan()).is_err());
         drop(moving);
         assert!(app.import_lightroom(&ctx, plan()).is_ok());
-        assert!(crate::support::test_support::run_background_until(
-            &mut app,
-            &ctx,
-            |a| !a.working()
-        ));
-        let made = crate::model::collections::collections_dir().unwrap();
-        std::fs::remove_file(made.join(format!("{name}.gqv"))).unwrap();
+        assert!(run_background_until(&mut app, &ctx, |a| !a.working()));
+        let made = collections::collections_dir().unwrap();
+        fs::remove_file(made.join(format!("{name}.gqv"))).unwrap();
     }
 
     /// Risk: a Move or rename starts while the import still appends the photo to its collection,
     /// whose entry then names another photo or none (#359).
     #[test]
     fn the_import_holds_its_photos_until_its_collections_are_written() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let png = dir.join("a.png");
         image::RgbImage::new(4, 4).save(&png).unwrap();
-        let (mut app, ctx) = crate::support::test_support::app_on(&dir);
-        let name = format!("appends-{}", std::process::id());
+        let (mut app, ctx) = app_on(&dir);
+        let name = format!("appends-{}", process::id());
         let plan = super::Plan {
             not_found: 0,
             collections: vec![(name.clone(), vec![png.clone()])],
@@ -1197,21 +1187,17 @@ mod tests {
             differing_stars: 0,
             takes_lightroom_stars: false,
         };
-        let held = crate::support::threads::HeldStarts::on_this_thread();
+        let held = threads::HeldStarts::on_this_thread();
         assert!(app.import_lightroom(&ctx, plan).is_ok());
-        let is_free = app.are_free_to_change(std::slice::from_ref(&png));
+        let is_free = app.are_free_to_change(slice::from_ref(&png));
         drop(held);
         assert!(
             !is_free,
             "a.png was free to change while the import appended it"
         );
-        assert!(crate::support::test_support::run_background_until(
-            &mut app,
-            &ctx,
-            |a| !a.working()
-        ));
-        assert!(app.are_free_to_change(std::slice::from_ref(&png)));
-        let made = crate::model::collections::collections_dir().unwrap();
-        std::fs::remove_file(made.join(format!("{name}.gqv"))).unwrap();
+        assert!(run_background_until(&mut app, &ctx, |a| !a.working()));
+        assert!(app.are_free_to_change(slice::from_ref(&png)));
+        let made = collections::collections_dir().unwrap();
+        fs::remove_file(made.join(format!("{name}.gqv"))).unwrap();
     }
 }

@@ -210,14 +210,18 @@ fn ids_above(path: &Path) -> Vec<DiskIdentity> {
 
 #[cfg(test)]
 mod tests {
+    use crate::files::file_io;
+    use crate::support::test_support::temp_dir;
+    use std::fs;
+
     /// Risk: a file or folder is left out without a word. A link that loops stands for a share that
     /// did not answer, as both fail with another error than NotFound. A link that leads nowhere is
     /// still left out.
     #[test]
     fn a_backup_fails_on_what_it_cannot_look_at() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let from = dir.join("from");
-        std::fs::create_dir_all(&from).unwrap();
+        fs::create_dir_all(&from).unwrap();
         std::os::unix::fs::symlink("nowhere", from.join("dangling")).unwrap();
         assert_eq!(super::copy_tree(&from, &dir.join("to"), &[]).unwrap(), 0);
         std::os::unix::fs::symlink("loop", from.join("loop")).unwrap();
@@ -229,20 +233,20 @@ mod tests {
     /// but never a folder above it again.
     #[test]
     fn copies_a_tree() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let from = dir.join("from");
-        std::fs::create_dir_all(from.join("collections/sub")).unwrap();
-        std::fs::write(from.join("config"), "theme=Dark").unwrap();
-        std::fs::write(from.join("collections/a.gqv"), "#GQview").unwrap();
-        std::fs::write(from.join("collections/sub/b.gqv"), "").unwrap();
-        crate::files::file_io::FOLDERS_SYNCED.take();
+        fs::create_dir_all(from.join("collections/sub")).unwrap();
+        fs::write(from.join("config"), "theme=Dark").unwrap();
+        fs::write(from.join("collections/a.gqv"), "#GQview").unwrap();
+        fs::write(from.join("collections/sub/b.gqv"), "").unwrap();
+        file_io::FOLDERS_SYNCED.take();
         assert_eq!(super::copy_tree(&from, &dir.join("to"), &[]).unwrap(), 3);
         // A USB stick may be pulled out right after. Each folder is synced once, not once for each
         // file in it.
-        let synced = crate::files::file_io::FOLDERS_SYNCED.take();
+        let synced = file_io::FOLDERS_SYNCED.take();
         let folders = ["to/collections/sub", "to/collections", "to", ""];
         assert_eq!(synced, folders.map(|f| dir.join(f)));
-        let text = |p: &str| std::fs::read_to_string(dir.join("to").join(p)).unwrap();
+        let text = |p: &str| fs::read_to_string(dir.join("to").join(p)).unwrap();
         assert_eq!(
             (text("config"), text("collections/a.gqv")),
             ("theme=Dark".into(), "#GQview".into())
@@ -252,14 +256,14 @@ mod tests {
         // link to a folder above it is left out.
         std::os::unix::fs::symlink(&from, from.join("collections/sub/up")).unwrap();
         std::os::unix::fs::symlink("../a.gqv", from.join("collections/sub/a.gqv")).unwrap();
-        let _ = std::fs::remove_dir_all(dir.join("to"));
+        let _ = fs::remove_dir_all(dir.join("to"));
         assert_eq!(super::copy_tree(&from, &dir.join("to"), &[]).unwrap(), 4);
         assert!(dir.join("to/collections/sub/a.gqv").is_file());
         assert!(!dir.join("to/collections/sub/up").exists());
-        std::fs::create_dir_all(dir.join("dotfiles/themes")).unwrap();
-        std::fs::write(dir.join("dotfiles/themes/my.theme"), "").unwrap();
+        fs::create_dir_all(dir.join("dotfiles/themes")).unwrap();
+        fs::write(dir.join("dotfiles/themes/my.theme"), "").unwrap();
         std::os::unix::fs::symlink(dir.join("dotfiles/themes"), from.join("themes")).unwrap();
-        let _ = std::fs::remove_dir_all(dir.join("to"));
+        let _ = fs::remove_dir_all(dir.join("to"));
         assert_eq!(super::copy_tree(&from, &dir.join("to"), &[]).unwrap(), 5);
         assert!(dir.join("to/themes/my.theme").is_file());
         // It would copy itself.
@@ -271,17 +275,17 @@ mod tests {
     /// folders keep a jobs/ folder of their own.
     #[test]
     fn a_backup_leaves_the_job_logs_out_without_looking_at_them() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let from = dir.join("from");
-        std::fs::create_dir_all(from.join("renames")).unwrap();
-        std::fs::create_dir_all(from.join("moves")).unwrap();
-        std::fs::create_dir_all(from.join("deletes/files")).unwrap();
-        std::fs::write(from.join("moves/w-1"), "/x\0").unwrap();
-        std::fs::write(from.join("deletes/files/w-1"), "-\n").unwrap();
-        std::fs::create_dir_all(from.join("jobs/.glimt-tmp-1")).unwrap();
-        std::fs::write(from.join("marks"), "a.jpg\t4\n").unwrap();
-        std::fs::write(from.join("renames/plan"), "/x\0/y\0").unwrap();
-        std::fs::write(from.join("jobs/log"), "log\n").unwrap();
+        fs::create_dir_all(from.join("renames")).unwrap();
+        fs::create_dir_all(from.join("moves")).unwrap();
+        fs::create_dir_all(from.join("deletes/files")).unwrap();
+        fs::write(from.join("moves/w-1"), "/x\0").unwrap();
+        fs::write(from.join("deletes/files/w-1"), "-\n").unwrap();
+        fs::create_dir_all(from.join("jobs/.glimt-tmp-1")).unwrap();
+        fs::write(from.join("marks"), "a.jpg\t4\n").unwrap();
+        fs::write(from.join("renames/plan"), "/x\0/y\0").unwrap();
+        fs::write(from.join("jobs/log"), "log\n").unwrap();
         std::os::unix::fs::symlink("loop", from.join("jobs/.glimt-tmp-1/loop")).unwrap();
         let to = dir.join("to");
         assert_eq!(
@@ -292,7 +296,7 @@ mod tests {
         for left_out in ["jobs", "renames", "moves", "deletes"] {
             assert!(!to.join("state").join(left_out).exists(), "{left_out}");
         }
-        std::fs::remove_dir_all(from.join("jobs/.glimt-tmp-1")).unwrap();
+        fs::remove_dir_all(from.join("jobs/.glimt-tmp-1")).unwrap();
         assert_eq!(super::copy_own("data", &from, &to.join("data")).unwrap(), 5);
         assert!(to.join("data/jobs/log").is_file());
     }
@@ -300,7 +304,7 @@ mod tests {
     /// Also when neither has copied a file into its folder yet.
     #[test]
     fn each_backup_gets_a_folder_of_its_own() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let first = super::new_backup_folder(&dir, "2026-11-08").unwrap();
         let second = super::new_backup_folder(&dir, "2026-11-08").unwrap();
         assert_eq!(first, dir.join("glimt-backup-2026-11-08"));

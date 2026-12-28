@@ -1864,6 +1864,8 @@ pub(crate) fn clipboard_key(e: &egui::Event) -> Option<egui::Key> {
 #[cfg(test)]
 mod tests {
     use super::{ALL, Action, Target};
+    use crate::support::test_support::{change_shared_settings, temp_dir};
+    use std::fs;
 
     /// A new action fails here until it is in `SCRIPT_ACTIONS` or in the list below, which names
     /// those that change a file, a sidecar, a mark or star, or a collection, also through a dialog.
@@ -2006,11 +2008,11 @@ mod tests {
             Action::HomeFolder,
             Action::ParentFolder,
         ];
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
         // View → Filter, colour management and the other settings that the whole process shares are
         // held from the other tests while they are changed, and put back.
-        let held = crate::support::test_support::change_shared_settings();
+        let held = change_shared_settings();
         // A frame is drawn after each action, so every view and window it opens is drawn with no
         // file to show. The second round turns the toggles off again, so each view is also drawn
         // without the others.
@@ -2051,9 +2053,9 @@ mod tests {
             Action::FullScreen,
             Action::HideFileList,
         ];
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         for &action in OPENS_A_VIEW {
-            std::fs::create_dir_all(&dir).unwrap();
+            fs::create_dir_all(&dir).unwrap();
             image::RgbImage::new(4, 4).save(dir.join("a.png")).unwrap();
             let (mut app, ctx) = app_on(&dir);
             let frame = |app: &mut crate::App| {
@@ -2067,8 +2069,8 @@ mod tests {
                 .is_empty()));
             app.run(&ctx, action);
             frame(&mut app);
-            std::fs::remove_dir_all(&dir).unwrap();
-            std::fs::create_dir_all(&dir).unwrap();
+            fs::remove_dir_all(&dir).unwrap();
+            fs::create_dir_all(&dir).unwrap();
             app.run(&ctx, Action::Refresh);
             assert!(run_background_until(&mut app, &ctx, |app| app
                 .list
@@ -2597,7 +2599,7 @@ mod tests {
     #[test]
     fn no_window_reads_its_keys_past_a_dialog() {
         use eframe::egui;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         for name in ["a.png", "b.png"] {
             image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
         }
@@ -2626,7 +2628,7 @@ mod tests {
         app.run(&ctx, Action::DeletePermanently);
         assert!(app.dialog_open());
         assert_eq!(space(&app), None);
-        std::fs::remove_dir_all(&dir).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
         // Own keys that a test set in USER_KEYS would take keys from this window, as the tests run
         // at once: only `use_user_keys` writes them, also in the tests.
         let writes_keys = ["write_even_if_poisoned(", "&USER_KEYS)"].concat();
@@ -2665,7 +2667,7 @@ mod tests {
     #[test]
     fn a_zoomed_image_moves_only_with_the_arrows_alone() {
         use eframe::egui;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
         app.zoom.one_to_one();
         app.zoom.set_pan_room(egui::vec2(500.0, 500.0));
@@ -2695,7 +2697,7 @@ mod tests {
     #[test]
     fn only_the_range_keys_extend_the_selection_with_shift() {
         use eframe::egui;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         for name in ["a.png", "b.png", "c.png", "d.png"] {
             image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
         }
@@ -2726,7 +2728,7 @@ mod tests {
         let space = press(egui::Key::Space);
         let backspace = press(egui::Key::Backspace);
         let arrow = press(egui::Key::ArrowRight);
-        std::fs::remove_dir_all(&dir).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
         assert_eq!(space, (1, 0), "Shift+Space selected a range");
         assert_eq!(backspace, (0, 0), "Shift+Backspace selected a range");
         assert_eq!(arrow, (1, 2), "Shift+→ selected no range");
@@ -2773,7 +2775,7 @@ mod tests {
     #[test]
     fn esc_in_a_text_field_or_a_menu_runs_no_shortcut() {
         use eframe::egui;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
         let field = egui::Id::unique("a text field");
         let menu = egui::Id::unique("a menu");
@@ -2831,7 +2833,7 @@ mod tests {
     #[cfg(feature = "marks")]
     #[test]
     fn a_name_with_a_line_break_is_refused_a_mark() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
         app.list
             .set_files(["a\nb.png", "c.png"].map(Into::into).to_vec());
@@ -2851,7 +2853,7 @@ mod tests {
     #[test]
     fn the_focus_ring_shows_without_tab_and_goes_with_a_press() {
         use eframe::egui;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (app, ctx) = crate::support::test_support::app_on(&dir);
         // Draws a frame with a button, given the focus without a direction when `focus`, and
         // returns whether the ring was drawn, and where the button is.
@@ -2883,7 +2885,7 @@ mod tests {
         };
         let (shown_at_the_press, _) = frame(vec![press], false);
         let kept = ctx.memory(|m| m.focused().is_some());
-        std::fs::remove_dir_all(dir).unwrap();
+        fs::remove_dir_all(dir).unwrap();
         assert!(shown, "no ring on a widget given the focus without Tab");
         assert!(
             !shown_at_the_press && !kept,

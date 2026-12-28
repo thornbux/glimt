@@ -1222,6 +1222,13 @@ fn print_texts(ui: &mut egui::Ui, c: &mut Config) {
 
 #[cfg(test)]
 mod tests {
+    use crate::files::file_io;
+    use crate::support::test_support::{app_on, broken, temp_dir};
+    use crate::support::threads;
+    use std::fs;
+    use std::io;
+    use std::time::Duration;
+
     /// A printer's name comes from the CUPS server, which may be another computer's.
     #[test]
     fn survives_broken_lpstat() {
@@ -1240,9 +1247,7 @@ mod tests {
                 Some("Office".into())
             )
         );
-        for (names, default) in crate::support::test_support::broken(names)
-            .zip(crate::support::test_support::broken(default))
-        {
+        for (names, default) in broken(names).zip(broken(default)) {
             super::printers_from(
                 &String::from_utf8_lossy(&names),
                 &String::from_utf8_lossy(&default),
@@ -1386,7 +1391,7 @@ mod tests {
     /// A field it lacks is left out with the words around it, as in the full screen info.
     #[test]
     fn captions_from_the_template() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("file.png");
         image::RgbImage::new(30, 20).save(&file).unwrap();
         let name = file.file_name().unwrap().to_string_lossy().into_owned();
@@ -1554,13 +1559,13 @@ mod tests {
     /// The PDF is under the name chosen, and the file the link points to is as it was.
     #[test]
     fn prints_to_a_link_without_following_it() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let png = dir.join("a.png");
         image::RgbImage::new(4, 4).save(&png).unwrap();
         let (secret, link) = (dir.join("secret"), dir.join("a.pdf"));
-        std::fs::write(&secret, "keep").unwrap();
+        fs::write(&secret, "keep").unwrap();
         std::os::unix::fs::symlink(&secret, &link).unwrap();
-        let (mut app, ctx) = crate::support::test_support::app_on(&dir);
+        let (mut app, ctx) = app_on(&dir);
         let job = super::PrintJob {
             paths: vec![png],
             layout: super::Layout::new(super::PAPERS[0].2, 1),
@@ -1569,12 +1574,12 @@ mod tests {
             rotate: false,
             copies: 1,
         };
-        let at_pick = crate::files::file_io::fingerprint(&link);
+        let at_pick = file_io::fingerprint(&link);
         app.print(&ctx, job, super::PrintTo::File(link.clone(), at_pick));
-        let told = app.notices.recv_timeout(std::time::Duration::from_secs(5));
+        let told = app.notices.recv_timeout(Duration::from_secs(5));
         assert!(told.is_ok());
-        assert_eq!(std::fs::read_to_string(&secret).unwrap(), "keep");
-        let pdf = std::fs::symlink_metadata(&link).unwrap();
+        assert_eq!(fs::read_to_string(&secret).unwrap(), "keep");
+        let pdf = fs::symlink_metadata(&link).unwrap();
         assert!(pdf.is_file());
     }
 
@@ -1582,10 +1587,10 @@ mod tests {
     /// while the pages were made, stays as it is.
     #[test]
     fn prints_only_over_the_file_picked() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (png, pdf) = (dir.join("a.png"), dir.join("album.pdf"));
         image::RgbImage::new(4, 4).save(&png).unwrap();
-        let (mut app, ctx) = crate::support::test_support::app_on(&dir);
+        let (mut app, ctx) = app_on(&dir);
         let mut print_to = |at_pick| {
             let job = super::PrintJob {
                 paths: vec![png.clone()],
@@ -1596,38 +1601,31 @@ mod tests {
                 copies: 1,
             };
             app.print(&ctx, job, super::PrintTo::File(pdf.clone(), at_pick));
-            let told = app.notices.recv_timeout(std::time::Duration::from_secs(5));
+            let told = app.notices.recv_timeout(Duration::from_secs(5));
             told.unwrap()
         };
         // Nothing was there at the pick, and another program wrote the name since.
-        std::fs::write(&pdf, "theirs").unwrap();
+        fs::write(&pdf, "theirs").unwrap();
         let told = print_to(None);
-        assert_eq!(std::fs::read_to_string(&pdf).unwrap(), "theirs", "{told:?}");
+        assert_eq!(fs::read_to_string(&pdf).unwrap(), "theirs", "{told:?}");
         // Another file took the place of the one picked.
-        let at_pick = crate::files::file_io::fingerprint(&pdf);
-        std::fs::remove_file(&pdf).unwrap();
-        std::fs::write(&pdf, "another one").unwrap();
+        let at_pick = file_io::fingerprint(&pdf);
+        fs::remove_file(&pdf).unwrap();
+        fs::write(&pdf, "another one").unwrap();
         let told = print_to(at_pick);
-        assert_eq!(
-            std::fs::read_to_string(&pdf).unwrap(),
-            "another one",
-            "{told:?}"
-        );
+        assert_eq!(fs::read_to_string(&pdf).unwrap(), "another one", "{told:?}");
         // The file picked is replaced.
-        let told = print_to(crate::files::file_io::fingerprint(&pdf));
-        assert!(
-            std::fs::read(&pdf).unwrap().starts_with(b"%PDF"),
-            "{told:?}"
-        );
+        let told = print_to(file_io::fingerprint(&pdf));
+        assert!(fs::read(&pdf).unwrap().starts_with(b"%PDF"), "{told:?}");
     }
 
     #[test]
     fn prints_never_over_an_image() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let jpg = dir.join("a.jpg");
         image::RgbImage::new(4, 4).save(&jpg).unwrap();
-        let before = std::fs::read(&jpg).unwrap();
-        let (mut app, ctx) = crate::support::test_support::app_on(&dir);
+        let before = fs::read(&jpg).unwrap();
+        let (mut app, ctx) = app_on(&dir);
         let job = super::PrintJob {
             paths: vec![jpg.clone()],
             layout: super::Layout::new(super::PAPERS[0].2, 1),
@@ -1637,18 +1635,18 @@ mod tests {
             copies: 1,
         };
         app.print(&ctx, job, super::PrintTo::File(jpg.clone(), None));
-        let told = app.notices.recv_timeout(std::time::Duration::from_secs(5));
+        let told = app.notices.recv_timeout(Duration::from_secs(5));
         assert!(told.is_ok());
-        assert_eq!(std::fs::read(&jpg).unwrap(), before);
+        assert_eq!(fs::read(&jpg).unwrap(), before);
     }
 
     /// Risk: the window closes over the notice.
     #[test]
     fn a_pdf_not_written_is_a_failed_write() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let png = dir.join("a.png");
         image::RgbImage::new(4, 4).save(&png).unwrap();
-        let (mut app, ctx) = crate::support::test_support::app_on(&dir);
+        let (mut app, ctx) = app_on(&dir);
         let job = super::PrintJob {
             paths: vec![png],
             layout: super::Layout::new(super::PAPERS[0].2, 1),
@@ -1659,19 +1657,19 @@ mod tests {
         };
         let pdf = dir.join("no such folder").join("a.pdf");
         app.print(&ctx, job, super::PrintTo::File(pdf, None));
-        let told = app.notices.recv_timeout(std::time::Duration::from_secs(5));
+        let told = app.notices.recv_timeout(Duration::from_secs(5));
         assert!(matches!(told, Ok(super::Told::FailedWrite(_))), "{told:?}");
     }
 
     /// Risk: the panic ends the print job with its PDF unwritten and nothing told.
     #[test]
     fn a_file_that_breaks_its_caption_gets_none() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let path = dir.join("path.png");
-        let breaking = &crate::support::threads::BREAKING_FILES;
-        crate::support::threads::lock_even_if_poisoned(breaking).push(path.clone());
+        let breaking = &threads::BREAKING_FILES;
+        threads::lock_even_if_poisoned(breaking).push(path.clone());
         let caption = super::caption("%name%", &path, 0, 1, None);
-        crate::support::threads::lock_even_if_poisoned(breaking).retain(|p| *p != path);
+        threads::lock_even_if_poisoned(breaking).retain(|p| *p != path);
         assert_eq!(caption, "");
     }
 
@@ -1724,12 +1722,12 @@ mod tests {
     #[test]
     fn writes_each_image_as_it_comes() {
         struct Counted<'a>(&'a std::cell::Cell<usize>);
-        impl std::io::Write for Counted<'_> {
-            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        impl io::Write for Counted<'_> {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
                 self.0.set(self.0.get() + bytes.len());
                 Ok(bytes.len())
             }
-            fn flush(&mut self) -> std::io::Result<()> {
+            fn flush(&mut self) -> io::Result<()> {
                 Ok(())
             }
         }

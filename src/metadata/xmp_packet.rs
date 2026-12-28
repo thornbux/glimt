@@ -1258,6 +1258,10 @@ fn without_property(xmp: &[u8], name: &str) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::Packet;
+    use crate::images::save;
+    use crate::metadata::xmp;
+    use crate::support::test_support::broken;
+    use std::time::{Duration, Instant};
 
     /// A writer then declares it where it writes (xmp's
     /// `markup_that_is_no_element_is_passed_over`).
@@ -1278,9 +1282,9 @@ mod tests {
     #[test]
     fn unescapes_in_one_pass() {
         let text = "&".repeat(1_000_000) + "; &amp; &#x41; &#66; &ampno;";
-        let start = std::time::Instant::now();
+        let start = Instant::now();
         let out = super::unescape(&text);
-        assert!(start.elapsed() < std::time::Duration::from_secs(2));
+        assert!(start.elapsed() < Duration::from_secs(2));
         assert!(out.ends_with("; & A B &ampno;") && out.len() == text.len() - 13);
     }
 
@@ -1302,19 +1306,13 @@ mod tests {
             &format!("<dc:description>{text}</dc:description>"),
         );
         assert!(long.len() > 2048);
-        for bytes in crate::support::test_support::broken(seed.as_bytes())
-            .chain(crate::support::test_support::broken(long.as_bytes()))
-        {
+        for bytes in broken(seed.as_bytes()).chain(broken(long.as_bytes())) {
             let text = String::from_utf8_lossy(&bytes);
             let read = super::properties(&text);
-            crate::metadata::xmp::packet(&read);
+            xmp::packet(&read);
             super::properties_named(&bytes, "dc:subject");
             if let Some((_, declared)) = super::first_description(&text) {
-                crate::metadata::xmp::prefix_in_force(
-                    &declared,
-                    "dc",
-                    "http://purl.org/dc/elements/1.1/",
-                );
+                xmp::prefix_in_force(&declared, "dc", "http://purl.org/dc/elements/1.1/");
             }
             for (name, element, namespaces) in &read.list {
                 super::with_own_value_only(element, namespaces, &|n| n != name);
@@ -1345,7 +1343,7 @@ mod tests {
             lengths,
             [vec!["Primary"], vec!["12", "0"], vec!["video/mp4", "7"]]
         );
-        for bytes in crate::support::test_support::broken(seed.as_bytes()) {
+        for bytes in broken(seed.as_bytes()) {
             read(&bytes);
         }
     }
@@ -1390,7 +1388,7 @@ mod tests {
 
     #[test]
     fn survives_broken_xmp_orientation() {
-        for xmp in crate::support::test_support::broken(
+        for xmp in broken(
             br#"<rdf:Description tiff:Orientation="6"><tiff:Orientation>8</tiff:Orientation></rdf:Description>"#,
         ) {
             Packet::from_bytes(xmp).with_orientation(1);
@@ -1433,7 +1431,7 @@ mod tests {
             ),
             " b=\"2\">"
         );
-        let started = std::time::Instant::now();
+        let started = Instant::now();
         let many = " xmp:Thumbnails=\"1\"".repeat(100_000);
         assert_eq!(without_thumbnails(&format!("{many}>")), ">");
         let open = format!(">{}", "<xmp:Thumbnails>".repeat(100_000));
@@ -1442,7 +1440,7 @@ mod tests {
         assert_eq!(without_thumbnails(&unclosed), unclosed);
         let comments = format!(">{}", "<!-- -->".repeat(100_000));
         assert_eq!(without_thumbnails(&comments), comments);
-        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+        assert!(started.elapsed() < Duration::from_secs(2));
     }
 
     /// Also one that is not UTF-8, which a copy and a turn keep (`save::derived_xmp`) and which the
@@ -1465,11 +1463,8 @@ mod tests {
             assert_eq!(packet.bytes_to_write(), bytes);
             assert_eq!(packet.without_property("xmp:Thumbnails"), packet);
             assert_eq!(packet.with_orientation(1), packet);
-            for how in [
-                crate::images::save::Derived::Turned,
-                crate::images::save::Derived::Copy,
-            ] {
-                let derived = crate::images::save::derived_xmp(&packet, how);
+            for how in [save::Derived::Turned, save::Derived::Copy] {
+                let derived = save::derived_xmp(&packet, how);
                 assert_eq!(derived.into_bytes(), bytes);
             }
         }

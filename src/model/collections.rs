@@ -1162,18 +1162,28 @@ pub(crate) fn dropped(n: usize, picked: &HashSet<usize>, to: usize) -> Vec<usize
 
 #[cfg(test)]
 mod tests {
+    use crate::files::file_io;
+    use crate::files::file_ops;
+    use crate::support::test_support::{SimulatedShare, broken, contract_folder, temp_dir};
+    use crate::support::threads;
+    use std::process;
+    use std::slice;
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::Duration;
+
     /// Risk: the rename is refused as a collection of that name being there already (#381).
     #[test]
     fn a_collection_renamed_to_another_case_on_a_folding_disk_has_its_new_name() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("trip.gqv");
         std::fs::write(&file, "#GQview collection\n#end\n").unwrap();
-        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        let share = SimulatedShare::over(&dir);
         // As FAT through a FUSE driver, which renames by a plain rename only.
         share.folds_case();
         share.cannot_rename_in_one_step();
         share.cannot_link();
-        let picked = crate::files::file_io::PickedFiles::new(vec![file.clone()]);
+        let picked = file_io::PickedFiles::new(vec![file.clone()]);
         let (_, picked) = picked.wait_for_fingerprints();
         let renamed = super::rename(&file, "Trip", &picked);
         drop(share);
@@ -1189,18 +1199,14 @@ mod tests {
     /// target is lost from the list.
     #[test]
     fn a_linked_collection_changed_meanwhile_is_not_written() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (target, link) = (dir.join("target.gqv"), dir.join("link.gqv"));
         std::fs::write(&target, "\"/a.png\"\n").unwrap();
         std::os::unix::fs::symlink(&target, &link).unwrap();
-        let edited = super::edit(
-            &link,
-            crate::files::file_io::IfMissing::LeaveMissing,
-            |all| {
-                std::fs::write(&target, "\"/a.png\"\n\"/other.png\"\n").unwrap();
-                all.push("/b.png".into());
-            },
-        );
+        let edited = super::edit(&link, file_io::IfMissing::LeaveMissing, |all| {
+            std::fs::write(&target, "\"/a.png\"\n\"/other.png\"\n").unwrap();
+            all.push("/b.png".into());
+        });
         assert!(edited.is_err());
         assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
         let kept = std::fs::read_to_string(&target).unwrap();
@@ -1210,14 +1216,11 @@ mod tests {
     #[test]
     fn a_collection_trashed_after_its_question_leaves_another_file_alone() {
         use crate::support::test_support::{app_on, run_background_until};
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let gqv = dir.join("trip.gqv");
         std::fs::write(&gqv, "#GQview collection\n").unwrap();
-        let picked = (
-            gqv.clone(),
-            crate::files::file_io::fingerprint(&gqv).unwrap(),
-        );
-        let picked = crate::files::file_io::PickedFiles::recorded(vec![picked]);
+        let picked = (gqv.clone(), file_io::fingerprint(&gqv).unwrap());
+        let picked = file_io::PickedFiles::recorded(vec![picked]);
         std::fs::remove_file(&gqv).unwrap();
         std::fs::write(&gqv, "#GQview collection\n\"/another\"\n").unwrap();
         let (mut app, ctx) = app_on(&dir);
@@ -1230,7 +1233,7 @@ mod tests {
     #[test]
     fn a_row_dragged_from_outside_the_selection_lets_the_hidden_selected_go() {
         use std::collections::{BTreeSet, HashSet};
-        let d = crate::support::test_support::contract_folder();
+        let d = contract_folder();
         image::RgbImage::new(2, 2).save(d.join("c.png")).unwrap();
         let gqv = (["a", "b", "c"].iter())
             .map(|n| format!("\"{}\"\n", d.join(format!("{n}.png")).display()))
@@ -1238,7 +1241,7 @@ mod tests {
         for first in [BTreeSet::from([0, 1]), BTreeSet::from([0])] {
             // The move of the round before is saved in the writer thread, before the file is
             // written anew here.
-            crate::files::file_io::wait_for_queued_writes();
+            file_io::wait_for_queued_writes();
             std::fs::write(d.join("col.gqv"), format!("#GQview collection\n{gqv}")).unwrap();
             let (mut app, ctx) = crate::support::test_support::app_on(&d.join("col.gqv"));
             assert_eq!(app.list.files().len(), 3);
@@ -1257,13 +1260,13 @@ mod tests {
                 "{names:?}"
             );
         }
-        crate::files::file_io::wait_for_queued_writes();
+        file_io::wait_for_queued_writes();
     }
 
     /// A script opened another one while the dialog was open, which the window then keeps showing.
     #[test]
     fn rename_collection_acts_on_the_one_it_asked_about() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (trip, home) = (dir.join("trip.gqv"), dir.join("home.gqv"));
         for file in [&trip, &home] {
             std::fs::write(file, "#GQview collection\n#end\n").unwrap();
@@ -1285,7 +1288,7 @@ mod tests {
 
     #[test]
     fn rename_collection_leaves_another_file_at_the_name_alone() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let trip = dir.join("trip.gqv");
         std::fs::write(&trip, "#GQview collection\n#end\n").unwrap();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
@@ -1295,14 +1298,14 @@ mod tests {
         std::fs::remove_file(&trip).unwrap();
         std::fs::write(&trip, "#GQview collection\n\"/other.png\"\n#end\n").unwrap();
         app.act_on_prompt_answer(&ctx, crate::ui::dialogs::Prompt::RenameCollection, "summer");
-        crate::files::file_io::wait_for_queued_writes();
+        file_io::wait_for_queued_writes();
         assert!(trip.is_file() && !dir.join("summer.gqv").exists());
     }
 
     /// Risk: a collection's lock that waits holds the window.
     #[test]
     fn renames_a_collection_in_the_background() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let trip = dir.join("trip.gqv");
         std::fs::write(&trip, "#GQview collection\n#end\n").unwrap();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
@@ -1310,10 +1313,10 @@ mod tests {
         // Another window's edit holds the lock until the window has acted, or for two seconds when
         // the window waits for it. It is let go at once after, because the writer thread that waits
         // for it is shared with the other tests.
-        let held = crate::files::file_io::file_lock(&trip).unwrap();
-        let (release, released) = std::sync::mpsc::channel::<()>();
-        crate::support::threads::spawn_in_a_test(move || {
-            let _ = released.recv_timeout(std::time::Duration::from_secs(2));
+        let held = file_io::file_lock(&trip).unwrap();
+        let (release, released) = mpsc::channel::<()>();
+        threads::spawn_in_a_test(move || {
+            let _ = released.recv_timeout(Duration::from_secs(2));
             drop(held);
         });
         app.run(&ctx, crate::ui::actions::Action::RenameCollection);
@@ -1321,10 +1324,7 @@ mod tests {
         app.act_on_prompt_answer(&ctx, crate::ui::dialogs::Prompt::RenameCollection, "summer");
         let waited = started.elapsed();
         drop(release);
-        assert!(
-            waited < std::time::Duration::from_secs(1),
-            "the window waited"
-        );
+        assert!(waited < Duration::from_secs(1), "the window waited");
         let summer = dir.join("summer.gqv");
         assert!(crate::support::test_support::run_background_until(
             &mut app,
@@ -1335,7 +1335,7 @@ mod tests {
 
     #[test]
     fn adds_to_a_collection_in_the_background() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let a = dir.join("a.png");
         image::RgbImage::new(2, 2).save(&a).unwrap();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
@@ -1358,7 +1358,7 @@ mod tests {
     /// Risk: the entry is written after a Rename Many moved the names, and names another photo.
     #[test]
     fn an_add_holds_its_files_until_it_is_written() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let a = dir.join("a.png");
         image::RgbImage::new(2, 2).save(&a).unwrap();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
@@ -1369,10 +1369,10 @@ mod tests {
         ));
         let file = dir.join("trip.gqv");
         std::fs::write(&file, b"").unwrap();
-        let held = crate::support::threads::HeldStarts::on_this_thread();
+        let held = threads::HeldStarts::on_this_thread();
         let targets = app.targets().unwrap();
         app.add_to_collection(&ctx, targets, super::CollectionAddedTo::Saved(file.clone()));
-        let is_free = app.are_free_to_change(std::slice::from_ref(&a));
+        let is_free = app.are_free_to_change(slice::from_ref(&a));
         drop(held);
         assert!(!is_free, "a.png was free to change while its add ran");
         assert!(crate::support::test_support::run_background_until(
@@ -1380,8 +1380,8 @@ mod tests {
             &ctx,
             |app| !app.working()
         ));
-        assert_eq!(super::load(&file).unwrap(), std::slice::from_ref(&a));
-        assert!(app.are_free_to_change(std::slice::from_ref(&a)));
+        assert_eq!(super::load(&file).unwrap(), slice::from_ref(&a));
+        assert!(app.are_free_to_change(slice::from_ref(&a)));
     }
 
     /// Not for an unchecked list, keywords written to other files, a Copy of its files or another
@@ -1390,7 +1390,7 @@ mod tests {
     fn an_add_waits_only_for_what_moves_its_files() {
         use crate::files::jobs::JobWrites;
         use crate::support::test_support::run_background_until;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let a = dir.join("a.png");
         image::RgbImage::new(2, 2).save(&a).unwrap();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
@@ -1406,7 +1406,7 @@ mod tests {
         assert!(copying.is_some() && keywords.is_some());
         app.list.set_unchecked_entries(true);
         // Another add of a.png, held until the test lets it go.
-        let held = crate::support::threads::HeldStarts::on_this_thread();
+        let held = threads::HeldStarts::on_this_thread();
         let targets = app.targets().unwrap();
         app.add_to_collection(
             &ctx,
@@ -1418,14 +1418,14 @@ mod tests {
         let targets = app.targets().unwrap();
         app.add_to_collection(&ctx, targets, super::CollectionAddedTo::Saved(file.clone()));
         let added = run_background_until(&mut app, &ctx, |_| {
-            super::load(&file).is_ok_and(|entries| entries == std::slice::from_ref(&a))
+            super::load(&file).is_ok_and(|entries| entries == slice::from_ref(&a))
         });
         other_add.run();
         assert!(added, "refused: {:?}", app.notice.text());
         drop((copying, keywords));
         app.list.set_unchecked_entries(false);
         assert!(run_background_until(&mut app, &ctx, |app| !app.working()));
-        assert_eq!(super::load(&other).unwrap(), std::slice::from_ref(&a));
+        assert_eq!(super::load(&other).unwrap(), slice::from_ref(&a));
         // A Move of a.png takes its name away, so the add is refused.
         let moving = app.start_job_of("Moving", 1, JobWrites::TheFiles, vec![a.clone()]);
         assert!(moving.is_some());
@@ -1443,8 +1443,8 @@ mod tests {
         // Work that moves names and is not a job refuses it too: the finish of a Rename Many cut
         // short can swap names.
         app.notice.clear();
-        let (go, wait) = std::sync::mpsc::channel::<()>();
-        let moves_names = crate::files::file_ops::Names::Moved;
+        let (go, wait) = mpsc::channel::<()>();
+        let moves_names = file_ops::Names::Moved;
         assert!(
             app.run_in_background(&ctx, vec![a.clone()], moves_names, move || {
                 let _ = wait.recv();
@@ -1463,14 +1463,14 @@ mod tests {
         let targets = app.targets().unwrap();
         app.add_to_collection(&ctx, targets, super::CollectionAddedTo::Saved(file.clone()));
         assert!(run_background_until(&mut app, &ctx, |_| {
-            super::load(&file).is_ok_and(|entries| entries == std::slice::from_ref(&a))
+            super::load(&file).is_ok_and(|entries| entries == slice::from_ref(&a))
         }));
     }
 
     /// Risk: it is counted as added and then left out of the file without a word.
     #[test]
     fn a_name_with_a_line_break_is_refused_at_the_add() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
         app.list
             .set_files(["a\nb.png", "c.png"].map(Into::into).to_vec());
@@ -1501,7 +1501,7 @@ mod tests {
 
     #[test]
     fn trashing_a_collection_asks_first() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("trip.gqv");
         std::fs::write(&file, "#GQview collection\n#end\n").unwrap();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
@@ -1513,15 +1513,13 @@ mod tests {
 
     #[test]
     fn an_edit_keeps_geeqies_lines() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("trip.gqv");
         let geeqie = "#GQview collection\n#created with Geeqie version 2.0\n#geometry: 0 0 400 300\n\"/a.jpg\"\n\"/b.jpg\"\n#end\n";
         std::fs::write(&file, geeqie).unwrap();
-        super::edit(
-            &file,
-            crate::files::file_io::IfMissing::LeaveMissing,
-            |all| all.retain(|p| p.as_os_str() != "/a.jpg"),
-        )
+        super::edit(&file, file_io::IfMissing::LeaveMissing, |all| {
+            all.retain(|p| p.as_os_str() != "/a.jpg")
+        })
         .unwrap();
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(text.contains("#geometry: 0 0 400 300\n") && text.contains("\"/b.jpg\""));
@@ -1530,18 +1528,14 @@ mod tests {
 
     #[test]
     fn an_edit_never_writes_over_a_change_made_after_its_read() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("trip.gqv");
         std::fs::write(&file, "#GQview collection\n\"/a.jpg\"\n#end\n").unwrap();
         let theirs = "#GQview collection\n\"/a.jpg\"\n\"/their.jpg\"\n#end\n";
-        let edited = super::edit(
-            &file,
-            crate::files::file_io::IfMissing::LeaveMissing,
-            |all| {
-                std::fs::write(&file, theirs).unwrap();
-                all.push("/b.jpg".into());
-            },
-        );
+        let edited = super::edit(&file, file_io::IfMissing::LeaveMissing, |all| {
+            std::fs::write(&file, theirs).unwrap();
+            all.push("/b.jpg".into());
+        });
         assert!(edited.is_err());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), theirs);
     }
@@ -1549,18 +1543,16 @@ mod tests {
     /// The link itself is replaced.
     #[test]
     fn an_edit_never_writes_through_a_link() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let target = dir.join("notes.txt");
         // The file linked to holds a line of its own, which must not be copied in.
         let text = "#GQview collection\n\"/a.jpg\"\nsecret\n\"/b.jpg\"\n#end\n";
         std::fs::write(&target, text).unwrap();
         let file = dir.join("trip.gqv");
         std::os::unix::fs::symlink(&target, &file).unwrap();
-        super::edit(
-            &file,
-            crate::files::file_io::IfMissing::LeaveMissing,
-            |all| all.retain(|p| p.as_os_str() != "/a.jpg"),
-        )
+        super::edit(&file, file_io::IfMissing::LeaveMissing, |all| {
+            all.retain(|p| p.as_os_str() != "/a.jpg")
+        })
         .unwrap();
         assert_eq!(std::fs::read_to_string(&target).unwrap(), text);
         assert!(!std::fs::symlink_metadata(&file).unwrap().is_symlink());
@@ -1572,7 +1564,7 @@ mod tests {
     /// written as the user spelled them.
     #[test]
     fn an_edit_finds_an_entry_named_through_a_link() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         std::fs::create_dir_all(dir.join("real")).unwrap();
         std::os::unix::fs::symlink(dir.join("real"), dir.join("link")).unwrap();
         let (real, file) = (dir.canonicalize().unwrap().join("real"), dir.join("c.gqv"));
@@ -1587,26 +1579,22 @@ mod tests {
             .collect();
         std::fs::write(&file, format!("#GQview collection\n{text}#end\n")).unwrap();
         let ours = ["a.jpg", "b.jpg", "c.jpg"].map(|n| real.join(n));
-        super::edit(
-            &file,
-            crate::files::file_io::IfMissing::LeaveMissing,
-            |all| super::reorder(all, &ours),
-        )
+        super::edit(&file, file_io::IfMissing::LeaveMissing, |all| {
+            super::reorder(all, &ours)
+        })
         .unwrap();
         let order = [&spelled[1], &spelled[0], &spelled[2]].map(|p| p.to_path_buf());
         assert_eq!(super::load(&file).unwrap(), order);
-        super::edit(
-            &file,
-            crate::files::file_io::IfMissing::LeaveMissing,
-            |all| all.retain(|p| *p != ours[0]),
-        )
+        super::edit(&file, file_io::IfMissing::LeaveMissing, |all| {
+            all.retain(|p| *p != ours[0])
+        })
         .unwrap();
         assert_eq!(super::load(&file).unwrap(), &order[1..]);
     }
 
     #[test]
     fn a_list_opened_by_a_relative_path_keeps_its_entries() {
-        let dir = std::path::PathBuf::from(format!("glimt-test-list-{}", std::process::id()));
+        let dir = std::path::PathBuf::from(format!("glimt-test-list-{}", process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("show.m3u"), "a.jpg\nsub/b.jpg\n").unwrap();
         let got = super::load(&dir.join("show.m3u")).unwrap();
@@ -1618,7 +1606,7 @@ mod tests {
     /// Such as /home on /var/home: the rename names the folder by its real path.
     #[test]
     fn an_entry_through_a_link_follows_its_folder_renamed() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         std::fs::create_dir_all(dir.join("base/pics")).unwrap();
         std::os::unix::fs::symlink(dir.join("base"), dir.join("top")).unwrap();
         let file = dir.join("c.gqv");
@@ -1628,18 +1616,14 @@ mod tests {
         let base = dir.canonicalize().unwrap().join("base");
         let pairs = [(base.join("pics"), base.join("new"))];
         std::fs::rename(&pairs[0].0, &pairs[0].1).unwrap();
-        let moved = crate::files::file_ops::moves_by_source(&pairs);
-        super::edit(
-            &file,
-            crate::files::file_io::IfMissing::LeaveMissing,
-            |all| {
-                for p in all {
-                    if let Some(to) = crate::files::file_ops::new_place(p, &moved) {
-                        *p = to;
-                    }
+        let moved = file_ops::moves_by_source(&pairs);
+        super::edit(&file, file_io::IfMissing::LeaveMissing, |all| {
+            for p in all {
+                if let Some(to) = file_ops::new_place(p, &moved) {
+                    *p = to;
                 }
-            },
-        )
+            }
+        })
         .unwrap();
         assert_eq!(super::load(&file).unwrap(), [base.join("new/a.jpg")]);
     }
@@ -1693,31 +1677,29 @@ mod tests {
     #[test]
     fn survives_broken_lists() {
         let seed = b"#EXTM3U\nb.jpg\n\"sub/a.jpg\"\nfile:///x%2Fy%zz.jpg\n";
-        for bytes in crate::support::test_support::broken(seed) {
+        for bytes in broken(seed) {
             super::parse_list(&bytes, std::path::Path::new("/"));
         }
     }
 
     /// As Rename Collection takes it.
-    fn picked(file: &std::path::Path) -> crate::files::file_io::PickedFingerprints {
-        let picked = crate::files::file_io::PickedFiles::new(vec![file.to_path_buf()]);
+    fn picked(file: &std::path::Path) -> file_io::PickedFingerprints {
+        let picked = file_io::PickedFiles::new(vec![file.to_path_buf()]);
         picked.wait_for_fingerprints().1
     }
 
     /// Risk: another window's edit lands in a new file of the old name.
     #[test]
     fn rename_waits_for_an_edit() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("trip.gqv");
         std::fs::write(&file, "#GQview collection\n\"/a.jpg\"\n").unwrap();
-        let held = crate::files::file_io::file_lock(&file).unwrap();
+        let held = file_io::file_lock(&file).unwrap();
         let renaming = {
             let file = file.clone();
-            crate::support::threads::spawn_in_a_test(move || {
-                super::rename(&file, "trip 2024", &picked(&file))
-            })
+            threads::spawn_in_a_test(move || super::rename(&file, "trip 2024", &picked(&file)))
         };
-        std::thread::sleep(std::time::Duration::from_millis(150));
+        thread::sleep(Duration::from_millis(150));
         assert!(file.exists(), "renamed while the edit held the lock");
         drop(held);
         let new = renaming.join().unwrap().unwrap();
@@ -1727,7 +1709,7 @@ mod tests {
     /// Never over another collection or to a name that is no file.
     #[test]
     fn renames_in_place() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (a, b) = (dir.join("a.gqv"), dir.join("b.gqv"));
         std::fs::write(&a, "a").unwrap();
         std::fs::write(&b, "b").unwrap();
@@ -1759,7 +1741,7 @@ mod tests {
         assert_eq!(super::parse(geeqie), [PathBuf::from("/p/1.jpg")]);
         // A new one is made, also in a folder not there yet (a new install), and one that cannot be
         // read is left as it is.
-        let own = crate::support::test_support::temp_dir();
+        let own = temp_dir();
         let dir = own.join("new");
         let file = dir.join("a.gqv");
         let free = |paths: &[PathBuf]| super::EntriesFreeToChange {
@@ -1767,21 +1749,11 @@ mod tests {
             _held_while_added: None,
         };
         assert_eq!(
-            super::append(
-                &file,
-                &free(&paths),
-                crate::files::file_io::IfMissing::Create
-            )
-            .unwrap(),
+            super::append(&file, &free(&paths), file_io::IfMissing::Create).unwrap(),
             2
         );
         assert_eq!(
-            super::append(
-                &file,
-                &free(&paths[..1]),
-                crate::files::file_io::IfMissing::LeaveMissing
-            )
-            .unwrap(),
+            super::append(&file, &free(&paths[..1]), file_io::IfMissing::LeaveMissing).unwrap(),
             0
         );
         let new = PathBuf::from("/n.jpg");
@@ -1789,32 +1761,20 @@ mod tests {
             super::append(
                 &file,
                 &free(&[new.clone(), new]),
-                crate::files::file_io::IfMissing::LeaveMissing
+                file_io::IfMissing::LeaveMissing
             )
             .unwrap(),
             1
         );
         // A collection picked from the menu that was renamed or trashed since is not made again.
         let gone = dir.join("gone.gqv");
-        let e = super::append(
-            &gone,
-            &free(&paths),
-            crate::files::file_io::IfMissing::LeaveMissing,
-        )
-        .unwrap_err();
+        let e = super::append(&gone, &free(&paths), file_io::IfMissing::LeaveMissing).unwrap_err();
         assert_eq!(e.kind(), std::io::ErrorKind::NotFound);
-        assert!(crate::files::file_io::is_surely_gone(&gone));
+        assert!(file_io::is_surely_gone(&gone));
         // A link to itself: reading fails, though not as missing.
         let unreadable = dir.join("b.gqv");
         std::os::unix::fs::symlink(&unreadable, &unreadable).unwrap();
-        assert!(
-            super::append(
-                &unreadable,
-                &free(&paths),
-                crate::files::file_io::IfMissing::Create
-            )
-            .is_err()
-        );
+        assert!(super::append(&unreadable, &free(&paths), file_io::IfMissing::Create).is_err());
         assert!(unreadable.symlink_metadata().unwrap().is_symlink());
     }
 
@@ -1822,44 +1782,31 @@ mod tests {
     #[test]
     fn keeps_what_other_windows_changed() {
         let p = |s: &str| PathBuf::from(s);
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("c.gqv");
         std::fs::write(&file, super::to_text(&[p("/a"), p("/b"), p("/c")], &[])).unwrap();
-        super::edit(
-            &file,
-            crate::files::file_io::IfMissing::LeaveMissing,
-            |all| all.retain(|x| x != &p("/a")),
-        )
+        super::edit(&file, file_io::IfMissing::LeaveMissing, |all| {
+            all.retain(|x| x != &p("/a"))
+        })
         .unwrap();
-        super::edit(
-            &file,
-            crate::files::file_io::IfMissing::LeaveMissing,
-            |all| (all.iter_mut().filter(|x| **x == p("/c"))).for_each(|x| *x = p("/d")),
-        )
+        super::edit(&file, file_io::IfMissing::LeaveMissing, |all| {
+            (all.iter_mut().filter(|x| **x == p("/c"))).for_each(|x| *x = p("/d"))
+        })
         .unwrap();
         assert_eq!(super::load(&file).unwrap(), [p("/b"), p("/d")]);
         // A change that changes nothing leaves the file as it was.
         let written = std::fs::metadata(&file).unwrap().modified().unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        super::edit(
-            &file,
-            crate::files::file_io::IfMissing::LeaveMissing,
-            |all| all.retain(|_| true),
-        )
+        thread::sleep(Duration::from_millis(20));
+        super::edit(&file, file_io::IfMissing::LeaveMissing, |all| {
+            all.retain(|_| true)
+        })
         .unwrap();
         assert_eq!(
             std::fs::metadata(&file).unwrap().modified().unwrap(),
             written
         );
         let gone = dir.join("gone.gqv");
-        assert!(
-            super::edit(
-                &gone,
-                crate::files::file_io::IfMissing::LeaveMissing,
-                |all| all.clear()
-            )
-            .is_err()
-        );
+        assert!(super::edit(&gone, file_io::IfMissing::LeaveMissing, |all| all.clear()).is_err());
         assert!(!gone.exists());
     }
 
@@ -1869,14 +1816,14 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let dir = super::collections_dir().unwrap();
         std::fs::create_dir_all(&dir).unwrap();
-        let saved = dir.join(format!("read-only-{}.gqv", std::process::id()));
-        let from = PathBuf::from(format!("/glimt-test-moved-{}/a.png", std::process::id()));
-        std::fs::write(&saved, super::to_text(std::slice::from_ref(&from), &[])).unwrap();
+        let saved = dir.join(format!("read-only-{}.gqv", process::id()));
+        let from = PathBuf::from(format!("/glimt-test-moved-{}/a.png", process::id()));
+        std::fs::write(&saved, super::to_text(slice::from_ref(&from), &[])).unwrap();
         std::fs::set_permissions(&saved, std::fs::Permissions::from_mode(0o444)).unwrap();
-        crate::files::file_io::take_saves_failed();
+        file_io::take_saves_failed();
         super::follow_in_collections(&[(from.clone(), from.with_file_name("b.png"))], None);
-        crate::files::file_io::wait_for_queued_writes();
-        let told = crate::files::file_io::take_saves_failed();
+        file_io::wait_for_queued_writes();
+        let told = file_io::take_saves_failed();
         std::fs::remove_file(&saved).unwrap();
         let name = saved.display().to_string();
         assert!(told.iter().any(|e| e.contains(&name)), "{told:?}");
@@ -1887,18 +1834,15 @@ mod tests {
     fn an_entry_moved_to_a_name_with_a_line_break_is_told() {
         let dir = super::collections_dir().unwrap();
         std::fs::create_dir_all(&dir).unwrap();
-        let saved = dir.join(format!("line-break-{}.gqv", std::process::id()));
-        let from = PathBuf::from(format!(
-            "/glimt-test-line-break-{}/a.png",
-            std::process::id()
-        ));
+        let saved = dir.join(format!("line-break-{}.gqv", process::id()));
+        let from = PathBuf::from(format!("/glimt-test-line-break-{}/a.png", process::id()));
         let kept = from.with_file_name("b.png");
         std::fs::write(&saved, super::to_text(&[from.clone(), kept.clone()], &[])).unwrap();
-        crate::files::file_io::take_saves_failed();
+        file_io::take_saves_failed();
         let to = from.parent().unwrap().join("new\nline/a.png");
         super::follow_in_collections(&[(from, to)], None);
-        crate::files::file_io::wait_for_queued_writes();
-        let told = crate::files::file_io::take_saves_failed();
+        file_io::wait_for_queued_writes();
+        let told = file_io::take_saves_failed();
         let now = super::load(&saved).unwrap();
         std::fs::remove_file(&saved).unwrap();
         assert_eq!(now, [kept]);
@@ -1908,7 +1852,7 @@ mod tests {
     /// The entry is written as it was spelled, whatever its real path.
     #[test]
     fn an_entry_through_a_link_to_a_name_with_a_line_break_is_kept() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         std::fs::create_dir_all(dir.join("new\nline")).unwrap();
         std::os::unix::fs::symlink(dir.join("new\nline"), dir.join("link")).unwrap();
         let (kept, taken_out) = (dir.join("link/a.png"), dir.join("b.png"));
@@ -1918,12 +1862,10 @@ mod tests {
             super::to_text(&[kept.clone(), taken_out.clone()], &[]),
         )
         .unwrap();
-        crate::files::file_io::take_saves_failed();
-        super::edit(
-            &saved,
-            crate::files::file_io::IfMissing::LeaveMissing,
-            |all| all.retain(|p| *p != taken_out),
-        )
+        file_io::take_saves_failed();
+        super::edit(&saved, file_io::IfMissing::LeaveMissing, |all| {
+            all.retain(|p| *p != taken_out)
+        })
         .unwrap();
         let now = super::load(&saved).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
@@ -1933,7 +1875,7 @@ mod tests {
     #[test]
     fn survives_broken_files() {
         let paths = [PathBuf::from("/a b/c.jpg"), PathBuf::from("/x/\"q\".png")];
-        for text in crate::support::test_support::broken(&super::to_text(&paths, &[])) {
+        for text in broken(&super::to_text(&paths, &[])) {
             super::parse(&text);
         }
     }
@@ -1943,7 +1885,7 @@ mod tests {
     fn a_plain_list_read_again_shows_its_files_change_and_keeps_the_windows() {
         use crate::support::test_support::{app_on, run_background_until};
         use crate::ui::actions::Action;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         for name in ["a.png", "b.png", "c.png", "d.png"] {
             image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
         }
@@ -1973,7 +1915,7 @@ mod tests {
         app.run(&ctx, Action::MoveFirst);
         assert_eq!(names(&app), ["c.png", "a.png"]);
         // A script appends d and takes a out.
-        crate::files::file_io::wait_for_queued_writes();
+        file_io::wait_for_queued_writes();
         std::fs::write(&list, "b.png\nc.png\nd.png\n").unwrap();
         refresh(&mut app);
         assert_eq!(names(&app), ["c.png", "d.png"]);
@@ -1989,7 +1931,7 @@ mod tests {
     #[test]
     fn the_changes_to_a_plain_list_go_with_the_list() {
         use crate::support::test_support::{open_now, run_background_until};
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         for name in ["a.png", "b.png", "c.png"] {
             image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
         }
@@ -1999,7 +1941,7 @@ mod tests {
         let list = std::path::absolute(&list).unwrap();
         app.list.select([1].into());
         app.run(&ctx, crate::ui::actions::Action::RemoveFromCollection);
-        crate::files::file_io::wait_for_queued_writes();
+        file_io::wait_for_queued_writes();
         {
             let lists = super::lock_even_if_poisoned(&super::WINDOW_LISTS);
             let kept = &lists[&list];
@@ -2010,7 +1952,7 @@ mod tests {
         assert!(run_background_until(&mut app, &ctx, |a| !a
             .folder
             .is_listing()));
-        crate::files::file_io::wait_for_queued_writes();
+        file_io::wait_for_queued_writes();
         assert!(!super::lock_even_if_poisoned(&super::WINDOW_LISTS).contains_key(&list));
     }
 
@@ -2018,7 +1960,7 @@ mod tests {
     #[test]
     fn a_move_of_an_image_the_search_hides_is_refused() {
         use crate::ui::actions::Action;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let names = ["a.png", "b.png", "c.png"];
         let mut gqv = String::from("#GQview collection\n");
         for name in names {
@@ -2055,7 +1997,7 @@ mod tests {
     #[test]
     fn a_move_under_a_search_moves_a_row_as_shown() {
         use crate::ui::actions::Action;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let names = ["a1.png", "x.png", "a2.png"];
         let mut gqv = String::from("#GQview collection\n");
         for name in names {
@@ -2094,7 +2036,7 @@ mod tests {
                 .unwrap_or_default()
                 .contains("another order")
         );
-        crate::files::file_io::wait_for_queued_writes();
+        file_io::wait_for_queued_writes();
     }
 
     /// Never past another moved one, and to the start or the end in their own order.
@@ -2151,7 +2093,7 @@ mod tests {
     #[test]
     fn a_list_saved_through_a_link_reads_back_by_either_path() {
         use crate::support::test_support::run_background_until;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let photos = dir.join("data/photos");
         std::fs::create_dir_all(photos.join("trip")).unwrap();
         std::fs::create_dir_all(photos.join("lists")).unwrap();

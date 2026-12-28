@@ -1281,6 +1281,7 @@ fn remove_orphaned_thumbnails_told(awaited: &crate::model::listing::ImagesAwaite
 #[cfg(test)]
 mod tests {
     use crate::support::test_support::app_on;
+    use crate::support::test_support::temp_dir;
 
     use super::*;
 
@@ -1579,7 +1580,7 @@ mod tests {
     #[test]
     fn escape_clears_the_preferences_search_then_closes() {
         use eframe::egui::{Event, Key, RawInput};
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, ctx) = app_on(&dir);
         let escape = |app: &mut crate::App| {
             let input = RawInput {
@@ -1615,7 +1616,7 @@ mod tests {
     #[test]
     fn a_change_during_a_drag_is_saved_when_preferences_closes() {
         use eframe::egui::{Event, Key, PointerButton, RawInput, pos2};
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, ctx) = app_on(&dir);
         app.preferences.show();
         app.preferences.has_unsaved = true;
@@ -1655,7 +1656,7 @@ mod tests {
     #[test]
     fn escape_in_a_field_or_popup_keeps_preferences_open() {
         use eframe::egui::{self, Event, Key, RawInput};
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, ctx) = app_on(&dir);
         app.preferences.show();
         let field = egui::Id::unique("a field of Preferences");
@@ -1743,7 +1744,7 @@ mod tests {
     /// With the Keyboard shortcuts header closed, and with Preferences closed.
     #[test]
     fn choosing_a_key_ends_with_its_row() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (mut app, ctx) = app_on(&dir);
         let mut time = 0.0;
         let mut frame = |app: &mut crate::App| {

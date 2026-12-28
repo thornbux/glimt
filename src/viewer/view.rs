@@ -2619,7 +2619,13 @@ fn notice_layout(messages: &[NoticeMessage], width: f32) -> egui::text::LayoutJo
 
 #[cfg(test)]
 mod tests {
+    use crate::images::decode;
+    use crate::model::listing;
     use crate::support::test_support::app_on;
+    use crate::support::test_support::{run_background_until, temp_dir};
+    use crate::support::threads;
+    use std::fs;
+    use std::thread;
 
     /// A pair that was never set aside gets a new number, so a screen reader is not told an old
     /// number for a new text.
@@ -2742,7 +2748,7 @@ mod tests {
     /// Going to another image leaves nothing of the one before.
     #[test]
     fn another_image_starts_afresh() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         for name in ["a.png", "b.png"] {
             image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
         }
@@ -2763,7 +2769,7 @@ mod tests {
     #[test]
     fn a_decode_again_keeps_the_sharp_image_of_the_same_file() {
         use eframe::egui::{Color32, ColorImage};
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         for name in ["a.png", "b.png"] {
             image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
         }
@@ -2794,7 +2800,7 @@ mod tests {
     /// or, when it failed, tried again (#391).
     #[test]
     fn an_image_left_lets_go_of_its_zoomed_part() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         for name in ["a.png", "b.png"] {
             image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
         }
@@ -2816,7 +2822,7 @@ mod tests {
     /// until its decode is in (#256).
     #[test]
     fn an_image_read_ahead_is_awaited_once_it_is_the_next_one() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         for name in ["a.png", "b.png", "c.png", "d.png", "e.png", "f.png"] {
             image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
         }
@@ -2839,24 +2845,23 @@ mod tests {
             "the next image now"
         );
         let tree = dir.join("tree");
-        std::fs::create_dir_all(tree.join("sub")).unwrap();
-        std::fs::write(tree.join("sub").join("1.jpg"), "x").unwrap();
+        fs::create_dir_all(tree.join("sub")).unwrap();
+        fs::write(tree.join("sub").join("1.jpg"), "x").unwrap();
         crate::files::new_names::test_mount(&tree, Some("cifs"));
         let walk = {
             let (tree, awaited) = (tree.clone(), app.decoding.images_awaited().clone());
-            crate::support::threads::spawn_in_a_test(move || {
-                let types = crate::model::listing::Types {
+            threads::spawn_in_a_test(move || {
+                let types = listing::Types {
                     images: true,
                     raw: false,
                     videos: false,
                     hidden: false,
                 };
                 let stop = std::sync::atomic::AtomicBool::new(false);
-                crate::model::listing::list_tree(&tree, types, &stop, &awaited, |_| {}, |_| {})
-                    .is_ok()
+                listing::list_tree(&tree, types, &stop, &awaited, |_| {}, |_| {}).is_ok()
             })
         };
-        std::thread::sleep(std::time::Duration::from_millis(300));
+        thread::sleep(std::time::Duration::from_millis(300));
         let waited = !walk.is_finished();
         let start = std::time::Instant::now();
         while !awaited(&app).is_empty() && start.elapsed() < std::time::Duration::from_secs(5) {
@@ -2890,15 +2895,13 @@ mod tests {
     #[cfg(feature = "svg")]
     #[test]
     fn an_svg_at_full_resolution_fills_the_largest_texture() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let icon = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"50\"/>";
-        std::fs::write(dir.join("a.svg"), icon).unwrap();
+        fs::write(dir.join("a.svg"), icon).unwrap();
         let (mut app, ctx) = app_on(&dir);
         app.refill_preload();
         let shown = |app: &crate::App| app.list.loaded_images().contains_key(&0);
-        assert!(crate::support::test_support::run_background_until(
-            &mut app, &ctx, shown
-        ));
+        assert!(run_background_until(&mut app, &ctx, shown));
         app.request_decode(0, true);
         let largest = app.decoding.max_side;
         let asked = app.list.decodes_pending().get(&(0, true)).map(|job| job.2);
@@ -2909,29 +2912,23 @@ mod tests {
     /// not asked for again.
     #[test]
     fn a_failed_full_resolution_decode_leaves_the_size_shown() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         for name in ["a.png", "b.png"] {
             image::RgbImage::new(8, 8).save(dir.join(name)).unwrap();
         }
         let (mut app, ctx) = app_on(&dir);
         let loaded = |a: &crate::App| a.list.loaded_images().contains_key(&0);
-        assert!(crate::support::test_support::run_background_until(
-            &mut app, &ctx, loaded
-        ));
-        std::fs::rename(dir.join("a.png"), dir.join("a.away")).unwrap();
+        assert!(run_background_until(&mut app, &ctx, loaded));
+        fs::rename(dir.join("a.png"), dir.join("a.away")).unwrap();
         app.request_decode(0, true);
         let answered = |a: &crate::App| !a.list.decodes_pending().contains_key(&(0, true));
-        assert!(crate::support::test_support::run_background_until(
-            &mut app, &ctx, answered
-        ));
-        std::fs::rename(dir.join("a.away"), dir.join("a.png")).unwrap();
+        assert!(run_background_until(&mut app, &ctx, answered));
+        fs::rename(dir.join("a.away"), dir.join("a.png")).unwrap();
         app.request_decode(0, true);
         assert!(!app.list.decodes_pending().contains_key(&(0, true)));
         app.list.forget_loaded_image(0);
         app.request_decode(0, false);
-        assert!(crate::support::test_support::run_background_until(
-            &mut app, &ctx, loaded
-        ));
+        assert!(run_background_until(&mut app, &ctx, loaded));
         assert!(!app.list.decode_errors().contains_key(&0));
     }
 
@@ -2939,7 +2936,7 @@ mod tests {
     #[test]
     fn a_pane_key_follows_the_grid() {
         use crate::ui::actions::Action;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         for name in ["a.png", "b.png", "c.png"] {
             image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
         }
@@ -2964,7 +2961,7 @@ mod tests {
     #[test]
     fn a_pane_key_in_compare_shows_the_compared_image() {
         use crate::ui::actions::Action;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         for name in ["a.png", "b.png", "c.png", "d.png", "e.png"] {
             image::RgbImage::new(4, 4).save(dir.join(name)).unwrap();
         }
@@ -3108,11 +3105,11 @@ mod tests {
         use std::sync::atomic::{AtomicBool, AtomicUsize};
         use std::sync::{Arc, Mutex};
         use std::time::{Duration, Instant};
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         test_mount(&dir, Some("cifs"));
         let (kept, awaited) = (
             Arc::new(Mutex::new(Vec::new())),
-            crate::model::listing::ImagesAwaited::default(),
+            listing::ImagesAwaited::default(),
         );
         awaited.set(vec![dir.join("shown.jpg")]);
         // Two decoders, as the last one does not wait at the gate.
@@ -3126,7 +3123,7 @@ mod tests {
         let job = |name: &str| super::DecodeJob {
             size: super::DecodeSize::Shown,
             path: dir.join(name),
-            page: crate::images::decode::PageNumber(0),
+            page: decode::PageNumber(0),
             request_number: 1,
             max_box: [100, 100],
         };
@@ -3139,13 +3136,12 @@ mod tests {
             "{:?}",
             began.elapsed()
         );
-        *crate::support::threads::lock_even_if_poisoned(&kept) =
-            vec![dir.join("shown.jpg"), dir.join("next.jpg")];
+        *threads::lock_even_if_poisoned(&kept) = vec![dir.join("shown.jpg"), dir.join("next.jpg")];
         jobs.send(job("next.jpg")).unwrap();
-        std::thread::sleep(Duration::from_millis(300));
+        thread::sleep(Duration::from_millis(300));
         assert!(done.try_recv().is_err(), "it waits for the image awaited");
         let passed = Instant::now();
-        *crate::support::threads::lock_even_if_poisoned(&kept) = vec![dir.join("shown.jpg")];
+        *threads::lock_even_if_poisoned(&kept) = vec![dir.join("shown.jpg")];
         let answer = done.recv_timeout(Duration::from_secs(10)).unwrap();
         assert!(answer.result.is_none());
         assert!(
@@ -3163,12 +3159,12 @@ mod tests {
         use std::sync::atomic::{AtomicBool, AtomicUsize};
         use std::sync::{Arc, Mutex};
         use std::time::{Duration, Instant};
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         test_mount(&dir, Some("cifs"));
         let kept = ["shown.jpg", "next.jpg", "after.jpg"].map(|name| dir.join(name));
         let (kept, awaited) = (
             Arc::new(Mutex::new(kept.to_vec())),
-            crate::model::listing::ImagesAwaited::default(),
+            listing::ImagesAwaited::default(),
         );
         awaited.set(vec![dir.join("shown.jpg")]);
         let (jobs, done) = super::spawn_decoders(
@@ -3181,12 +3177,12 @@ mod tests {
         let job = |name: &str| super::DecodeJob {
             size: super::DecodeSize::Shown,
             path: dir.join(name),
-            page: crate::images::decode::PageNumber(0),
+            page: decode::PageNumber(0),
             request_number: 1,
             max_box: [100, 100],
         };
         jobs.send(job("next.jpg")).unwrap();
-        std::thread::sleep(Duration::from_millis(300));
+        thread::sleep(Duration::from_millis(300));
         assert!(done.try_recv().is_err(), "it waits for the image awaited");
         let began = Instant::now();
         jobs.send(job("after.jpg")).unwrap();

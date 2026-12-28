@@ -2396,11 +2396,16 @@ fn webp_with_metadata(
 
 #[cfg(test)]
 mod tests {
+    use crate::images::save;
+    use crate::metadata::exif;
+    use crate::support::test_support::{broken, temp_dir};
     use std::collections::HashSet;
+    use std::fs;
+    use std::path::Path;
 
     #[test]
     fn survives_broken_sharing_file() {
-        for bytes in crate::support::test_support::broken(b"gps\nmaker-notes\nArtist\n0x9003\n") {
+        for bytes in broken(b"gps\nmaker-notes\nArtist\n0x9003\n") {
             super::LeftOut::parse(&String::from_utf8_lossy(&bytes));
         }
     }
@@ -2558,10 +2563,10 @@ mod tests {
 
     /// Writes `bytes` as `name` in `dir`, with the test sidecar, and copies it leaving out the
     /// place and the serial number. Returns the copy.
-    fn shared(dir: &std::path::Path, name: &str, bytes: &[u8]) -> Vec<u8> {
+    fn shared(dir: &Path, name: &str, bytes: &[u8]) -> Vec<u8> {
         let path = dir.join(name);
-        std::fs::write(&path, bytes).unwrap();
-        std::fs::write(crate::metadata::xmp::sidecar(&path), SIDECAR).unwrap();
+        fs::write(&path, bytes).unwrap();
+        fs::write(crate::metadata::xmp::sidecar(&path), SIDECAR).unwrap();
         let found = super::tags_of(&path).unwrap().unwrap();
         for tag in [
             "GPSMapDatum",
@@ -2607,7 +2612,7 @@ mod tests {
     /// and the IPTC creator are kept.
     #[test]
     fn a_jpeg_copy_leaves_out_what_was_chosen() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let mut jpeg = Vec::new();
         let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90);
         picture().write_with_encoder(encoder).unwrap();
@@ -2634,7 +2639,7 @@ mod tests {
         let original = [&jpeg[..2], &segments, &jpeg[2..]].concat();
         let copy = shared(&dir, "a.jpg", &original);
         check(&original, &copy);
-        let scans = crate::metadata::exif::jpeg_scan_start(&jpeg).unwrap();
+        let scans = exif::jpeg_scan_start(&jpeg).unwrap();
         assert!(copy.ends_with(&jpeg[scans..]), "the image data changed");
         let has = |text: &[u8]| copy.windows(text.len()).any(|w| w == text);
         assert!(has(b"Ola Nordmann") && has(b"a note"));
@@ -2643,7 +2648,7 @@ mod tests {
     /// Every IDAT chunk byte for byte, and the text chunks kept.
     #[test]
     fn a_png_copy_leaves_out_what_was_chosen() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let mut png = Vec::new();
         let encoder = image::codecs::png::PngEncoder::new(&mut png);
         picture().write_with_encoder(encoder).unwrap();
@@ -2673,11 +2678,11 @@ mod tests {
     /// Its image chunk is kept byte for byte.
     #[test]
     fn a_webp_copy_leaves_out_what_was_chosen() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let mut webp = Vec::new();
         let encoder = image::codecs::webp::WebPEncoder::new_lossless(&mut webp);
         picture().write_with_encoder(encoder).unwrap();
-        let save = crate::images::save::webp_with_chunk;
+        let save = save::webp_with_chunk;
         let with_exif = save(&webp, b"EXIF", &exif_block(), 16, 16).unwrap();
         let original = save(&with_exif, b"XMP ", XMP.as_bytes(), 16, 16).unwrap();
         let copy = shared(&dir, "a.webp", &original);
@@ -2721,7 +2726,7 @@ mod tests {
     /// properties (`drone-dji:`), and not in Exif's GPS properties under another prefix (`ns1:`).
     #[test]
     fn place_alone_leaves_no_gps_anywhere() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let encode = |size: u32| {
             let mut jpeg = Vec::new();
             let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90);
@@ -2749,7 +2754,7 @@ mod tests {
         .concat();
         let original = [&main[..2], &segments, &main[2..], &second].concat();
         let path = dir.join("drone.jpg");
-        std::fs::write(&path, &original).unwrap();
+        fs::write(&path, &original).unwrap();
         let found = super::tags_of(&path).unwrap().unwrap();
         let mut left_out = super::LeftOut::default();
         left_out.set_group(super::Group::Place, true);
@@ -2797,7 +2802,7 @@ mod tests {
             assert!(left_out.is_left_out(block), "{block} is kept");
         }
         assert!(!left_out.is_left_out(super::JFIF_THUMBNAIL) && !left_out.is_left_out("Make"));
-        left_out.set_tag(crate::metadata::exif::EXIF_THUMBNAIL, true);
+        left_out.set_tag(exif::EXIF_THUMBNAIL, true);
         assert!(left_out.is_left_out(super::JFIF_THUMBNAIL));
         let mut dated = super::LeftOut::default();
         dated.set_tag("DateTime", true);
@@ -2872,7 +2877,7 @@ mod tests {
             ("dc:subject", &[Keywords]),
             ("XPKeywords", &[Keywords]),
             ("Iptc4xmpCore:AltTextAccessibility", &[Keywords]),
-            (crate::metadata::exif::EXIF_THUMBNAIL, &[Preview]),
+            (exif::EXIF_THUMBNAIL, &[Preview]),
             ("ExposureTime", &[Other]),
             ("exif:ExposureTime", &[Other]),
             ("SubjectDistance", &[Other]),
@@ -3060,13 +3065,13 @@ mod tests {
     /// once saved.
     #[test]
     fn a_png_keyword_named_like_a_group_word_stays_a_tag() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let mut png = Vec::new();
         let encoder = image::codecs::png::PngEncoder::new(&mut png);
         picture().write_with_encoder(encoder).unwrap();
         let chunk = super::png_chunk(b"tEXt", b"group:x\0v");
         let path = dir.join("a.png");
-        std::fs::write(&path, [&png[..33], &chunk, &png[33..]].concat()).unwrap();
+        fs::write(&path, [&png[..33], &chunk, &png[33..]].concat()).unwrap();
         let found = super::tags_of(&path).unwrap().unwrap();
         assert!(found.contains(&"PNG text group:x".to_owned()), "{found:?}");
         assert!(
@@ -3095,13 +3100,13 @@ mod tests {
     /// ticking it, adds no word to the saved choice. Risk: GPSLatitude is kept.
     #[test]
     fn a_line_break_in_a_name_adds_nothing_to_the_choice() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let mut png = Vec::new();
         let encoder = image::codecs::png::PngEncoder::new(&mut png);
         picture().write_with_encoder(encoder).unwrap();
         let chunk = super::png_chunk(b"tEXt", b"x\nkeep:GPSLatitude\r\0v");
         let path = dir.join("a.png");
-        std::fs::write(&path, [&png[..33], &chunk, &png[33..]].concat()).unwrap();
+        fs::write(&path, [&png[..33], &chunk, &png[33..]].concat()).unwrap();
         let found = super::tags_of(&path).unwrap().unwrap();
         let name = found.iter().find(|t| t.starts_with('x')).unwrap();
         assert!(!name.chars().any(char::is_control), "{name:?}");
@@ -3267,8 +3272,7 @@ mod tests {
             jpeg
         };
         let (main, gain_map) = (encode(16), encode(8));
-        let gain_map_scans =
-            gain_map[crate::metadata::exif::jpeg_scan_start(&gain_map).unwrap()..].to_vec();
+        let gain_map_scans = gain_map[exif::jpeg_scan_start(&gain_map).unwrap()..].to_vec();
         let exif_of =
             |block: Vec<u8>| super::jpeg_segment(0xe1, &[&b"Exif\0\0"[..], &block].concat());
         let exif = exif_of(exif_block());
@@ -3401,10 +3405,10 @@ mod tests {
     /// now is, and its XMP and the main image's hdrgm:Version are no tags.
     #[test]
     fn an_ultra_hdr_gain_map_stays_without_its_metadata() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (original, gain_map_scans) = hdr_jpeg(Marking::UltraHdr);
         let path = dir.join("hdr.jpg");
-        std::fs::write(&path, &original).unwrap();
+        fs::write(&path, &original).unwrap();
         let found = super::tags_of(&path).unwrap().unwrap();
         let mut left_out = super::LeftOut::default();
         left_out.set_group(super::Group::Place, true);
@@ -3451,10 +3455,10 @@ mod tests {
     /// that segment, at the place the new MPF index names.
     #[test]
     fn an_iso_gain_map_stays_without_its_metadata() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (original, gain_map_scans) = hdr_jpeg(Marking::Iso);
         let path = dir.join("hdr.jpg");
-        std::fs::write(&path, &original).unwrap();
+        fs::write(&path, &original).unwrap();
         let found = super::tags_of(&path).unwrap().unwrap();
         let mut left_out = super::LeftOut::default();
         left_out.set_group(super::Group::Place, true);
@@ -3482,10 +3486,10 @@ mod tests {
     /// need.
     #[test]
     fn an_iphone_gain_map_stays_without_its_metadata() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (original, gain_map_scans) = hdr_jpeg(Marking::Apple);
         let path = dir.join("iphone.jpg");
-        std::fs::write(&path, &original).unwrap();
+        fs::write(&path, &original).unwrap();
         let found = super::tags_of(&path).unwrap().unwrap();
         assert!(found.iter().any(|t| t == "MakerNote"), "{found:?}");
         let mut left_out = super::LeftOut::default();
@@ -3545,7 +3549,7 @@ mod tests {
     /// of them.
     #[test]
     fn a_motion_photo_without_its_video_says_no_video() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let mut jpeg = Vec::new();
         let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90);
         picture().write_with_encoder(encoder).unwrap();
@@ -3569,7 +3573,7 @@ mod tests {
         let xmp = super::jpeg_segment(0xe1, &[super::XMP_NAME, xmp.as_bytes()].concat());
         let original = [&jpeg[..2], &xmp, &jpeg[2..], video].concat();
         let path = dir.join("PXL_MP.jpg");
-        std::fs::write(&path, &original).unwrap();
+        fs::write(&path, &original).unwrap();
         let found = super::tags_of(&path).unwrap().unwrap();
         assert!(
             found.iter().any(|t| t == "GCamera:MotionPhoto"),
@@ -3601,7 +3605,7 @@ mod tests {
     /// kept it moves into a JFXX segment of its own.
     #[test]
     fn a_jfif_thumbnail_is_a_preview() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let mut jpeg = Vec::new();
         let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90);
         picture().write_with_encoder(encoder).unwrap();
@@ -3614,7 +3618,7 @@ mod tests {
         let jfif = super::jpeg_segment(0xe0, b"JFIF\0\x01\x01\0\0\x01\0\x01\x02\x01TH-UMB");
         let original = [&jpeg[..2], &jfif, &jpeg[rest..]].concat();
         let path = dir.join("a.jpg");
-        std::fs::write(&path, &original).unwrap();
+        fs::write(&path, &original).unwrap();
         let found = super::tags_of(&path).unwrap().unwrap();
         assert!(
             found.iter().any(|t| t == super::JFIF_THUMBNAIL),
@@ -3636,7 +3640,7 @@ mod tests {
     #[test]
     fn remove_all_keeps_the_profile_and_the_orientation() {
         use image::{ImageDecoder, ImageEncoder};
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let profile = b"ICC-PROFILE-OF-THE-TEST".to_vec();
         let xmp = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF \
             xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description \
@@ -3666,11 +3670,10 @@ mod tests {
         encoder.set_icc_profile(profile.clone()).unwrap();
         encoder.set_exif_metadata(exif_block()).unwrap();
         picture().write_with_encoder(encoder).unwrap();
-        let webp =
-            crate::images::save::webp_with_chunk(&webp, b"XMP ", xmp.as_bytes(), 16, 16).unwrap();
+        let webp = save::webp_with_chunk(&webp, b"XMP ", xmp.as_bytes(), 16, 16).unwrap();
         for (name, original) in [("a.jpg", jpeg), ("a.png", png), ("a.webp", webp)] {
             let path = dir.join(name);
-            std::fs::write(&path, &original).unwrap();
+            fs::write(&path, &original).unwrap();
             let found = super::tags_of(&path).unwrap().unwrap();
             let mut left_out = super::LeftOut::default();
             left_out.remove_all();
@@ -3699,7 +3702,7 @@ mod tests {
     /// is left out. Risk: a validator calls the copy tampered with.
     #[test]
     fn content_credentials_are_never_copied() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let jumbf = b"JP\0\x01\0\0\0\x01\0\0\0\x20jumbc2pa-MANIFEST-SECRET";
         let mut jpeg = Vec::new();
         let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90);
@@ -3712,12 +3715,12 @@ mod tests {
         let mut webp = Vec::new();
         let encoder = image::codecs::webp::WebPEncoder::new_lossless(&mut webp);
         picture().write_with_encoder(encoder).unwrap();
-        let mut webp = crate::images::save::webp_with_chunk(&webp, b"C2PA", jumbf, 16, 16).unwrap();
+        let mut webp = save::webp_with_chunk(&webp, b"C2PA", jumbf, 16, 16).unwrap();
         // The extended header's flag of XMP, which that sets for a chunk it does not know.
         webp[20] &= !0x04;
         for (name, original) in [("a.jpg", jpeg), ("a.png", png), ("a.webp", webp)] {
             let path = dir.join(name);
-            std::fs::write(&path, &original).unwrap();
+            fs::write(&path, &original).unwrap();
             let found = super::tags_of(&path).unwrap().unwrap();
             let copy = super::copy(&path, &found.iter().cloned().collect())
                 .unwrap()
@@ -3742,7 +3745,7 @@ mod tests {
     /// is without those bytes.
     #[test]
     fn copies_files_with_bytes_between_their_parts() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let mut jpeg = Vec::new();
         let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90);
         picture().write_with_encoder(encoder).unwrap();
@@ -3754,7 +3757,7 @@ mod tests {
         let trailing = [&webp[..], b"TRAILERJUNK"].concat();
         for (name, original) in [("a.jpg", junky), ("a.webp", trailing)] {
             let path = dir.join(name);
-            std::fs::write(&path, &original).unwrap();
+            fs::write(&path, &original).unwrap();
             let found = super::tags_of(&path).unwrap().unwrap();
             let copy = super::copy(&path, &found.into_iter().collect())
                 .unwrap()
@@ -3770,7 +3773,7 @@ mod tests {
     /// in every copy, as text after them has no tag to be left out by.
     #[test]
     fn jpeg_markers_a_decoder_does_not_need_are_tags() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let mut jpeg = Vec::new();
         let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90);
         picture().write_with_encoder(encoder).unwrap();
@@ -3779,7 +3782,7 @@ mod tests {
         let adobe = super::jpeg_segment(0xee, b"Adobe\0\x64\0\0\0\0\x01AFTER-ADOBE");
         let original = [&jpeg[..2], &jpg0, &adobe, &jpeg[2..]].concat();
         let path = dir.join("a.jpg");
-        std::fs::write(&path, &original).unwrap();
+        fs::write(&path, &original).unwrap();
         let found = super::tags_of(&path).unwrap().unwrap();
         assert!(found.iter().any(|t| t == "JPEG marker 0xf0"), "{found:?}");
         let has = |b: &[u8], text: &[u8]| b.windows(text.len()).any(|w| w == text);
@@ -3799,7 +3802,7 @@ mod tests {
     /// a copy of a DNL JPEG has height 0.
     #[test]
     fn markers_a_decoder_needs_stay() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let mut jpeg = Vec::new();
         let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90);
         picture().write_with_encoder(encoder).unwrap();
@@ -3813,7 +3816,7 @@ mod tests {
         assert_eq!(jpeg[scan_end..], [0xff, 0xd9]);
         let original = [&jpeg[..scan_end], &needed.concat(), &jpeg[scan_end..]].concat();
         let path = dir.join("a.jpg");
-        std::fs::write(&path, &original).unwrap();
+        fs::write(&path, &original).unwrap();
         let found = super::tags_of(&path).unwrap().unwrap();
         assert!(
             !found.iter().any(|t| t.starts_with("JPEG marker")),
@@ -3839,9 +3842,9 @@ mod tests {
 
     /// A file of `size` bytes at `path` with `parts` at their places and holes between them, so a
     /// test has a file of hundreds of megabytes that takes no room on the disk.
-    fn sparse(path: &std::path::Path, size: u64, parts: &[(u64, &[u8])]) {
+    fn sparse(path: &Path, size: u64, parts: &[(u64, &[u8])]) {
         use std::io::{Seek, Write};
-        let mut file = std::fs::File::create(path).unwrap();
+        let mut file = fs::File::create(path).unwrap();
         file.set_len(size).unwrap();
         for (at, bytes) in parts {
             file.seek(std::io::SeekFrom::Start(*at)).unwrap();
@@ -3852,7 +3855,7 @@ mod tests {
     /// Not an error, and its tags are not looked for.
     #[test]
     fn a_large_video_is_another_format() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let path = dir.join("a.mp4");
         sparse(&path, 600 << 20, &[(0, b"\0\0\0\x18ftypmp42\0\0\0\0")]);
         assert_eq!(super::tags_of(&path), Ok(None));
@@ -3863,7 +3866,7 @@ mod tests {
     /// JPEG's image.
     #[test]
     fn reads_the_tags_of_large_files_without_their_image_data() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let size: u64 = 600 << 20;
         let mut jpeg = Vec::new();
         let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90);
@@ -3956,12 +3959,12 @@ mod tests {
         image::RgbImage::new(8, 8)
             .write_with_encoder(image::codecs::webp::WebPEncoder::new_lossless(&mut webp))
             .unwrap();
-        let webp = crate::images::save::webp_with_chunk(&webp, b"XMP ", b"<x/>", 8, 8).unwrap();
+        let webp = save::webp_with_chunk(&webp, b"XMP ", b"<x/>", 8, 8).unwrap();
         let keeps = |_: &str| true;
         let markings = [Marking::UltraHdr, Marking::Iso, Marking::Apple];
         let hdr = markings.map(|m| hdr_jpeg(m).0);
         for seed in [jpeg, png, webp].into_iter().chain(hdr) {
-            for data in crate::support::test_support::broken(&seed) {
+            for data in broken(&seed) {
                 if let Ok(Some(walked)) = super::walk(&data) {
                     let gain_map = walked.gain_map.as_deref().map(super::gain_map_copy);
                     let gain_map = gain_map.and_then(Result::ok);
@@ -3971,7 +3974,7 @@ mod tests {
             }
         }
         let resources = b"8BIM\x04\x04\0\0\0\0\0\x0a\x1c\x02\x50\0\x05Kari \x1c\x02";
-        for data in crate::support::test_support::broken(resources) {
+        for data in broken(resources) {
             for (_, _, data) in super::photoshop_resources(&data).unwrap_or_default() {
                 super::iim_properties(data);
             }
@@ -4046,11 +4049,11 @@ mod tests {
         picture()
             .write_with_encoder(image::codecs::webp::WebPEncoder::new_lossless(&mut webp))
             .unwrap();
-        let webp = crate::images::save::webp_with_chunk(&webp, b"XMP ", XMP.as_bytes(), 16, 16);
+        let webp = save::webp_with_chunk(&webp, b"XMP ", XMP.as_bytes(), 16, 16);
         let jpeg = hdr_jpeg(Marking::UltraHdr).0;
         // The first read takes the main image's first scan, but not the gain map after it.
-        let first_read = crate::metadata::exif::jpeg_scan_start(&jpeg).unwrap() as u64 + 16;
-        for data in crate::support::test_support::broken(&jpeg) {
+        let first_read = exif::jpeg_scan_start(&jpeg).unwrap() as u64 + 16;
+        for data in broken(&jpeg) {
             let file = std::io::Cursor::new(&data);
             if let Ok(head) = super::jpeg_without_scans(file, data.len() as u64, first_read) {
                 let _ = super::walk(&head);
@@ -4060,7 +4063,7 @@ mod tests {
             (png.concat(), Container::Png),
             (webp.unwrap(), Container::WebP),
         ] {
-            for data in crate::support::test_support::broken(&seed) {
+            for data in broken(&seed) {
                 let Some(head) = data.get(..12) else {
                     continue;
                 };
@@ -4085,7 +4088,7 @@ mod tests {
     /// to the same pixels.
     #[test]
     fn text_after_a_segments_tables_is_left_out() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let mut original = Vec::new();
         let pixels = image::RgbImage::from_fn(16, 16, |x, y| image::Rgb([x as u8 * 9, y as u8, 7]));
         image::codecs::jpeg::JpegEncoder::new(&mut original)
@@ -4105,7 +4108,7 @@ mod tests {
             original.splice(at + 2 + len..at + 2 + len, text);
         }
         let path = dir.join("tables.jpg");
-        std::fs::write(&path, &original).unwrap();
+        fs::write(&path, &original).unwrap();
         let copy = super::copy(&path, &std::collections::HashSet::new())
             .unwrap()
             .unwrap();
@@ -4121,7 +4124,7 @@ mod tests {
     /// Tiny ones that a crafted file holds by the million. Risk: a list many times the file's size.
     #[test]
     fn a_jpeg_of_too_many_segments_is_not_walked() {
-        let segments = crate::metadata::exif::MAX_JPEG_SEGMENTS + 10;
+        let segments = exif::MAX_JPEG_SEGMENTS + 10;
         let mut data = vec![0xff, 0xd8];
         data.extend([0xff, 0xfe, 0, 2].repeat(segments));
         data.extend([0xff, 0xd9]);

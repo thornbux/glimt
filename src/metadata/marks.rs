@@ -1208,7 +1208,17 @@ pub fn text((bits, stars): (u8, u8)) -> ShownText {
 
 #[cfg(test)]
 mod tests {
+    use crate::files::config;
+    use crate::files::trash;
+    use crate::model::list;
+    use crate::support::test_support::{SimulatedShare, app_on, broken, temp_dir, unlisted};
     use crate::support::threads::lock_even_if_poisoned;
+    use crate::ui::actions;
+    use std::collections::HashMap;
+    use std::path::Path;
+    use std::slice;
+    use std::sync::mpsc;
+    use std::time::Duration;
 
     /// As text.
     fn set_rating(xmp: &str, stars: u8) -> Option<String> {
@@ -1224,8 +1234,8 @@ mod tests {
         use std::path::PathBuf;
         let (a, c) = (PathBuf::from("/p/a.jpg"), PathBuf::from("/p/c.jpg"));
         // c.jpg held 4 stars of an older file when the job began, and mark 1 was set there.
-        let begun = std::collections::HashMap::from([(c.clone(), (0, 4))]);
-        let map = || std::collections::HashMap::from([(a.clone(), (0, 3)), (c.clone(), (1, 4))]);
+        let begun = HashMap::from([(c.clone(), (0, 4))]);
+        let map = || HashMap::from([(a.clone(), (0, 3)), (c.clone(), (1, 4))]);
         let mut renamed = map();
         super::follow_pairs(
             &mut renamed,
@@ -1254,15 +1264,15 @@ mod tests {
     #[test]
     fn the_old_marks_file_is_moved_and_never_lost() {
         use super::{MarksMove, move_marks_file};
-        let dir = crate::support::test_support::temp_dir();
-        let old = crate::files::config::OwnPath::in_a_test(&dir.join("state/marks"));
+        let dir = temp_dir();
+        let old = config::OwnPath::in_a_test(&dir.join("state/marks"));
         let new = dir.join("data/glimt/marks");
         std::fs::create_dir_all(old.parent().unwrap()).unwrap();
         let line = "1\t3\t/photos/a.jpg\n";
         // Only the old one, on one disk and to another.
         for crosses_devices in [false, true] {
             std::fs::write(&old, line).unwrap();
-            let share = crate::support::test_support::SimulatedShare::over(&dir);
+            let share = SimulatedShare::over(&dir);
             if crosses_devices {
                 share.moves_cross_devices();
             }
@@ -1313,8 +1323,8 @@ mod tests {
     #[test]
     fn a_window_of_0_95_writes_the_moved_marks_file_through_the_link() {
         use super::{Edit, MarksMove, move_marks_file};
-        let dir = crate::support::test_support::temp_dir();
-        let old = crate::files::config::OwnPath::in_a_test(&dir.join("state/marks"));
+        let dir = temp_dir();
+        let old = config::OwnPath::in_a_test(&dir.join("state/marks"));
         let new = dir.join("data/glimt/marks");
         std::fs::create_dir_all(old.parent().unwrap()).unwrap();
         std::fs::write(&old, "1\t3\t/photos/a.jpg\n2\t0\t/photos/b.jpg\n").unwrap();
@@ -1344,16 +1354,14 @@ mod tests {
     #[test]
     fn one_marks_file_under_both_names_is_not_moved() {
         use super::{MarksMove, move_marks_file};
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let data = dir.join("data/glimt");
         std::fs::create_dir_all(&data).unwrap();
         std::os::unix::fs::symlink(&data, dir.join("state")).unwrap();
         let line = "1\t3\t/photos/a.jpg\n";
         let file = data.join("marks");
         std::fs::write(&file, line).unwrap();
-        for old in [file.clone(), dir.join("state/marks")]
-            .map(|p| crate::files::config::OwnPath::in_a_test(&p))
-        {
+        for old in [file.clone(), dir.join("state/marks")].map(|p| config::OwnPath::in_a_test(&p)) {
             assert_eq!(move_marks_file(&old, &file), MarksMove::Done);
             assert_eq!(std::fs::read_to_string(&file).unwrap(), line);
         }
@@ -1364,8 +1372,8 @@ mod tests {
     #[test]
     fn the_same_marks_under_both_names_are_kept_when_a_look_fails() {
         use super::{MarksMove, move_marks_file_by};
-        let dir = crate::support::test_support::temp_dir();
-        let old = crate::files::config::OwnPath::in_a_test(&dir.join("state/marks"));
+        let dir = temp_dir();
+        let old = config::OwnPath::in_a_test(&dir.join("state/marks"));
         let new = dir.join("data/glimt/marks");
         std::fs::create_dir_all(old.parent().unwrap()).unwrap();
         std::fs::create_dir_all(new.parent().unwrap()).unwrap();
@@ -1373,7 +1381,7 @@ mod tests {
         std::fs::write(&old, line).unwrap();
         std::fs::write(&new, line).unwrap();
         crate::files::file_io::take_saves_failed();
-        let failing = |file: &std::path::Path| match file.starts_with(dir.join("state")) {
+        let failing = |file: &Path| match file.starts_with(dir.join("state")) {
             true => Err("the share did not answer".into()),
             false => Ok(Ok((1, 2))),
         };
@@ -1392,26 +1400,23 @@ mod tests {
     /// nothing.
     #[test]
     fn a_marks_file_that_cannot_be_looked_at_does_not_hang_the_move() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let data = dir.join("data/glimt");
         std::fs::create_dir_all(&data).unwrap();
         std::os::unix::fs::symlink(&data, dir.join("state")).unwrap();
         let file = data.join("marks");
         std::os::unix::fs::symlink("marks", &file).unwrap();
         let (old, new) = (
-            crate::files::config::OwnPath::in_a_test(&dir.join("state/marks")),
+            config::OwnPath::in_a_test(&dir.join("state/marks")),
             file.clone(),
         );
-        let (sender, receiver) = std::sync::mpsc::channel();
+        let (sender, receiver) = mpsc::channel();
         crate::support::threads::spawn_in_a_test(move || {
             sender.send(super::move_marks_file(&old, &new)).unwrap()
         });
-        let moved = receiver.recv_timeout(std::time::Duration::from_secs(10));
+        let moved = receiver.recv_timeout(Duration::from_secs(10));
         assert!(moved.is_ok(), "the move waits for its own lock");
-        assert_eq!(
-            std::fs::read_link(&file).unwrap(),
-            std::path::Path::new("marks")
-        );
+        assert_eq!(std::fs::read_link(&file).unwrap(), Path::new("marks"));
     }
 
     /// By the file its name leads to. A window whose move failed writes it by its old name, and
@@ -1420,14 +1425,14 @@ mod tests {
     #[test]
     fn every_window_locks_the_one_marks_file() {
         use crate::files::file_io::{lock_beside, open_and_lock};
-        let dir = crate::support::test_support::temp_dir();
-        let old = crate::files::config::OwnPath::in_a_test(&dir.join("state/marks"));
+        let dir = temp_dir();
+        let old = config::OwnPath::in_a_test(&dir.join("state/marks"));
         let new = dir.join("data/glimt/marks");
         std::fs::create_dir_all(old.parent().unwrap()).unwrap();
         std::fs::create_dir_all(new.parent().unwrap()).unwrap();
         std::fs::write(&old, "2\t0\t/photos/b.jpg\n").unwrap();
         let old_lock = open_and_lock(&lock_beside(&old).unwrap()).unwrap();
-        let (sender, receiver) = std::sync::mpsc::channel();
+        let (sender, receiver) = mpsc::channel();
         let written = old.clone();
         crate::support::threads::spawn_in_a_test(move || {
             super::write(
@@ -1436,7 +1441,7 @@ mod tests {
             );
             sender.send(()).unwrap();
         });
-        let wait = std::time::Duration::from_millis(300);
+        let wait = Duration::from_millis(300);
         assert!(
             receiver.recv_timeout(wait).is_err(),
             "written under no lock"
@@ -1451,11 +1456,7 @@ mod tests {
             "written under the old name's lock"
         );
         drop(new_lock);
-        assert!(
-            receiver
-                .recv_timeout(std::time::Duration::from_secs(10))
-                .is_ok()
-        );
+        assert!(receiver.recv_timeout(Duration::from_secs(10)).is_ok());
         assert_eq!(std::fs::read_to_string(&new).unwrap(), "");
         assert_eq!(std::fs::read_link(&old).unwrap(), new);
     }
@@ -1481,7 +1482,7 @@ mod tests {
     /// next refresh.
     #[test]
     fn a_mark_set_while_the_file_is_read_again_is_kept() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("marks");
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(file.clone()));
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
@@ -1494,10 +1495,7 @@ mod tests {
         // The rating is written after that read, as the writer's thread does them in that order.
         marks.refresh();
         crate::files::file_io::wait_for_queued_writes();
-        marks.rate(
-            &crate::support::test_support::unlisted(std::slice::from_ref(&a)),
-            4,
-        );
+        marks.rate(&unlisted(slice::from_ref(&a)), 4);
         super::write(&file, super::SENT.with(|sent| sent.take()));
         marks.receive();
         assert_eq!(marks.get(&a), (0, 4), "the mark set meanwhile is lost");
@@ -1516,7 +1514,7 @@ mod tests {
     /// import that keeps Glimt's stars rates over them.
     #[test]
     fn a_marks_file_that_cannot_be_read_is_told_and_read_again() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("marks");
         let a = dir.join("a.png");
         let line = format!("0\t3\t{}\n", a.display());
@@ -1545,7 +1543,7 @@ mod tests {
     /// changes it has put back for the rest of the session.
     #[test]
     fn a_marks_file_that_answers_again_unchanged_is_read_again() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("marks");
         let a = dir.join("a.png");
         std::fs::write(&file, format!("0\t3\t{}\n", a.display())).unwrap();
@@ -1553,14 +1551,11 @@ mod tests {
         let mut marks = super::read_marks();
         // As `rate` makes it, without the read back it queues after the write, as the test writes
         // by hand.
-        marks.change(
-            &crate::support::test_support::unlisted(std::slice::from_ref(&a)),
-            super::Change::Stars(4),
-        );
+        marks.change(&unlisted(slice::from_ref(&a)), super::Change::Stars(4));
         super::write(&file, super::SENT.with(|sent| sent.take()));
         // The share stops answering: the read fails, and the rating, not yet confirmed by a read,
         // is put back. The file keeps its inode and time.
-        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        let share = SimulatedShare::over(&dir);
         share.opens_fail(&file, libc::EIO);
         crate::files::file_io::take_saves_failed();
         marks.read_again();
@@ -1578,7 +1573,7 @@ mod tests {
     /// file renamed to the name of a deleted one gets that one's stars.
     #[test]
     fn changes_put_back_follow_their_files() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("marks");
         let [a, b, c, d] = ["a.png", "b.png", "c.png", "d.png"].map(|n| dir.join(n));
         let [e, f] = ["e.png", "f.png"].map(|n| dir.join(n));
@@ -1592,25 +1587,25 @@ mod tests {
         std::fs::write(&file, text).unwrap();
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(file.clone()));
         let mut marks = super::read_marks();
-        let unlisted = crate::support::test_support::unlisted;
+        let unlisted = unlisted;
         // a.png is rated, deleted, and b.png, without stars, is renamed to its name.
-        marks.rate(&unlisted(std::slice::from_ref(&a)), 3);
-        marks.forget(std::slice::from_ref(&a), None);
+        marks.rate(&unlisted(slice::from_ref(&a)), 3);
+        marks.forget(slice::from_ref(&a), None);
         marks.follow_files(
             vec![(b.clone(), a.clone())],
             super::Transfer::Move,
             super::MovesKnownFrom::TheJob,
         );
         // c.png is rated and moved to d.png.
-        marks.rate(&unlisted(std::slice::from_ref(&c)), 4);
+        marks.rate(&unlisted(slice::from_ref(&c)), 4);
         marks.follow_files(
             vec![(c.clone(), d.clone())],
             super::Transfer::Move,
             super::MovesKnownFrom::TheJob,
         );
         // e.png is rated and renamed by Rename Many to f.png, which held an old mark.
-        marks.rate(&unlisted(std::slice::from_ref(&e)), 5);
-        let begun = std::collections::HashMap::from([(f.clone(), (1, 4))]);
+        marks.rate(&unlisted(slice::from_ref(&e)), 5);
+        let begun = HashMap::from([(f.clone(), (1, 4))]);
         marks.follow_renames(
             vec![(e.clone(), f.clone())],
             super::MovesKnownFrom::TheJob,
@@ -1620,7 +1615,7 @@ mod tests {
         // wait for them.
         super::SENT.with(|sent| sent.take());
         settled(&mut marks);
-        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        let share = SimulatedShare::over(&dir);
         share.opens_fail(&file, libc::EIO);
         crate::files::file_io::take_saves_failed();
         marks.read_again();
@@ -1639,21 +1634,21 @@ mod tests {
     /// Those that another window set meanwhile, once the marks file has been read again.
     #[test]
     fn select_mark_counts_the_marks_read_again() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("marks");
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(file.clone()));
-        let (mut app, ctx) = crate::support::test_support::app_on(&dir);
+        let (mut app, ctx) = app_on(&dir);
         // Another window marks b.jpg after this one read the marks.
         std::fs::write(&file, format!("1\t0\t{}\n", dir.join("b.jpg").display())).unwrap();
         app.list
             .set_files(["a.jpg", "b.jpg"].iter().map(Into::into).collect());
-        app.run(&ctx, crate::ui::actions::Action::SelectMark1);
+        app.run(&ctx, actions::Action::SelectMark1);
         crate::files::file_io::wait_for_queued_writes();
         app.receive_answers(&ctx);
         assert_eq!(app.list.selected(), &[1].into());
         // A selection the user changed before the read came back is left as it is.
         std::fs::write(&file, format!("1\t0\t{}\n", dir.join("a.jpg").display())).unwrap();
-        app.run(&ctx, crate::ui::actions::Action::SelectMark1);
+        app.run(&ctx, actions::Action::SelectMark1);
         app.list.select([0, 1].into());
         crate::files::file_io::wait_for_queued_writes();
         app.receive_answers(&ctx);
@@ -1665,7 +1660,7 @@ mod tests {
     #[test]
     fn a_read_again_asks_for_a_frame() {
         use std::sync::atomic::{AtomicBool, Ordering};
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(dir.join("marks")));
         let ctx = eframe::egui::Context::default();
         let asked = std::sync::Arc::new(AtomicBool::new(false));
@@ -1694,7 +1689,7 @@ mod tests {
     /// then left out of the file at its next save without a word.
     #[test]
     fn a_name_with_a_line_break_is_refused_with_a_notice() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("marks");
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(file.clone()));
         // The file is taken as read, so a follow does not read it again over these marks.
@@ -1705,15 +1700,9 @@ mod tests {
             dir.join("new\nline"),
         );
         let mut marks = super::Marks::default();
-        marks.rate(
-            &crate::support::test_support::unlisted(&[a.clone(), b.clone()]),
-            3,
-        );
+        marks.rate(&unlisted(&[a.clone(), b.clone()]), 3);
         crate::files::file_io::take_saves_failed();
-        marks.rate(
-            &crate::support::test_support::unlisted(&[odd.join("c.png")]),
-            2,
-        );
+        marks.rate(&unlisted(&[odd.join("c.png")]), 2);
         marks.follow_files(
             vec![(a.clone(), odd.join("a.png"))],
             super::Transfer::Move,
@@ -1731,8 +1720,7 @@ mod tests {
         let told = crate::files::file_io::take_saves_failed();
         assert_eq!(told.len(), 3, "{told:?}");
         // The file's own writer leaves such a name out too.
-        let kept =
-            std::collections::HashMap::from([(odd.join("d.png"), (0, 3)), (a.clone(), (0, 1))]);
+        let kept = HashMap::from([(odd.join("d.png"), (0, 3)), (a.clone(), (0, 1))]);
         assert_eq!(
             super::to_text(&kept),
             format!("0\t1\t{}\n", a.display()).into_bytes()
@@ -1745,7 +1733,7 @@ mod tests {
     /// that are gone.
     #[test]
     fn stars_from_another_window_follow_a_move() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         // A marks file of its own: the other tests, side by side, read the shared one.
         let file = dir.join("marks");
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(file.clone()));
@@ -1763,8 +1751,8 @@ mod tests {
         super::write(&file, super::SENT.with(|sent| sent.take()));
         settled(&mut marks);
         assert_eq!((marks.get(&c), marks.get(&a)), ((0, 3), (0, 0)));
-        let for_undo = crate::files::trash::ForgottenMarks::default();
-        marks.forget(std::slice::from_ref(&b), Some(for_undo.clone()));
+        let for_undo = trash::ForgottenMarks::default();
+        marks.forget(slice::from_ref(&b), Some(for_undo.clone()));
         super::write(&file, super::SENT.with(|sent| sent.take()));
         let was = lock_even_if_poisoned(&for_undo).clone();
         assert_eq!((marks.get(&b), was), ((0, 0), vec![(b.clone(), (0, 2))]));
@@ -1775,17 +1763,14 @@ mod tests {
     /// meant to clear.
     #[test]
     fn a_toggle_goes_from_the_mark_another_window_set() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("marks");
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(file.clone()));
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
         // This window read the marks before the other one set mark 1 on a.png.
         let mut marks = super::read_marks();
         std::fs::write(&file, format!("1\t0\t{}\n", a.display())).unwrap();
-        marks.toggle(
-            &crate::support::test_support::unlisted(std::slice::from_ref(&a)),
-            1,
-        );
+        marks.toggle(&unlisted(slice::from_ref(&a)), 1);
         super::write(&file, super::SENT.with(|sent| sent.take()));
         assert_eq!(
             super::read_marks().get(&a),
@@ -1793,10 +1778,7 @@ mod tests {
             "the mark was set again"
         );
         // With one of the files without it, the mark is set on both.
-        marks.toggle(
-            &crate::support::test_support::unlisted(&[a.clone(), b.clone()]),
-            1,
-        );
+        marks.toggle(&unlisted(&[a.clone(), b.clone()]), 1);
         super::write(&file, super::SENT.with(|sent| sent.take()));
         let file_now = super::read_marks();
         assert_eq!((file_now.get(&a), file_now.get(&b)), ((1, 0), (1, 0)));
@@ -1808,7 +1790,7 @@ mod tests {
     /// Risk: every mark key reads a file of 500,000 marked.
     #[test]
     fn a_toggle_alone_does_not_read_the_file_again() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("marks");
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(file.clone()));
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
@@ -1821,10 +1803,7 @@ mod tests {
             .open(&file)
             .unwrap();
         f.set_modified(t).unwrap();
-        marks.toggle(
-            &crate::support::test_support::unlisted(std::slice::from_ref(&b)),
-            1,
-        );
+        marks.toggle(&unlisted(slice::from_ref(&b)), 1);
         settled(&mut marks);
         assert_eq!(
             (marks.get(&a), marks.get(&b)),
@@ -1838,7 +1817,7 @@ mod tests {
     /// And go with a delete, when the refresh was skipped as this window's own writes were queued.
     #[test]
     fn marks_not_read_yet_follow_in_the_file() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("marks");
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(file.clone()));
         let (a, b, c) = (dir.join("a.png"), dir.join("b.png"), dir.join("c.png"));
@@ -1853,11 +1832,11 @@ mod tests {
             super::Transfer::Move,
             super::MovesKnownFrom::TheJob,
         );
-        marks.forget(std::slice::from_ref(&b), None);
+        marks.forget(slice::from_ref(&b), None);
         let sent: Vec<super::Edit> = super::SENT.with(|sent| sent.take());
         super::write(&file, sent);
         let now = super::parse(&std::fs::read(&file).unwrap());
-        assert_eq!(now, std::collections::HashMap::from([(c.clone(), (0, 3))]));
+        assert_eq!(now, HashMap::from([(c.clone(), (0, 3))]));
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
     }
 
@@ -1865,27 +1844,21 @@ mod tests {
     /// that this window cleared.
     #[test]
     fn a_delete_keeps_for_undo_the_marks_not_read_yet() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("marks");
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(file.clone()));
         let (a, b, c) = (dir.join("a.png"), dir.join("b.png"), dir.join("c.png"));
         std::fs::write(&file, format!("1\t0\t{}\n", c.display())).unwrap();
         let mut marks = super::read_marks();
-        marks.rate(
-            &crate::support::test_support::unlisted(std::slice::from_ref(&a)),
-            4,
-        );
+        marks.rate(&unlisted(slice::from_ref(&a)), 4);
         // Another window marked b.png while this window's stars of a.png were still queued.
         let mut text = std::fs::read(&file).unwrap();
         text.extend(format!("0\t2\t{}\n", b.display()).as_bytes());
         std::fs::write(&file, text).unwrap();
         super::TEST_WRITES_QUEUED.with(|q| q.set(true));
         // The user clears c.png's only mark, and then deletes the three files.
-        marks.toggle(
-            &crate::support::test_support::unlisted(std::slice::from_ref(&c)),
-            1,
-        );
-        let for_undo = crate::files::trash::ForgottenMarks::default();
+        marks.toggle(&unlisted(slice::from_ref(&c)), 1);
+        let for_undo = trash::ForgottenMarks::default();
         marks.forget(&[a.clone(), b.clone(), c.clone()], Some(for_undo.clone()));
         super::TEST_WRITES_QUEUED.with(|q| q.set(false));
         // The writer thread then writes the queued edits in order.
@@ -1900,21 +1873,13 @@ mod tests {
     /// A refresh takes what the window wrote instead.
     #[test]
     fn own_writes_are_not_read_again() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("marks");
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(file.clone()));
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
         let mut marks = super::read_marks();
-        let stars = |p: &std::path::Path, n| {
-            super::Edit::Change(
-                crate::support::test_support::unlisted([p]),
-                super::Change::Stars(n),
-            )
-        };
-        marks.rate(
-            &crate::support::test_support::unlisted(std::slice::from_ref(&a)),
-            4,
-        );
+        let stars = |p: &Path, n| super::Edit::Change(unlisted([p]), super::Change::Stars(n));
+        marks.rate(&unlisted(slice::from_ref(&a)), 4);
         super::write(&file, vec![stars(&a, 4)]);
         // The file's bytes gone but the file and its time kept: read again, it would have no
         // stars.
@@ -1944,16 +1909,16 @@ mod tests {
     /// names, and the stars land on the other photo.
     #[test]
     fn stars_for_a_name_another_file_has_taken_are_not_written() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("marks");
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(file.clone()));
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
         std::fs::write(&a, "a").unwrap();
         std::fs::write(&b, "b").unwrap();
-        let listed = |p: &std::path::Path| {
+        let listed = |p: &Path| {
             let identity = crate::files::file_io::identity_of(p);
             crate::files::file_io::ListedFile::new(
-                crate::model::list::ListedIdentity::in_a_test(p.to_path_buf(), identity),
+                list::ListedIdentity::in_a_test(p.to_path_buf(), identity),
                 &Default::default(),
             )
         };
@@ -1974,7 +1939,7 @@ mod tests {
     /// when the listing then fails.
     #[test]
     fn a_mark_refused_for_an_unchecked_entry_is_not_shown() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("marks");
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(file.clone()));
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
@@ -2006,7 +1971,7 @@ mod tests {
     /// follow its swap, and go on neither photo.
     #[test]
     fn stars_waiting_for_another_windows_swap_are_checked_after_it() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("marks");
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(file.clone()));
         let (a, b) = (dir.join("a.png"), dir.join("b.png"));
@@ -2014,16 +1979,16 @@ mod tests {
         std::fs::write(&b, "b").unwrap();
         let identity = crate::files::file_io::identity_of(&a);
         let listed = crate::files::file_io::ListedFile::new(
-            crate::model::list::ListedIdentity::in_a_test(a.clone(), identity),
+            list::ListedIdentity::in_a_test(a.clone(), identity),
             &Default::default(),
         );
-        let (held, lock_held) = std::sync::mpsc::channel();
+        let (held, lock_held) = mpsc::channel();
         let other = crate::support::threads::spawn_in_a_test({
             let (file, a, b) = (file.clone(), a.clone(), b.clone());
             move || {
                 crate::files::file_io::edit_shared(&file, |old| {
                     held.send(()).unwrap();
-                    std::thread::sleep(std::time::Duration::from_millis(300));
+                    std::thread::sleep(Duration::from_millis(300));
                     std::fs::rename(&a, a.with_extension("between")).unwrap();
                     std::fs::rename(&b, &a).unwrap();
                     std::fs::rename(a.with_extension("between"), &b).unwrap();
@@ -2044,21 +2009,15 @@ mod tests {
     /// In the window, as if it were in the file.
     #[test]
     fn a_mark_not_written_is_not_kept() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         // A folder where the marks file would be: it cannot be read or written over.
         let file = dir.join("marks");
         std::fs::create_dir_all(&file).unwrap();
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(file.clone()));
         let a = dir.join("a.png");
         let mut marks = super::read_marks();
-        marks.rate(
-            &crate::support::test_support::unlisted(std::slice::from_ref(&a)),
-            3,
-        );
-        let stars = super::Edit::Change(
-            crate::support::test_support::unlisted(vec![a.clone()]),
-            super::Change::Stars(3),
-        );
+        marks.rate(&unlisted(slice::from_ref(&a)), 3);
+        let stars = super::Edit::Change(unlisted(vec![a.clone()]), super::Change::Stars(3));
         super::write(&file, vec![stars]);
         refreshed(&mut marks);
         assert_eq!(marks.get(&a), (0, 0));
@@ -2069,7 +2028,7 @@ mod tests {
     /// at the next write. Risk: each photo shows the other's stars.
     #[test]
     fn marks_that_follow_files_are_written_later_when_they_could_not_be() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         // A folder where the marks file would be: it cannot be written.
         let file = dir.join("marks");
         std::fs::create_dir_all(&file).unwrap();
@@ -2098,7 +2057,7 @@ mod tests {
         super::write(
             &file,
             vec![super::Edit::Change(
-                crate::support::test_support::unlisted(vec![c.clone()]),
+                unlisted(vec![c.clone()]),
                 super::Change::Stars(5),
             )],
         );
@@ -2116,7 +2075,7 @@ mod tests {
     /// goes, so it does not pile up.
     #[test]
     fn keeps_what_it_does_not_understand() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("marks");
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(file.clone()));
         let newer = "192\t3\t/a.jpg\nrejected\t1\t/b.jpg\ngarbage\nx\ty\tz\n\t\t/d.jpg\n";
@@ -2124,19 +2083,10 @@ mod tests {
         let a = std::path::PathBuf::from("/a.jpg");
         let mut marks = super::read_marks();
         assert_eq!(marks.get(&a), (192, 3));
-        marks.toggle(
-            &crate::support::test_support::unlisted(std::slice::from_ref(&a)),
-            1,
-        );
+        marks.toggle(&unlisted(slice::from_ref(&a)), 1);
         assert_eq!(marks.get(&a), (193, 3));
-        let mark = super::Edit::Change(
-            crate::support::test_support::unlisted(vec![a.clone()]),
-            super::Change::Mark(1, true),
-        );
-        let stars = super::Edit::Change(
-            crate::support::test_support::unlisted(["/c.jpg"]),
-            super::Change::Stars(2),
-        );
+        let mark = super::Edit::Change(unlisted(vec![a.clone()]), super::Change::Mark(1, true));
+        let stars = super::Edit::Change(unlisted(["/c.jpg"]), super::Change::Stars(2));
         super::write(&file, vec![mark, stars]);
         let text = std::fs::read_to_string(&file).unwrap();
         for line in [
@@ -2157,10 +2107,10 @@ mod tests {
     /// takes them. Risk: the stars of the file come back after Alt+0.
     #[test]
     fn stars_taken_off_are_kept_in_a_line_older_versions_read() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("marks");
         let change = |change| {
-            let files = crate::support::test_support::unlisted(["/a.jpg"]);
+            let files = unlisted(["/a.jpg"]);
             super::write(&file, vec![super::Edit::Change(files, change)]);
             std::fs::read_to_string(&file).unwrap()
         };
@@ -2176,7 +2126,7 @@ mod tests {
     /// shown as 5.
     #[test]
     fn keeps_stars_above_five() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("marks");
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(file.clone()));
         std::fs::write(&file, "0\t7\t/a.jpg\n2\t9\t/b.jpg\n").unwrap();
@@ -2188,14 +2138,8 @@ mod tests {
         assert_eq!(marks.get(&a), (0, 5));
         assert!(marks.marked().all(|(_, (_, stars))| stars <= 5));
         // A mark set on b.jpg keeps its stars; stars set elsewhere leave a.jpg's alone.
-        let mark = super::Edit::Change(
-            crate::support::test_support::unlisted(vec![b.clone()]),
-            super::Change::Mark(1, true),
-        );
-        let stars = super::Edit::Change(
-            crate::support::test_support::unlisted(["/c.jpg"]),
-            super::Change::Stars(2),
-        );
+        let mark = super::Edit::Change(unlisted(vec![b.clone()]), super::Change::Mark(1, true));
+        let stars = super::Edit::Change(unlisted(["/c.jpg"]), super::Change::Stars(2));
         super::write(&file, vec![mark, stars]);
         let text = std::fs::read_to_string(&file).unwrap();
         for line in ["0\t7\t/a.jpg\n", "3\t9\t/b.jpg\n", "0\t2\t/c.jpg\n"] {
@@ -2208,10 +2152,7 @@ mod tests {
     #[test]
     fn marks_without_a_marks_file_are_told() {
         crate::files::file_io::take_saves_failed();
-        let stars = super::Edit::Change(
-            crate::support::test_support::unlisted(["/c.jpg"]),
-            super::Change::Stars(2),
-        );
+        let stars = super::Edit::Change(unlisted(["/c.jpg"]), super::Change::Stars(2));
         super::write_to(None, vec![stars]);
         let told = crate::files::file_io::take_saves_failed();
         assert!(told.iter().any(|e| e.contains("marks")), "{told:?}");
@@ -2221,7 +2162,7 @@ mod tests {
     /// not read it again.
     #[test]
     fn an_edit_that_changes_nothing_writes_nothing() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("marks");
         std::fs::write(&file, "1\t0\t/a.jpg\n").unwrap();
         let stamp = || {
@@ -2254,7 +2195,7 @@ mod tests {
     /// from the new name in a later edit still takes its marks along.
     #[test]
     fn marks_follow_only_to_a_name_where_a_file_is() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("marks");
         let p = |n: &str| dir.join(n);
         std::fs::write(p("there.jpg"), "a").unwrap();
@@ -2262,7 +2203,7 @@ mod tests {
         // It was there when the record was made, so the marks follow the file there, and that is
         // told.
         std::fs::write(p("unanswered.jpg"), "d").unwrap();
-        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        let share = SimulatedShare::over(&dir);
         share.fails(&p("unanswered.jpg"), libc::EIO);
         let line = |stars: u8, n: &str| format!("0\t{stars}\t{}\n", p(n).display());
         let text = [
@@ -2323,13 +2264,13 @@ mod tests {
     /// photo gets the other's marks and its own are lost.
     #[test]
     fn a_swap_with_a_failed_look_keeps_both_photos_marks() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (file, p) = (dir.join("marks"), |n: &str| dir.join(n));
         std::fs::write(p("a.jpg"), "b").unwrap();
         std::fs::write(p("b.jpg"), "a").unwrap();
         let line = |stars: u8, n: &str| format!("0\t{stars}\t{}\n", p(n).display());
         std::fs::write(&file, line(1, "a.jpg") + &line(2, "b.jpg")).unwrap();
-        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        let share = SimulatedShare::over(&dir);
         share.fails(&p("b.jpg"), libc::EIO);
         let swap = vec![(p("a.jpg"), p("b.jpg")), (p("b.jpg"), p("a.jpg"))];
         super::write(
@@ -2353,7 +2294,7 @@ mod tests {
     /// shows which kind it was made as.
     #[test]
     fn a_jobs_move_not_written_stays_a_jobs_move() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let (file, p) = (dir.join("marks"), |n: &str| dir.join(n));
         std::fs::write(&file, format!("0\t3\t{}\n", p("a.jpg").display())).unwrap();
         let moved = vec![(p("a.jpg"), p("b.jpg"))];
@@ -2375,14 +2316,14 @@ mod tests {
     #[test]
     fn survives_broken_marks() {
         let seed = b"3\t4\t/a/b c.jpg\n0\t0\t/d.png\n255\t9\tbroken\n";
-        for bytes in crate::support::test_support::broken(seed) {
+        for bytes in broken(seed) {
             let _ = super::parse(&bytes);
         }
         // The rating set in a sidecar broken in thousands of ways, as an attribute and an element.
         let xmp = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF><rdf:Description rdf:about=\"\" \
                    xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" xmp:Rating=\"3\"><xmp:Rating>-1</xmp:Rating>\
                    </rdf:Description></rdf:RDF></x:xmpmeta>";
-        for bytes in crate::support::test_support::broken(xmp.as_bytes()) {
+        for bytes in broken(xmp.as_bytes()) {
             let _ = set_rating(&String::from_utf8_lossy(&bytes), 4);
         }
     }
@@ -2391,26 +2332,20 @@ mod tests {
     fn toggles_rates_and_reads_lines() {
         use std::path::PathBuf;
         // A marks file of its own, which is not there: not the one of whoever runs the tests.
-        let own = crate::support::test_support::temp_dir();
+        let own = temp_dir();
         // Not there yet.
         let none = own.join("new");
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(none.join("marks")));
         let mut m = super::Marks::default();
         let (a, b) = (PathBuf::from("/a.jpg"), PathBuf::from("/b.jpg"));
         let both = [a.clone(), b.clone()];
-        m.toggle(
-            &crate::support::test_support::unlisted(std::slice::from_ref(&a)),
-            2,
-        );
+        m.toggle(&unlisted(slice::from_ref(&a)), 2);
         // Mark 2 on only one of them: the toggle sets it on both, the next clears both.
-        m.toggle(&crate::support::test_support::unlisted(&both), 2);
+        m.toggle(&unlisted(&both), 2);
         assert_eq!((m.get(&a), m.get(&b)), ((0b10, 0), (0b10, 0)));
-        m.rate(
-            &crate::support::test_support::unlisted(std::slice::from_ref(&b)),
-            3,
-        );
+        m.rate(&unlisted(slice::from_ref(&b)), 3);
         assert_eq!(super::text(m.get(&b)), "★★★  2");
-        m.toggle(&crate::support::test_support::unlisted(&both), 2);
+        m.toggle(&unlisted(&both), 2);
         assert_eq!(m.get(&a), (0, 0));
         assert!(!m.by_path.contains_key(&a));
         // Stars above 5 are read as they are, for a write to keep (`keeps_stars_above_five`).
@@ -2421,8 +2356,8 @@ mod tests {
         assert_eq!(super::parse_line(b"junk"), None);
         // Another window's file: its marks stay when this one's changes are applied, also on
         // the same file.
-        let other = super::to_text(&std::collections::HashMap::from([(a.clone(), (1, 0))]));
-        let mut map: std::collections::HashMap<_, _> = other
+        let other = super::to_text(&HashMap::from([(a.clone(), (1, 0))]));
+        let mut map: HashMap<_, _> = other
             .split(|&b| b == b'\n')
             .filter_map(super::parse_line)
             .collect();
@@ -2508,16 +2443,13 @@ mod tests {
         use std::path::PathBuf;
         let p = PathBuf::from;
         // The shared one may hold other tests'.
-        let own = crate::support::test_support::temp_dir();
+        let own = temp_dir();
         // Not there yet.
         let none = own.join("new");
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(none.join("marks")));
         let mut m = super::read_marks();
-        m.rate(
-            &crate::support::test_support::unlisted(&[p("/a.jpg"), p("/b.jpg")]),
-            4,
-        );
-        m.toggle(&crate::support::test_support::unlisted(&[p("/a.jpg")]), 1);
+        m.rate(&unlisted(&[p("/a.jpg"), p("/b.jpg")]), 4);
+        m.toggle(&unlisted(&[p("/a.jpg")]), 1);
         m.follow_files(
             vec![(p("/a.jpg"), p("/to/a.jpg"))],
             super::Transfer::Move,
@@ -2539,10 +2471,7 @@ mod tests {
         m.forget(&[p("/b.jpg")], None);
         assert_eq!(m.get(&p("/b.jpg")), (0, 0));
         // The folders are only names, as nothing on the disk is looked at to tell a folder.
-        m.rate(
-            &crate::support::test_support::unlisted(&[p("/trip/old/a.jpg")]),
-            5,
-        );
+        m.rate(&unlisted(&[p("/trip/old/a.jpg")]), 5);
         m.follow_folder(p("/trip/old"), p("/trip/2024"));
         assert_eq!(m.get(&p("/trip/2024/a.jpg")), (0, 5));
         m.forget(&[p("/trip/2024")], None);
@@ -2555,8 +2484,8 @@ mod tests {
         );
         assert_eq!(m.get(&p("/b copy.jpg")), (0, 0));
         // Rename Many swapping names, and shifting them: each keeps its own.
-        m.rate(&crate::support::test_support::unlisted(&[p("/x.jpg")]), 1);
-        m.rate(&crate::support::test_support::unlisted(&[p("/y.jpg")]), 2);
+        m.rate(&unlisted(&[p("/x.jpg")]), 1);
+        m.rate(&unlisted(&[p("/y.jpg")]), 2);
         m.follow_files(
             vec![(p("/x.jpg"), p("/y.jpg")), (p("/y.jpg"), p("/x.jpg"))],
             super::Transfer::Move,
@@ -2575,18 +2504,15 @@ mod tests {
     /// Without a panic.
     #[test]
     fn survives_broken_files() {
-        let own = crate::support::test_support::temp_dir();
+        let own = temp_dir();
         // Not there yet.
         let none = own.join("new");
         super::TEST_FILE.with(|f| *f.borrow_mut() = Some(none.join("marks")));
         let mut m = super::Marks::default();
         let a = std::path::PathBuf::from("/a.jpg");
-        m.toggle(
-            &crate::support::test_support::unlisted(std::slice::from_ref(&a)),
-            2,
-        );
-        m.rate(&crate::support::test_support::unlisted(&[a]), 3);
-        for text in crate::support::test_support::broken(&super::to_text(&m.by_path)) {
+        m.toggle(&unlisted(slice::from_ref(&a)), 2);
+        m.rate(&unlisted(&[a]), 3);
+        for text in broken(&super::to_text(&m.by_path)) {
             super::parse(&text);
         }
         super::TEST_FILE.with(|f| *f.borrow_mut() = None);
@@ -2598,7 +2524,7 @@ mod tests {
     #[test]
     fn every_sidecar_writer_keeps_what_the_others_wrote() {
         use crate::metadata::xmp;
-        type Write = fn(&std::path::Path) -> Result<(), crate::support::format::ShownText>;
+        type Write = fn(&Path) -> Result<(), crate::support::format::ShownText>;
         let writers: [(&str, Write, &str); 6] = [
             ("stars", |p| super::write_xmp(p, 3), "Rating=\"3\""),
             (
@@ -2633,7 +2559,7 @@ mod tests {
                 "Places|Norway",
             ),
         ];
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let image = dir.join("a.jpg");
         image::RgbImage::new(4, 2).save(&image).unwrap();
         let side = xmp::sidecar(&image);
@@ -2664,17 +2590,12 @@ mod tests {
     /// file, about 0.4 s with 500,000 marked.
     #[test]
     fn edits_waiting_for_the_writer_go_in_one_write() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("marks");
         let paths: Vec<std::path::PathBuf> =
             (0..100).map(|i| dir.join(format!("{i}.jpg"))).collect();
         let writes_asked = (paths.iter())
-            .map(|p| {
-                super::Edit::Change(
-                    crate::support::test_support::unlisted(vec![p.clone()]),
-                    super::Change::Stars(3),
-                )
-            })
+            .map(|p| super::Edit::Change(unlisted(vec![p.clone()]), super::Change::Stars(3)))
             .map(super::queue_for_writer)
             .filter(|&asked| asked)
             .count();
@@ -2682,8 +2603,7 @@ mod tests {
         assert_eq!((writes_asked, edits.len()), (1, 100));
         super::write(&file, edits);
         let now = super::parse(&std::fs::read(&file).unwrap());
-        let expected: std::collections::HashMap<_, _> =
-            paths.into_iter().map(|p| (p, (0, 3))).collect();
+        let expected: HashMap<_, _> = paths.into_iter().map(|p| (p, (0, 3))).collect();
         assert_eq!(now, expected);
     }
 }

@@ -1302,6 +1302,12 @@ pub(crate) fn write_even_if_poisoned<T>(lock: &RwLock<T>) -> RwLockWriteGuard<'_
 
 #[cfg(test)]
 mod tests {
+    use crate::support::threads;
+    use eframe::egui;
+    use std::sync::Mutex;
+    use std::sync::mpsc;
+    use std::thread;
+
     /// Risk: the user's own keys are dropped without a word after a caught panic.
     #[test]
     fn a_poisoned_rwlock_is_still_written() {
@@ -1320,18 +1326,16 @@ mod tests {
     fn a_notice_asks_for_a_frame() {
         use std::sync::Arc;
         use std::sync::atomic::{AtomicUsize, Ordering};
-        let ctx = eframe::egui::Context::default();
+        let ctx = egui::Context::default();
         let asked = Arc::new(AtomicUsize::new(0));
         let count = asked.clone();
         ctx.set_request_repaint_callback(move |_| {
             count.fetch_add(1, Ordering::Relaxed);
         });
         let (notice_sender, rx) = super::NoticeSender::new(&ctx);
-        crate::support::threads::spawn_in_a_test(move || {
-            notice_sender.send("done".into()).unwrap()
-        })
-        .join()
-        .unwrap();
+        threads::spawn_in_a_test(move || notice_sender.send("done".into()).unwrap())
+            .join()
+            .unwrap();
         assert_eq!(rx.try_recv(), Ok(super::Told::Notice("done".into())));
         assert!(asked.load(Ordering::Relaxed) > 0);
     }
@@ -1355,13 +1359,13 @@ mod tests {
     #[test]
     fn a_thread_gone_is_noticed_once() {
         use super::Took;
-        let (tx, rx) = std::sync::mpsc::channel::<u8>();
+        let (tx, rx) = mpsc::channel::<u8>();
         let mut rx = super::Receiving::of(rx);
         assert!(matches!(rx.take(), Took::Nothing));
         tx.send(7).unwrap();
         assert!(matches!(rx.take(), Took::Answer(7)));
         assert!(rx.is_none());
-        let (tx, rx) = std::sync::mpsc::channel::<u8>();
+        let (tx, rx) = mpsc::channel::<u8>();
         let mut rx = super::Receiving::of(rx);
         drop(tx);
         assert!(matches!(rx.take(), Took::Gone));
@@ -1374,10 +1378,10 @@ mod tests {
     fn a_stuck_worker_is_replaced() {
         use std::path::PathBuf;
         use std::time::Duration;
-        let (jobs, rx) = std::sync::mpsc::channel::<PathBuf>();
-        let (done_tx, done) = std::sync::mpsc::channel();
-        let (release, held) = std::sync::mpsc::channel::<()>();
-        let held = std::sync::Mutex::new(held);
+        let (jobs, rx) = mpsc::channel::<PathBuf>();
+        let (done_tx, done) = mpsc::channel();
+        let (release, held) = mpsc::channel::<()>();
+        let held = Mutex::new(held);
         let work = move |job: PathBuf| {
             if job.ends_with("0") {
                 let _ = super::lock_even_if_poisoned(&held).recv();
@@ -1405,17 +1409,17 @@ mod tests {
     fn pool_beside_a_share(
         answers: &std::sync::Arc<std::sync::atomic::AtomicBool>,
     ) -> (
-        std::sync::mpsc::Sender<std::path::PathBuf>,
-        std::sync::mpsc::Receiver<std::path::PathBuf>,
+        mpsc::Sender<std::path::PathBuf>,
+        mpsc::Receiver<std::path::PathBuf>,
     ) {
         use std::path::PathBuf;
         use std::sync::atomic::Ordering;
-        let (jobs, rx) = std::sync::mpsc::channel::<PathBuf>();
-        let (done_tx, done) = std::sync::mpsc::channel();
+        let (jobs, rx) = mpsc::channel::<PathBuf>();
+        let (done_tx, done) = mpsc::channel();
         let answers = answers.clone();
         let work = move |job: PathBuf| {
             while job.starts_with("/share") && !answers.load(Ordering::SeqCst) {
-                std::thread::sleep(std::time::Duration::from_millis(5));
+                thread::sleep(std::time::Duration::from_millis(5));
             }
             assert!(!job.ends_with("panics"), "a broken file");
             done_tx.send(job).unwrap();
@@ -1456,10 +1460,10 @@ mod tests {
     #[test]
     fn an_idle_pool_does_not_wake() {
         use std::sync::atomic::Ordering;
-        let (jobs, rx) = std::sync::mpsc::channel::<std::path::PathBuf>();
+        let (jobs, rx) = mpsc::channel::<std::path::PathBuf>();
         let stuck_after = std::time::Duration::from_secs(3600);
         let pool = super::start_pool(2, stuck_after, rx, |_| {}, |_| None, |_| {});
-        std::thread::sleep(std::time::Duration::from_secs(1));
+        thread::sleep(std::time::Duration::from_secs(1));
         assert_eq!(pool.wakeups.load(Ordering::Relaxed), 0, "an idle pool woke");
         drop(jobs);
     }
@@ -1471,12 +1475,12 @@ mod tests {
         use std::path::PathBuf;
         use std::sync::atomic::{AtomicBool, Ordering};
         let answers = std::sync::Arc::new(AtomicBool::new(false));
-        let (jobs, rx) = std::sync::mpsc::channel::<(PathBuf, u32)>();
-        let (done_tx, done) = std::sync::mpsc::channel();
+        let (jobs, rx) = mpsc::channel::<(PathBuf, u32)>();
+        let (done_tx, done) = mpsc::channel();
         let still_down = answers.clone();
         let work = move |job: (PathBuf, u32)| {
             while job.0.starts_with("/share") && !still_down.load(Ordering::SeqCst) {
-                std::thread::sleep(std::time::Duration::from_millis(5));
+                thread::sleep(std::time::Duration::from_millis(5));
             }
             done_tx.send(job).unwrap();
         };
@@ -1541,8 +1545,8 @@ mod tests {
     fn a_worker_ended_by_a_panic_is_replaced_at_once() {
         use std::path::PathBuf;
         use std::time::Duration;
-        let (jobs, rx) = std::sync::mpsc::channel::<PathBuf>();
-        let (done_tx, done) = std::sync::mpsc::channel();
+        let (jobs, rx) = mpsc::channel::<PathBuf>();
+        let (done_tx, done) = mpsc::channel();
         let work = move |job: PathBuf| {
             assert!(!job.ends_with("panics"), "a broken file");
             done_tx.send(job).unwrap();
@@ -1568,10 +1572,10 @@ mod tests {
         use std::path::PathBuf;
         use std::time::Duration;
         let stuck_after = Duration::from_millis(50);
-        let (stop, stopped) = std::sync::mpsc::channel::<()>();
-        let stopped = std::sync::Mutex::new(stopped);
-        let (jobs, rx) = std::sync::mpsc::channel::<PathBuf>();
-        let (done_tx, done) = std::sync::mpsc::channel();
+        let (stop, stopped) = mpsc::channel::<()>();
+        let stopped = Mutex::new(stopped);
+        let (jobs, rx) = mpsc::channel::<PathBuf>();
+        let (done_tx, done) = mpsc::channel();
         let work = move |job: PathBuf| {
             if job.ends_with("endless.jpg") {
                 let _ = super::lock_even_if_poisoned(&stopped).recv();
@@ -1609,7 +1613,7 @@ mod tests {
         // Each look comes after the sleep, so the last look of the wait comes right before the wait
         // ends, and a sleep that a loaded machine stretches past the ceiling is not counted.
         while start.elapsed() < stuck_after * (super::Progress::CEILING + 2) {
-            std::thread::sleep(Duration::from_millis(10));
+            thread::sleep(Duration::from_millis(10));
             assert!(
                 !progress.is_stuck(stuck_after),
                 "a job waiting for room was stuck"
@@ -1640,7 +1644,7 @@ mod tests {
     fn a_thread_holds_its_busy_pointer_until_its_work_ends() {
         use super::{Busy, Working, spawn};
         use std::sync::{Arc, atomic::AtomicUsize, atomic::Ordering};
-        let ctx = eframe::egui::Context::default();
+        let ctx = egui::Context::default();
         let count = Arc::new(AtomicUsize::new(0));
         // The busy count when the frame is asked for, `usize::MAX` before it is.
         let at_frame = Arc::new(AtomicUsize::new(usize::MAX));
@@ -1674,10 +1678,10 @@ mod tests {
     #[test]
     fn an_answer_keeps_the_pointer_of_its_work_until_it_is_handled() {
         use std::sync::{Arc, atomic::AtomicUsize, atomic::Ordering};
-        let ctx = eframe::egui::Context::default();
+        let ctx = egui::Context::default();
         let count = Arc::new(AtomicUsize::new(0));
         let (answers, rx) = super::answer_channel(&count);
-        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let (go, wait) = mpsc::channel::<()>();
         super::spawn_answering(answers, &ctx, move || {
             let _ = wait.recv();
             5
@@ -1704,7 +1708,7 @@ mod tests {
     #[test]
     fn a_panic_in_work_for_a_kept_sender_is_answered() {
         use std::sync::{Arc, atomic::AtomicUsize, atomic::Ordering};
-        let ctx = eframe::egui::Context::default();
+        let ctx = egui::Context::default();
         let count = Arc::new(AtomicUsize::new(0));
         let (answers, rx) = super::kept_answer_channel(&count);
         let mut rx = super::Receiving::of(rx);
@@ -1730,11 +1734,11 @@ mod tests {
     #[test]
     fn a_held_start_runs_on_its_own_thread_only_when_the_test_runs_it() {
         use std::sync::{Arc, atomic::AtomicUsize, atomic::Ordering};
-        let ctx = eframe::egui::Context::default();
+        let ctx = egui::Context::default();
         let count = Arc::new(AtomicUsize::new(0));
         let (answers, rx) = super::answer_channel(&count);
         let held = super::HeldStarts::on_this_thread();
-        super::spawn_answering(answers, &ctx, std::thread::current);
+        super::spawn_answering(answers, &ctx, thread::current);
         let start = held.next();
         drop(held);
         assert_eq!(count.load(Ordering::SeqCst), 1, "held without its pointer");
@@ -1742,7 +1746,7 @@ mod tests {
         assert!(rx.recv_timeout(waited).is_err(), "ran before it was let go");
         start.run();
         let (ran_on, _pointer) = rx.recv().unwrap();
-        assert_ne!(ran_on.id(), std::thread::current().id(), "ran inline");
+        assert_ne!(ran_on.id(), thread::current().id(), "ran inline");
     }
 
     #[test]
@@ -1751,7 +1755,7 @@ mod tests {
         let count = Arc::new(AtomicUsize::new(0));
         let pointer = super::Working::new(&count);
         assert_eq!(count.load(Ordering::Relaxed), 1);
-        let _ = crate::support::threads::spawn_in_a_test(move || {
+        let _ = threads::spawn_in_a_test(move || {
             let _pointer = pointer;
             panic!("a broken file");
         })

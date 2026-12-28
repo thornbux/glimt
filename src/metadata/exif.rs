@@ -1857,6 +1857,11 @@ pub fn shown_value(label: &str, value: &str) -> crate::support::format::ShownTex
 
 #[cfg(test)]
 mod tests {
+    use crate::images::decode;
+    use crate::support::test_support::{exif_with_every_row, temp_dir};
+    use std::fs;
+    use std::io;
+
     /// Plain, compressed (zTXt) and international and compressed (iTXt), also after the pixels,
     /// where ExifTool adds them. A turn drops these chunks, so each one it drops must be read here.
     #[test]
@@ -1894,11 +1899,11 @@ mod tests {
     /// Found or not, never a panic.
     #[test]
     fn survives_broken_heif_heads() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("a.heic");
         let seed = b"\0\0\0\x18ftypheic\0\0\0\0mif1heic\0\0\0\x10Exif\0\0MM\0*\0\0\0\x08\0\0";
         for bytes in crate::support::test_support::broken(seed) {
-            std::fs::write(&file, &bytes).unwrap();
+            fs::write(&file, &bytes).unwrap();
             let _ = super::read_exif_block(&file);
         }
     }
@@ -1910,9 +1915,9 @@ mod tests {
         // IFD0 at 8 with two entries, then no next IFD, then "<x:xmp/>" at 38.
         let seed = b"II*\0\x08\0\0\0\x02\0\xbc\x02\x07\0\x04\0\0\0<x/>\xbd\x02\x07\0\x08\0\0\0\x26\0\0\0\0\0\0\0<x:xmp/>";
         for bytes in crate::support::test_support::broken(seed) {
-            let _ = super::first_ifd_entry(&mut std::io::Cursor::new(&bytes), 700);
+            let _ = super::first_ifd_entry(&mut io::Cursor::new(&bytes), 700);
         }
-        let found = |tag| super::first_ifd_entry(&mut std::io::Cursor::new(seed), tag).unwrap();
+        let found = |tag| super::first_ifd_entry(&mut io::Cursor::new(seed), tag).unwrap();
         let at = |count, at| super::FirstIfdEntry::Found {
             field_type: 7,
             count,
@@ -1921,7 +1926,7 @@ mod tests {
         assert_eq!(found(700), at(4, 18));
         assert_eq!(found(701), at(8, 38));
         assert_eq!(found(1), super::FirstIfdEntry::Missing);
-        let not_tiff = super::first_ifd_entry(&mut std::io::Cursor::new(b"II+\0"), 700);
+        let not_tiff = super::first_ifd_entry(&mut io::Cursor::new(b"II+\0"), 700);
         assert_eq!(not_tiff.unwrap(), super::FirstIfdEntry::NotClassicTiff);
     }
 
@@ -1930,21 +1935,19 @@ mod tests {
     /// budget.
     #[test]
     fn a_raw_read_whole_for_its_exif_counts_in_the_budget() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("late.cr2");
         let mut preview = Vec::new();
-        (image::RgbImage::new(8, 8).write_to(
-            &mut std::io::Cursor::new(&mut preview),
-            image::ImageFormat::Jpeg,
-        ))
+        (image::RgbImage::new(8, 8)
+            .write_to(&mut io::Cursor::new(&mut preview), image::ImageFormat::Jpeg))
         .unwrap();
         let mut bytes = b"not a TIFF header".to_vec();
         bytes.extend(vec![0; 2 << 20]);
         bytes.extend(preview);
-        std::fs::write(&file, &bytes).unwrap();
-        let _job = crate::images::decode::start_decode_job();
+        fs::write(&file, &bytes).unwrap();
+        let _job = decode::start_decode_job();
         let _ = super::read_exif_block(&file);
-        let held = crate::images::decode::held_by_this_job().unwrap();
+        let held = decode::held_by_this_job().unwrap();
         assert!(held >= bytes.len() as u64, "{held}");
     }
 
@@ -1953,7 +1956,7 @@ mod tests {
     #[test]
     fn reads_exif_from_png_text() {
         use crate::support::test_support::{CANON_EXIF, png_with_raw_profile};
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("a.png");
         let prefixed = [&b"Exif\0\0"[..], CANON_EXIF].concat();
         for (chunk, key, block) in [
@@ -1972,7 +1975,7 @@ mod tests {
         // An eXIf chunk is read by the png crate too.
         use image::ImageEncoder;
         let exif = b"II*\0\x08\0\0\0\0\0\0\0";
-        let mut enc = image::codecs::png::PngEncoder::new(std::fs::File::create(&file).unwrap());
+        let mut enc = image::codecs::png::PngEncoder::new(fs::File::create(&file).unwrap());
         enc.set_exif_metadata(exif.to_vec()).unwrap();
         image::RgbImage::new(2, 2).write_with_encoder(enc).unwrap();
         assert_eq!(read_exif_block(&file).unwrap().as_deref(), Some(&exif[..]));
@@ -1986,12 +1989,12 @@ mod tests {
     fn a_date_with_dashes_reads_with_colons() {
         use crate::support::test_support::CANON_EXIF;
         use image::ImageEncoder;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("a.png");
         let mut exif = CANON_EXIF.to_vec();
         let at = exif.windows(10).position(|w| w == b"2020:01:02").unwrap();
         exif[at..at + 10].copy_from_slice(b"2020-01-02");
-        let mut enc = image::codecs::png::PngEncoder::new(std::fs::File::create(&file).unwrap());
+        let mut enc = image::codecs::png::PngEncoder::new(fs::File::create(&file).unwrap());
         enc.set_exif_metadata(exif).unwrap();
         image::RgbImage::new(2, 2).write_with_encoder(enc).unwrap();
         assert_eq!(date(&file, false).as_deref(), Some("2020:01:02 03:04:05"));
@@ -2001,12 +2004,12 @@ mod tests {
     #[test]
     fn survives_broken_png_raw_profiles() {
         use crate::support::test_support::{CANON_EXIF, broken, png_with_raw_profile};
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("a.png");
         png_with_raw_profile(&file, "tEXt", "Raw profile type exif", CANON_EXIF);
-        let png = std::fs::read(&file).unwrap();
+        let png = fs::read(&file).unwrap();
         for bytes in broken(&png) {
-            std::fs::write(&file, &bytes).unwrap();
+            fs::write(&file, &bytes).unwrap();
             let _ = read_exif_block(&file);
         }
         for text in broken(b"\nexif\n      14\n4d4d002a00000008\n00000000aabb\n") {
@@ -2030,7 +2033,7 @@ mod tests {
     #[test]
     fn saves_the_turn_on_what_was_shown() {
         use image::metadata::Orientation as O;
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("file.jpg");
         image::RgbImage::new(4, 2).save(&file).unwrap();
         let stored = || {
@@ -2104,13 +2107,10 @@ mod tests {
     /// the image data comes first.
     #[test]
     fn reads_jpeg_exif_from_head() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let mut base = Vec::new();
         image::RgbImage::new(4, 2)
-            .write_to(
-                &mut std::io::Cursor::new(&mut base),
-                image::ImageFormat::Jpeg,
-            )
+            .write_to(&mut io::Cursor::new(&mut base), image::ImageFormat::Jpeg)
             .unwrap();
         let app1 =
             b"Exif\0\0II*\0\x08\0\0\0\x01\0\x0f\x01\x02\0\x06\0\0\0\x1a\0\0\0\0\0\0\0Canon\0";
@@ -2131,7 +2131,7 @@ mod tests {
         };
         let camera = |data: &[u8]| {
             let file = dir.join("a.jpg");
-            std::fs::write(&file, data).unwrap();
+            fs::write(&file, data).unwrap();
             let rows = super::read(&file);
             rows.iter().find(|r| r.0 == "Camera").map(|r| r.1.clone())
         };
@@ -2153,14 +2153,11 @@ mod tests {
     /// was.
     #[test]
     fn refuses_an_orientation_field_with_several_values() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("a.jpg");
         let mut base = Vec::new();
         image::RgbImage::new(4, 2)
-            .write_to(
-                &mut std::io::Cursor::new(&mut base),
-                image::ImageFormat::Jpeg,
-            )
+            .write_to(&mut io::Cursor::new(&mut base), image::ImageFormat::Jpeg)
             .unwrap();
         // Orientation: SHORT, 3 values at offset 64, past the 26 bytes of TIFF data.
         let app1 = b"Exif\0\0II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x03\0\0\0\x40\0\0\0\0\0\0\0";
@@ -2168,9 +2165,9 @@ mod tests {
         jpeg.extend(((app1.len() + 2) as u16).to_be_bytes());
         jpeg.extend(app1);
         jpeg.extend(&base[2..]);
-        std::fs::write(&file, &jpeg).unwrap();
+        fs::write(&file, &jpeg).unwrap();
         assert!(super::write_orientation(&file, 1, false, true).is_err());
-        assert_eq!(std::fs::read(&file).unwrap(), jpeg);
+        assert_eq!(fs::read(&file).unwrap(), jpeg);
         // And IFD0 past the block.
         for app1 in [
             b"Exif\0\0MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01".as_slice(),
@@ -2180,16 +2177,16 @@ mod tests {
             jpeg.extend(((app1.len() + 2) as u16).to_be_bytes());
             jpeg.extend(app1);
             jpeg.extend(&base[2..]);
-            std::fs::write(&file, &jpeg).unwrap();
+            fs::write(&file, &jpeg).unwrap();
             assert!(super::write_orientation(&file, 1, false, true).is_err());
-            assert_eq!(std::fs::read(&file).unwrap(), jpeg);
+            assert_eq!(fs::read(&file).unwrap(), jpeg);
         }
     }
 
     /// A JPEG without EXIF gets one; turning again changes the field in place.
     #[test]
     fn writes_orientation() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         let file = dir.join("a.jpg");
         image::RgbImage::new(4, 2).save(&file).unwrap();
         super::write_orientation(&file, 1, false, true).unwrap();
@@ -2205,10 +2202,7 @@ mod tests {
         // EXIF with other fields but no orientation: the field is added, the rest kept.
         let mut base = Vec::new();
         image::RgbImage::new(4, 2)
-            .write_to(
-                &mut std::io::Cursor::new(&mut base),
-                image::ImageFormat::Jpeg,
-            )
+            .write_to(&mut io::Cursor::new(&mut base), image::ImageFormat::Jpeg)
             .unwrap();
         let app1 =
             b"Exif\0\0II*\0\x08\0\0\0\x01\0\x0f\x01\x02\0\x06\0\0\0\x1a\0\0\0\0\0\0\0Canon\0";
@@ -2216,7 +2210,7 @@ mod tests {
         jpeg.extend(((app1.len() + 2) as u16).to_be_bytes());
         jpeg.extend(app1);
         jpeg.extend(&base[2..]);
-        std::fs::write(&file, &jpeg).unwrap();
+        fs::write(&file, &jpeg).unwrap();
         super::write_orientation(&file, 3, false, true).unwrap();
         assert_eq!(o(&file), image::metadata::Orientation::Rotate270);
         let rows = super::read(&file);
@@ -2228,9 +2222,9 @@ mod tests {
         jpeg.extend(xmp);
         jpeg.extend(&base[2..]);
         let with_xmp = dir.join("xmp.jpg");
-        std::fs::write(&with_xmp, &jpeg).unwrap();
+        fs::write(&with_xmp, &jpeg).unwrap();
         super::write_orientation(&with_xmp, 1, false, true).unwrap();
-        let text = std::fs::read(&with_xmp).unwrap();
+        let text = fs::read(&with_xmp).unwrap();
         let want = b"tiff:Orientation=\"6\"";
         assert!(text.windows(want.len()).any(|w| w == want));
         // Through a symlink: the file it points to is turned, and the link stays a link.
@@ -2311,7 +2305,7 @@ mod tests {
     /// prints only `FIELDS`, misses none of `parse`'s rows.
     #[test]
     fn the_rows_are_the_labels() {
-        let d = crate::support::test_support::exif_with_every_row();
+        let d = exif_with_every_row();
         let rows = super::parse(&d);
         let labels: Vec<&str> = rows.iter().map(|r| r.0).collect();
         assert_eq!(labels, super::FIELDS.map(|f| f.1), "{rows:?}");
@@ -2657,7 +2651,7 @@ mod tests {
             assert!(new.is_none_or(|n| n.len() <= apple.len()));
         }
         let mut jpeg = Vec::new();
-        let mut out = std::io::Cursor::new(&mut jpeg);
+        let mut out = io::Cursor::new(&mut jpeg);
         image::RgbImage::new(4, 2)
             .write_to(&mut out, image::ImageFormat::Jpeg)
             .unwrap();

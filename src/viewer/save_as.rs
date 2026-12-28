@@ -336,6 +336,10 @@ fn format_name(f: Format) -> ShownText {
 
 #[cfg(test)]
 mod tests {
+    use crate::files::file_io;
+    use crate::images::save;
+    use std::fs;
+
     /// The copy carries the fingerprint of the file shown, so that one that took its name is
     /// refused.
     #[test]
@@ -348,11 +352,11 @@ mod tests {
         let decoded = |app: &crate::App| app.list.loaded_images().contains_key(&shown);
         assert!(run_background_until(&mut app, &ctx, decoded));
         let path = app.path(shown);
-        assert!(crate::images::save::shown_image(&path, &app.shown_copy()).is_ok());
+        assert!(save::shown_image(&path, &app.shown_copy()).is_ok());
         let other = dir.join("other.png");
         image::RgbImage::new(6, 3).save(&other).unwrap();
-        std::fs::rename(&other, &path).unwrap();
-        assert!(crate::images::save::shown_image(&path, &app.shown_copy()).is_err());
+        fs::rename(&other, &path).unwrap();
+        assert!(save::shown_image(&path, &app.shown_copy()).is_err());
     }
 
     /// A click on Save… while the format is still looked up is kept.
@@ -370,11 +374,8 @@ mod tests {
         dialog.choice.format = None;
         dialog.original_format = None;
         assert_eq!(dialog.format_once_asked(true), None);
-        dialog.original_format = Some(crate::images::save::Format::Png);
-        assert_eq!(
-            dialog.format_once_asked(false),
-            Some(crate::images::save::Format::Png)
-        );
+        dialog.original_format = Some(save::Format::Png);
+        assert_eq!(dialog.format_once_asked(false), Some(save::Format::Png));
     }
 
     /// Save As does not save a photo that took the name of the image shown meanwhile, and tells
@@ -384,9 +385,9 @@ mod tests {
         use crate::support::test_support::{app_on, contract_folder, run_background_until};
         let dir = contract_folder();
         let a = dir.join("a.png");
-        let picked = (a.clone(), crate::files::file_io::fingerprint(&a).unwrap());
-        let picked = crate::files::file_io::PickedFiles::recorded(vec![picked]);
-        std::fs::remove_file(&a).unwrap();
+        let picked = (a.clone(), file_io::fingerprint(&a).unwrap());
+        let picked = file_io::PickedFiles::recorded(vec![picked]);
+        fs::remove_file(&a).unwrap();
         image::RgbImage::new(3, 3).save(&a).unwrap();
         let (mut app, ctx) = app_on(&dir);
         let (how, to) = (app.shown_copy(), dir.join("copy.png"));

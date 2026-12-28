@@ -139,8 +139,11 @@ pub(crate) fn stars_held(path: &Path) -> Option<u8> {
 
 #[cfg(test)]
 mod tests {
+    use crate::metadata::marks;
     use crate::support::test_support::{app_on, run_background_until};
+    use crate::support::test_support::{temp_dir, unlisted};
     use crate::ui::actions::Action;
+    use std::fs;
 
     /// Also under a "not", and beside stars set in Glimt, which come first. Stars taken off with
     /// Alt+0 stay off. Without the setting, which is the default, nothing is read. Risk: a search
@@ -148,16 +151,16 @@ mod tests {
     /// on.
     #[test]
     fn stars_in_sidecars_show_and_are_found_with_the_setting() {
-        let dir = crate::support::test_support::temp_dir();
+        let dir = temp_dir();
         for name in ["a.png", "b.png", "c.png"] {
             image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
         }
         let (mut app, ctx) = app_on(&dir);
         let paths: Vec<_> = (0..3).map(|i| app.path(i)).collect();
         for (path, stars) in paths.iter().zip([4, 5]) {
-            crate::metadata::marks::write_xmp(path, stars).unwrap();
+            marks::write_xmp(path, stars).unwrap();
         }
-        let own = crate::support::test_support::unlisted(&paths[1..2]);
+        let own = unlisted(&paths[1..2]);
         app.marks.rate(&own, 1);
         let shown = |app: &mut crate::App| -> Vec<String> {
             for i in 0..3 {
@@ -196,8 +199,8 @@ mod tests {
         assert_eq!(shown(&mut app), ["", "★", ""]);
 
         // Another program gives other stars while a file comes, so the list changes too.
-        crate::metadata::marks::write_xmp(&paths[2], 2).unwrap();
-        std::fs::copy(&paths[2], dir.join("d.png")).unwrap();
+        marks::write_xmp(&paths[2], 2).unwrap();
+        fs::copy(&paths[2], dir.join("d.png")).unwrap();
         app.start_listing(&ctx);
         let is_there = |a: &crate::App| a.list.files().len() == 4 && !a.folder.is_listing();
         assert!(run_background_until(&mut app, &ctx, is_there));
@@ -207,7 +210,7 @@ mod tests {
         assert!(run_background_until(&mut app, &ctx, follows));
         // So does a search on when a sidecar comes and the list stays, for a row not on screen.
         found(&mut app, "-stars:1");
-        crate::metadata::marks::write_xmp(&dir.join("d.png"), 5).unwrap();
+        marks::write_xmp(&dir.join("d.png"), 5).unwrap();
         app.start_listing(&ctx);
         assert!(run_background_until(&mut app, &ctx, |a| {
             !a.folder.is_listing() && !a.search.reads_index()
@@ -226,8 +229,8 @@ mod tests {
         // A file that comes is found while the others are still being read again.
         found(&mut app, "stars:2");
         let _never_ends = app.search.hold_stars_reading();
-        std::fs::copy(&paths[2], dir.join("e.png")).unwrap();
-        crate::metadata::marks::write_xmp(&dir.join("e.png"), 3).unwrap();
+        fs::copy(&paths[2], dir.join("e.png")).unwrap();
+        marks::write_xmp(&dir.join("e.png"), 3).unwrap();
         app.start_listing(&ctx);
         let is_found = |a: &crate::App| a.list.matches().is_some_and(|m| *m == [2, 3, 4]);
         assert!(run_background_until(&mut app, &ctx, is_found));
