@@ -9,6 +9,18 @@ use crate::viewer::view::LAYOUTS;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+/// In place of the standard ones, which panic when the reader has closed the pipe, as in
+/// `glimt --action-list | head -1`.
+macro_rules! print {
+    ($($text:tt)*) => {{
+        let _ = std::io::Write::write_fmt(&mut std::io::stdout(), format_args!($($text)*));
+    }};
+}
+
+macro_rules! println {
+    ($($text:tt)*) => { print!("{}\n", format_args!($($text)*)) };
+}
+
 /// Before the file or folder, for --help.
 pub(crate) const START_OPTIONS: &[(&str, &str)] = &[
     (
