@@ -201,7 +201,7 @@ pub(crate) enum Why {
 }
 
 /// Or why it cannot be decided yet.
-pub(crate) type Decided<T> = Result<T, Why>;
+type Decided<T> = Result<T, Why>;
 
 /// What a start can tell of the folder of a name that a log noted (`folder_told`).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -348,7 +348,7 @@ pub(crate) fn folders_noted(records: &[Record]) -> HashMap<PathBuf, FolderNoted>
 /// #266, #270). There the medium noted tells it within one boot (#305, #306). A medium noted in an
 /// earlier boot, or none noted, cannot tell, and where then no volume can be read either and no
 /// lasting inode tells the folder, the device tells it.
-pub(crate) fn disk_of(
+fn disk_of(
     folder: &Path,
     noted: &FolderNoted,
     (device, inode): (u64, Option<u64>),
@@ -437,7 +437,7 @@ pub(crate) fn folder_of(
 /// at the same path (`folder_of`). A folder the log has no record of, one that is surely gone, and
 /// one whose file system gives no inode, are not counted as another. Returns why not when the look
 /// at the folder failed, or the disk cannot be told.
-pub(crate) fn is_another_folder(obs: &Observations, path: &Path) -> Decided<bool> {
+fn is_another_folder(obs: &Observations, path: &Path) -> Decided<bool> {
     let Some((folder, noted)) = path.parent().and_then(|f| Some((f, obs.noted.get(f)?))) else {
         return Ok(false);
     };
@@ -543,7 +543,7 @@ fn removed_from_its_device(
 /// By its size and time in the fingerprint `known`, which a delete's log took before the file was
 /// to go. The device is left out, as after a reboot. False when there is no fingerprint or the look
 /// failed.
-pub(crate) fn is_as_known(obs: &Observations, path: &Path, known: Option<FileFingerprint>) -> bool {
+fn is_as_known(obs: &Observations, path: &Path, known: Option<FileFingerprint>) -> bool {
     match (obs.name(path), known) {
         (Seen::There((_, size, time)), Some((_, was, at))) => (size, time) == (was, at),
         _ => false,

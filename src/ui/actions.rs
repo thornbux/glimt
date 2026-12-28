@@ -27,15 +27,15 @@ use eframe::egui;
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-pub const NONE: egui::Modifiers = egui::Modifiers::NONE;
+const NONE: egui::Modifiers = egui::Modifiers::NONE;
 
-pub const SHIFT: egui::Modifiers = egui::Modifiers::SHIFT;
+const SHIFT: egui::Modifiers = egui::Modifiers::SHIFT;
 
 pub const CTRL: egui::Modifiers = egui::Modifiers::COMMAND;
 
-pub const ALT: egui::Modifiers = egui::Modifiers::ALT;
+const ALT: egui::Modifiers = egui::Modifiers::ALT;
 
-pub const CTRL_SHIFT: egui::Modifiers = egui::Modifiers {
+const CTRL_SHIFT: egui::Modifiers = egui::Modifiers {
     shift: true,
     ..egui::Modifiers::COMMAND
 };
@@ -347,7 +347,7 @@ pub const ALL: &[Action] = &[
 ];
 
 /// They replace the defaults of their actions.
-pub static USER_KEYS: std::sync::RwLock<Vec<(Action, egui::Modifiers, egui::Key)>> =
+static USER_KEYS: std::sync::RwLock<Vec<(Action, egui::Modifiers, egui::Key)>> =
     std::sync::RwLock::new(Vec::new());
 
 /// The keys that select a range with Shift held, as "Selecting and file operations" in the help
@@ -675,7 +675,7 @@ impl Action {
 
     /// 'm' (toggle mark), 's' (select by mark) or 'r' (stars), and the number.
     #[cfg(feature = "marks")]
-    pub fn mark(self) -> Option<(char, u8)> {
+    fn mark(self) -> Option<(char, u8)> {
         use Action::*;
         let all = [
             Mark1,
@@ -1010,7 +1010,7 @@ impl Action {
 
     /// A new action names its target here, and a menu about the selection offers only actions that
     /// act on it.
-    pub(crate) fn target(self) -> Target {
+    fn target(self) -> Target {
         use Action::*;
         match self {
             Rename | CopyTo | MoveTo | Delete | DeletePermanently | CopyPath | CopyPathUnquoted
@@ -1049,7 +1049,7 @@ impl Action {
 /// It decides which actions a menu about the selection may offer, and which actions do nothing in
 /// an empty list.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub(crate) enum Target {
+enum Target {
     /// The shown image when none is selected (`App::targets`).
     Selection,
     /// Even while other files are selected.
@@ -1058,7 +1058,7 @@ pub(crate) enum Target {
     NoFile,
 }
 
-pub type Shortcut = (Action, egui::Modifiers, egui::Key);
+type Shortcut = (Action, egui::Modifiers, egui::Key);
 
 /// "Next=Ctrl+N;ZoomIn=Plus", by action and egui's key names. The second field holds the items this
 /// build cannot use, such as the marks' in a build without them or an action's of a newer version.
@@ -1143,11 +1143,7 @@ impl crate::App {
     }
 
     /// `delete_key` false: the Delete key does nothing (Ctrl+D still deletes), as in Geeqie.
-    pub(crate) fn shortcut(
-        ctx: &egui::Context,
-        delete_key: bool,
-        collection: bool,
-    ) -> Option<Action> {
+    fn shortcut(ctx: &egui::Context, delete_key: bool, collection: bool) -> Option<Action> {
         ctx.input_mut(|i| {
             // egui-winit turns plain Ctrl+C and Ctrl+X, and the keyboard's own Copy and Cut keys,
             // into Copy and Cut events instead of key presses. With Shift or Alt held they come as
@@ -1581,7 +1577,7 @@ impl crate::App {
     }
 
     /// Another Glimt at this place.
-    pub(crate) fn new_window(&mut self) {
+    fn new_window(&mut self) {
         let exe = std::env::current_exe().map(|exe| {
             let var = std::env::var_os;
             new_window_program(exe, var("APPDIR"), var("APPIMAGE"))
@@ -1613,7 +1609,7 @@ impl crate::App {
     }
 
     /// Decoded in the background.
-    pub(crate) fn copy_image(&mut self, ctx: &egui::Context) {
+    fn copy_image(&mut self, ctx: &egui::Context) {
         let (path, how) = (self.path(self.list.shown()), self.shown_copy());
         let tx = self.notice_sender.clone();
         let (clip_tx, clip_rx) = crate::support::threads::answer_channel(&self.busy);
@@ -1631,7 +1627,7 @@ impl crate::App {
     }
 
     /// To the clipboard, as a file manager copies them.
-    pub(crate) fn copy_files(&mut self, targets: Targets) {
+    fn copy_files(&mut self, targets: Targets) {
         let paths: Vec<PathBuf> = targets.iter().map(|&i| self.path(i)).collect();
         let result = (self.file_operations.clipboard()).and_then(|c| c.set().file_list(&paths));
         if let Err(e) = result {

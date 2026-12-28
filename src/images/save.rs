@@ -94,7 +94,7 @@ const DROPPED_PHOTOSHOP_RESOURCES: [u16; 4] = [0x0409, 0x040C, 0x0422, 0x0424];
 thread_local! {
     // The folder of the delete logs that Save As writes on this thread, as the tests share one
     // state folder. Without it no log is written in a test.
-    pub(crate) static ASIDE_LOG_DIR: std::cell::RefCell<Option<std::path::PathBuf>> =
+    static ASIDE_LOG_DIR: std::cell::RefCell<Option<std::path::PathBuf>> =
         const { std::cell::RefCell::new(None) };
 }
 
@@ -133,7 +133,7 @@ pub struct CopyAs {
 impl CopyAs {
     /// As the file is, for a test to change what it is about.
     #[cfg(test)]
-    pub(crate) const PLAIN: CopyAs = CopyAs {
+    const PLAIN: CopyAs = CopyAs {
         page: 0,
         rotate: true,
         turns: 0,
@@ -1857,7 +1857,7 @@ pub(crate) fn crc32(bytes: &[u8]) -> u32 {
 }
 
 /// A VP8L image, or a lossy one (VP8). `None` if neither is found.
-pub fn webp_lossless<'a>(file: impl ImageBytes<'a>) -> Option<bool> {
+fn webp_lossless<'a>(file: impl ImageBytes<'a>) -> Option<bool> {
     use std::io::{Read, Seek, SeekFrom};
     let mut file = file.open_reader().ok()?;
     let mut head = [0; 12];
@@ -1882,7 +1882,7 @@ pub fn webp_lossless<'a>(file: impl ImageBytes<'a>) -> Option<bool> {
 
 /// Encoded by ffmpeg in memory, because the `image` crate writes only lossless ones. Its errors are
 /// read beside it, and it is stopped after `external::PROGRAM_TIME_LIMIT`.
-pub fn lossy_webp(img: &image::DynamicImage, quality: u8) -> Result<Vec<u8>, ShownText> {
+fn lossy_webp(img: &image::DynamicImage, quality: u8) -> Result<Vec<u8>, ShownText> {
     use std::io::Write;
     let mut png = Vec::new();
     img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)

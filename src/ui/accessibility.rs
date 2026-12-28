@@ -72,7 +72,7 @@ impl App {
 
     /// "3 of 16". A shown image that the search hides has no row, so the reader hears that it is
     /// not among the matches instead of the dash the status bar shows.
-    pub(crate) fn spoken_place(&self) -> ShownText {
+    fn spoken_place(&self) -> ShownText {
         use crate::support::format::thousands;
         let (row, total) = match self.list.matches() {
             Some(m) => (self.shown_row(m), m.len()),

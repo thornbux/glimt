@@ -189,7 +189,7 @@ impl crate::App {
     /// before it. The work runs through `told_work`, which tells what it returns and a panic in it,
     /// and keeps what it `held` until it has told. When the send fails, the work is dropped, and
     /// what it held goes with it.
-    pub(super) fn write_in_sidecar_thread(
+    fn write_in_sidecar_thread(
         &self,
         ctx: &egui::Context,
         held: impl Send + 'static,

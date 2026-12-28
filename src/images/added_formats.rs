@@ -148,7 +148,7 @@ impl AddedFormat {
 /// Read once, in the order of their files' names without ".desktop". When two take the same ending,
 /// the one first by name does, so dicom.desktop comes before dicom-imagemagick.desktop. A desktop
 /// file in the user's folder hides one of the same name in the system's.
-pub fn installed_formats() -> &'static [AddedFormat] {
+fn installed_formats() -> &'static [AddedFormat] {
     static ALL: std::sync::OnceLock<Vec<AddedFormat>> = std::sync::OnceLock::new();
     ALL.get_or_init(|| {
         (crate::features::tools::desktop_files("formats").into_iter())

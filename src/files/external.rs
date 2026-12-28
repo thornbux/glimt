@@ -43,7 +43,7 @@ pub struct Watchdog {
 
 /// Asked by a `Watchdog` every 100 ms, which stops the program as soon as its work is no longer
 /// wanted, also before it writes anything (a part of a JPEG the view left, #388).
-pub type StillWanted = std::sync::Arc<dyn Fn() -> bool + Send + Sync>;
+type StillWanted = std::sync::Arc<dyn Fn() -> bool + Send + Sync>;
 
 impl Watchdog {
     pub fn new(pid: u32, limit: std::time::Duration) -> Watchdog {
@@ -52,7 +52,7 @@ impl Watchdog {
 
     /// As `new`, which also ends the process group as soon as `wanted` says no. That is no giving
     /// up (`gave_up`): the program failed.
-    pub fn stopping_when_unwanted(
+    fn stopping_when_unwanted(
         pid: u32,
         limit: std::time::Duration,
         wanted: Option<StillWanted>,
@@ -98,7 +98,7 @@ impl Watchdog {
 
     /// The program gets the time `work` took on top of its `limit`, because it waits for Glimt
     /// meanwhile: its output waits to be read while a decode waits for room in the budget.
-    pub fn paused_while<T>(&self, work: impl FnOnce() -> T) -> T {
+    fn paused_while<T>(&self, work: impl FnOnce() -> T) -> T {
         use std::sync::atomic::Ordering::Relaxed;
         let fed = lock_even_if_poisoned(&self.state.fed);
         self.state.is_paused.store(true, Relaxed);
@@ -290,7 +290,7 @@ pub fn ffmpeg_decodes(path: &Path) -> bool {
 /// Puts together the tiles of the "Tile Grid" in ffprobe's compact output. `None` for an image that
 /// is not split into tiles.
 #[cfg(any(feature = "heic", feature = "avif", test))]
-pub fn heif_filter(probe: &str) -> Option<String> {
+fn heif_filter(probe: &str) -> Option<String> {
     let grid = probe.lines().find(|l| l.contains("type=Tile Grid"))?;
     // Only numbers are taken, because the values go into ffmpeg's filter text, where other text
     // could add filters.
@@ -540,7 +540,7 @@ pub(crate) fn last_line(err: &str, fallback: ShownText) -> ShownText {
 /// One frame of `path`, with options before and after the input. `max` is the box that the options
 /// scale the frame to fit, if they do.
 #[cfg(any(feature = "video", feature = "heic", feature = "avif"))]
-pub fn ffmpeg_ppm(
+fn ffmpeg_ppm(
     path: &Path,
     before: &[&str],
     after: &[&str],
@@ -898,7 +898,7 @@ fn failure_text(name: &str, errors: &str, status: std::process::ExitStatus) -> S
 /// The user's program `name`, started with its errors piped. They are read in a thread of their
 /// own. A program it started in the background (an editor, the application `gio launch` opened) may
 /// hold them open for hours, so `child` is waited for, not the end of its errors.
-pub(crate) fn wait_telling(mut child: std::process::Child, name: &str) -> Result<(), ShownText> {
+fn wait_telling(mut child: std::process::Child, name: &str) -> Result<(), ShownText> {
     let errors = child.stderr.take().map(|e| {
         let (tx, rx) = std::sync::mpsc::channel();
         threads::spawn(Busy::NoPointer(Unwaited::CallerWaits), move || {

@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuar
 
 /// An index in CPU_LEVELS, and the signal that wakes the thumbnail workers it leaves idle when it
 /// changes.
-pub(crate) static CPU_USE_LEVEL: AtomicUsize = AtomicUsize::new(1);
+static CPU_USE_LEVEL: AtomicUsize = AtomicUsize::new(1);
 
 pub(crate) static CPU_CHANGED: (Mutex<()>, std::sync::Condvar) =
     (Mutex::new(()), std::sync::Condvar::new());
@@ -704,7 +704,7 @@ impl NoticeSender {
     /// The window shows the texts and errors of a `Told::Several` together. Its failed writes are
     /// printed here, as `send_failed_write` does, so that they are told also when the window is
     /// gone.
-    pub(crate) fn tell(&self, told: Told) {
+    fn tell(&self, told: Told) {
         told.print_failed_writes();
         // A window that is gone has nothing to show it in.
         let _ = self.tx.send(told);
@@ -1001,7 +1001,7 @@ pub(crate) fn background_threads() -> usize {
     background_threads_at(CPU_USE_LEVEL.load(Ordering::Relaxed))
 }
 
-pub(crate) fn background_threads_at(level: usize) -> usize {
+fn background_threads_at(level: usize) -> usize {
     match level {
         0 => cores().min(2),
         _ => cores(),
@@ -1014,7 +1014,7 @@ pub(crate) fn thumb_threads(decoders: usize) -> usize {
     thumb_threads_at(CPU_USE_LEVEL.load(Ordering::Relaxed), decoders)
 }
 
-pub(crate) fn thumb_threads_at(level: usize, decoders: usize) -> usize {
+fn thumb_threads_at(level: usize, decoders: usize) -> usize {
     match level {
         0 => 1,
         1 => decoders.min(2),

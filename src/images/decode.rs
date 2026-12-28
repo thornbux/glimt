@@ -143,13 +143,13 @@ pub type DecodedImage = (
 pub type HistogramCounts = [[u32; 256]; 5];
 
 /// With their delays in ms. A still image has one frame.
-pub type Frames = Vec<(egui::ColorImage, u32)>;
+type Frames = Vec<(egui::ColorImage, u32)>;
 
 /// An image, its ICC profile if it has one, and its size upright before any shrinking.
-pub type ShrunkImage = (image::DynamicImage, Option<Vec<u8>>, [usize; 2]);
+type ShrunkImage = (image::DynamicImage, Option<Vec<u8>>, [usize; 2]);
 
 /// Whole, and its ICC profile if it has one.
-pub type Page = (image::DynamicImage, Option<Vec<u8>>);
+type Page = (image::DynamicImage, Option<Vec<u8>>);
 
 /// An image as read, its ICC profile, the EXIF turn still to do, and its real size where it came
 /// smaller.
@@ -281,7 +281,7 @@ impl From<tiff::TiffError> for DecodeError {
 }
 
 /// Bytes that decodes take from a shared total before they allocate, and give back after.
-pub struct DecodeBudget {
+struct DecodeBudget {
     state: std::sync::Mutex<BudgetState>,
     freed: std::sync::Condvar,
     total: u64,
@@ -502,7 +502,7 @@ impl DecodeInput {
     }
 
     /// At most `max` bytes, after they are taken from the budget.
-    pub fn read_head(path: &Path, max: u64) -> std::io::Result<DecodeInput> {
+    fn read_head(path: &Path, max: u64) -> std::io::Result<DecodeInput> {
         use std::io::Read;
         let (file, meta) = open_regular_with_metadata(path)?;
         let cap = meta.len().min(max);
@@ -913,7 +913,7 @@ pub fn decode(
 
 /// Of a multi-page TIFF, or the sizes in an ICO, at most `MAX_FRAMES`, as an ICO can claim 65,535
 /// sizes, which Export Frames would write as many files. It is 1 for other files.
-pub fn pages(path: &Path) -> usize {
+fn pages(path: &Path) -> usize {
     let pages = if has_ext(path, &["tif", "tiff"]) {
         tiff_pages(path)
     } else if has_ext(path, &["ico"]) {
@@ -925,7 +925,7 @@ pub fn pages(path: &Path) -> usize {
 }
 
 /// From 1. A page of a multi-page TIFF with its ICC profile, or the next size of an ICO.
-pub fn page_of<'a>(file: impl ImageBytes<'a>, page: usize) -> Result<Page, DecodeError> {
+fn page_of<'a>(file: impl ImageBytes<'a>, page: usize) -> Result<Page, DecodeError> {
     let _job = start_decode_job();
     match has_ext(file.path(), &["ico"]) {
         true => Ok((ico_size(file, page)?, None)),
@@ -999,7 +999,7 @@ fn ico_size<'a>(file: impl ImageBytes<'a>, k: usize) -> Result<image::DynamicIma
 }
 
 /// It reads only their directories.
-pub fn tiff_pages(path: &Path) -> usize {
+fn tiff_pages(path: &Path) -> usize {
     let Ok(file) = open_image_file(path) else {
         return 1;
     };
@@ -1020,7 +1020,7 @@ pub fn tiff_pages(path: &Path) -> usize {
 /// 1-, 2-, 4-, 8- and 16-bit grey and 8- and 16-bit colour, which covers faxes and scanned
 /// documents. Grey of other kinds, as science writes it (32-bit floats of a height model or a
 /// microscope, signed or 32-bit integers), is stretched from its lowest value to its highest.
-pub fn tiff_page<'a>(file: impl ImageBytes<'a>, page: usize) -> Result<Page, DecodeError> {
+fn tiff_page<'a>(file: impl ImageBytes<'a>, page: usize) -> Result<Page, DecodeError> {
     use image::DynamicImage as D;
     use tiff::ColorType as C;
     use tiff::decoder::DecodingResult as R;
@@ -1222,7 +1222,7 @@ fn most_frames((w, h): (u32, u32)) -> usize {
 }
 
 /// Of a GIF, WebP or PNG (APNG). `None` for other files, which `decode` decodes.
-pub fn animation(path: &Path, max: [u32; 2]) -> Option<(Frames, [usize; 2])> {
+fn animation(path: &Path, max: [u32; 2]) -> Option<(Frames, [usize; 2])> {
     let _job = start_decode_job();
     // One too large is shown by `decode` as a still image, instead of asking for gigabytes here.
     let (frames, canvas) = animated_frames(path)?.ok()?;
@@ -1514,7 +1514,7 @@ fn failure_of_a_fallback(first: DecodeError, fallback: DecodeError) -> DecodeErr
 /// covers `max`. It is turned upright by EXIF if `rotate`, and comes with its ICC profile (or Adobe
 /// RGB from EXIF) and its full upright size. `None` where the whole image is needed or jpeg-decoder
 /// cannot help (CMYK, an error), and then it is decoded whole, as other images are.
-pub fn scaled_jpeg(
+fn scaled_jpeg(
     path: &Path,
     max: [u32; 2],
     rotate: bool,
@@ -1571,7 +1571,7 @@ pub(crate) fn read_head(path: &Path, max: u64) -> std::io::Result<Vec<u8>> {
 }
 
 /// Of the JPEG in `data`. `orientation` overrides the one in its EXIF.
-pub fn scaled(
+fn scaled(
     data: &[u8],
     max: [u32; 2],
     rotate: bool,
@@ -2231,7 +2231,7 @@ fn with_format_guessed<R: std::io::BufRead + std::io::Seek>(
 }
 
 /// To fit within `max`.
-pub fn shrink(img: image::DynamicImage, max: [u32; 2]) -> Result<image::DynamicImage, DecodeError> {
+fn shrink(img: image::DynamicImage, max: [u32; 2]) -> Result<image::DynamicImage, DecodeError> {
     if img.width() > max[0] || img.height() > max[1] {
         let scale = (max[0] as f64 / img.width() as f64).min(max[1] as f64 / img.height() as f64);
         let w = ((img.width() as f64 * scale).round() as u32).max(1);

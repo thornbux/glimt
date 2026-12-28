@@ -88,7 +88,7 @@ pub(crate) struct EntriesFreeToChange {
 }
 
 /// A change that the window makes to the open collection's entries.
-pub(crate) enum CollectionEdit {
+enum CollectionEdit {
     TakeOut(EntriesFreeToChange),
     /// The entries that the window lists, in its order. Only their order changes, so no hold is
     /// asked.
@@ -229,7 +229,7 @@ impl crate::App {
     /// Makes `edit` to the open collection's file as it is then, with what other windows changed.
     /// It runs in the writer thread for the user's folders, because a share that stopped answering
     /// would hold the window.
-    pub(crate) fn edit_collection(&mut self, edit: CollectionEdit) {
+    fn edit_collection(&mut self, edit: CollectionEdit) {
         let Some(file) = self.folder.collection() else {
             return;
         };
@@ -562,7 +562,7 @@ pub fn is_collection(path: &Path) -> bool {
 }
 
 /// A plain list, which Glimt shows but never writes.
-pub fn is_list(file: &Path) -> bool {
+fn is_list(file: &Path) -> bool {
     (file.extension()).is_some_and(|e| LIST_EXTS.iter().any(|l| e.eq_ignore_ascii_case(l)))
 }
 
@@ -676,7 +676,7 @@ fn valid_collection_name(name: &str) -> Result<&str, ShownText> {
 }
 
 /// The file of a new collection called `name`, or why there can be none.
-pub fn new_file(name: &str) -> Result<PathBuf, ShownText> {
+fn new_file(name: &str) -> Result<PathBuf, ShownText> {
     let name = valid_collection_name(name)?;
     let file = collections_dir()
         .ok_or(tr("no data folder ($HOME is not set)"))?
@@ -847,7 +847,7 @@ fn parse_list(text: &[u8], base: &Path) -> Vec<PathBuf> {
 /// written relative to it, so that the list and its images can be moved together, and any other
 /// absolute: a `..` step read back through a symbolic link is another folder. A line that
 /// `parse_list` would read as another path or as a comment is written in quotes.
-pub(crate) fn list_text(paths: &[PathBuf], list_folder: &Path) -> (Vec<u8>, usize) {
+fn list_text(paths: &[PathBuf], list_folder: &Path) -> (Vec<u8>, usize) {
     let mut text = format!("# Saved by Glimt {}\n", env!("CARGO_PKG_VERSION")).into_bytes();
     let list_folder = lexically_normal(list_folder);
     let mut left_out = 0;
@@ -1032,7 +1032,7 @@ fn non_entry_lines(text: &[u8]) -> Vec<&[u8]> {
 }
 
 /// Leaves out those `all` has. Returns how many were added.
-pub fn add(all: &mut Vec<PathBuf>, paths: &[PathBuf]) -> usize {
+fn add(all: &mut Vec<PathBuf>, paths: &[PathBuf]) -> usize {
     // A set, as Select All in a large folder adds hundreds of thousands at once.
     let mut have: HashSet<PathBuf> = all.iter().cloned().collect();
     let before = all.len();
@@ -1048,7 +1048,7 @@ pub fn add(all: &mut Vec<PathBuf>, paths: &[PathBuf]) -> usize {
 /// watcher listed it end in the later window's order (a decided limit, docs/adr/0007); no entry is
 /// lost. Writing a move as the relative change (an entry placed by its neighbour) would keep both
 /// orders, if two windows ever reorder one collection often.
-pub fn reorder(all: &mut [PathBuf], ours: &[PathBuf]) {
+fn reorder(all: &mut [PathBuf], ours: &[PathBuf]) {
     let placed: HashSet<&PathBuf> = ours.iter().collect();
     let there: HashSet<&PathBuf> = all.iter().filter(|p| placed.contains(p)).collect();
     let in_order: Vec<PathBuf> = ours.iter().filter(|p| there.contains(p)).cloned().collect();

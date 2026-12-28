@@ -64,7 +64,7 @@ const ROW_END: u8 = 0x1e;
 const NEEDS_SQLITE3: &str = "Reading a Lightroom catalog needs the sqlite3 program";
 
 #[derive(Default)]
-pub struct Catalog {
+struct Catalog {
     /// As the catalog names them, with a slash at the end.
     roots: Vec<(i64, String)>,
     /// Image: (root folder, path below it, stars).
@@ -84,7 +84,7 @@ pub struct Catalog {
 impl Catalog {
     /// By image, with its root folder replaced by the one in `now`, where the user says it is now
     /// (in the order of `roots`).
-    pub fn paths(&self, now: &[PathBuf]) -> HashMap<i64, PathBuf> {
+    fn paths(&self, now: &[PathBuf]) -> HashMap<i64, PathBuf> {
         // A root folder the user gave no place is left out.
         let roots: HashMap<i64, &PathBuf> = (self.roots.iter().map(|r| r.0))
             .zip(now)
@@ -127,7 +127,7 @@ impl Catalog {
     }
 
     /// As keyword tree paths ("Places|Norway|Oslo").
-    pub fn keyword_paths(&self) -> Vec<String> {
+    fn keyword_paths(&self) -> Vec<String> {
         (self.keywords.keys())
             .filter_map(|&id| self.keyword_path(id))
             .collect()
@@ -140,7 +140,7 @@ impl Catalog {
 
     /// As keyword tree paths, by the images' `paths` (from `Catalog::paths`). A file's virtual
     /// copies are images of their own, and their keywords count for the file, each once.
-    pub fn image_keywords(&self, paths: &HashMap<i64, PathBuf>) -> Vec<(PathBuf, Vec<String>)> {
+    fn image_keywords(&self, paths: &HashMap<i64, PathBuf>) -> Vec<(PathBuf, Vec<String>)> {
         let mut per_file: HashMap<PathBuf, Vec<String>> = HashMap::new();
         for (image, keyword) in &self.image_keyword_ids {
             let (Some(path), Some(tag)) = (paths.get(image), self.keyword_path(*keyword)) else {
@@ -160,7 +160,7 @@ impl Catalog {
     /// By the images' `paths` (from `Catalog::paths`). Of a file and its virtual copies, the most
     /// stars count.
     #[cfg_attr(not(feature = "marks"), allow(dead_code))] // stars are kept only with marks
-    pub fn stars(&self, paths: &HashMap<i64, PathBuf>) -> Vec<(PathBuf, u8)> {
+    fn stars(&self, paths: &HashMap<i64, PathBuf>) -> Vec<(PathBuf, u8)> {
         let mut best: HashMap<PathBuf, u8> = HashMap::new();
         for (id, i) in self.images.iter().filter(|(_, i)| i.2 > 0) {
             if let Some(p) = paths.get(id) {
@@ -174,7 +174,7 @@ impl Catalog {
     /// Made once, when Next is clicked, in a thread of its own (`start_planning`), because it looks
     /// at every image of the catalog on disk. The window counts the stars that differ when it comes
     /// (`differing_stars`).
-    pub(crate) fn plan(&self, now: &[String]) -> Plan {
+    fn plan(&self, now: &[String]) -> Plan {
         let now: Vec<PathBuf> = now.iter().map(|s| typed_root_folder(s)).collect();
         let mut paths = self.paths(&now);
         // A catalog from elsewhere could else have a sidecar written beside any file it names, such
@@ -475,11 +475,7 @@ impl crate::App {
     /// with it. Those photos are held back until the collections are written
     /// (`Waits::ForTheirNames`), as an entry written after a move of its photo would name another
     /// photo or none.
-    pub(crate) fn import_lightroom(
-        &mut self,
-        ctx: &egui::Context,
-        plan: Plan,
-    ) -> Result<(), Box<Plan>> {
+    fn import_lightroom(&mut self, ctx: &egui::Context, plan: Plan) -> Result<(), Box<Plan>> {
         let Some(all) = self.can_import_now(&plan) else {
             return Err(Box::new(plan));
         };
@@ -631,7 +627,7 @@ fn non_table_check() -> String {
 }
 
 /// The error says why in words for the user.
-pub fn read(file: &Path) -> Result<Catalog, ShownText> {
+fn read(file: &Path) -> Result<Catalog, ShownText> {
     if !crate::files::file_io::is_surely_gone(&file.with_extension("lrcat.lock")) {
         return Err(tr("Lightroom has the catalog open: close Lightroom first"));
     }
@@ -739,7 +735,7 @@ fn names_from_top<'a>(
 
 /// `~/` is the home folder, and a relative path or nothing is no folder (empty), as a collection
 /// keeps absolute paths only.
-pub fn typed_root_folder(typed: &str) -> PathBuf {
+fn typed_root_folder(typed: &str) -> PathBuf {
     let typed = typed.trim();
     let path = match typed.strip_prefix("~/") {
         Some(rest) => std::env::home_dir().unwrap_or_default().join(rest),
@@ -776,7 +772,7 @@ fn folders_there(typed: &[String]) -> Vec<bool> {
 }
 
 /// The same place if it is there, else empty for the user to fill in.
-pub fn roots_now(catalog: &Catalog) -> Vec<String> {
+fn roots_now(catalog: &Catalog) -> Vec<String> {
     (catalog.roots.iter())
         .map(|(_, r)| {
             if crate::files::file_io::is_surely_dir(Path::new(r)) {

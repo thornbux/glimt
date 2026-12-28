@@ -34,7 +34,7 @@ const MONTHS: [&str; 12] = [
 ];
 
 /// A day ("2024-05-06", or "No date") and the list indices of its images, in time order.
-pub type Day = (String, Vec<usize>);
+type Day = (String, Vec<usize>);
 
 /// A file's EXIF date with 0, or "" with its modification time. Either sorts the files in time
 /// order.
@@ -45,7 +45,7 @@ type KnownDates = HashMap<OsString, Option<DateKey>>;
 
 /// A day's heading, or a row of its thumbnails from this one on.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Row {
+enum Row {
     Heading(usize),
     Cells(usize, usize),
 }
@@ -53,7 +53,7 @@ pub enum Row {
 /// The weekday of a month's first day (Monday 0), its number of days, and for each day with images
 /// the index of that day in the timeline.
 #[derive(Debug, PartialEq)]
-pub struct Month {
+struct Month {
     year: i32,
     month: u32,
     first_weekday: u32,
@@ -62,7 +62,7 @@ pub struct Month {
 }
 
 impl Month {
-    pub fn weeks(&self) -> u32 {
+    fn weeks(&self) -> u32 {
         (self.first_weekday + self.day_count).div_ceil(7)
     }
 }
@@ -394,12 +394,7 @@ impl crate::App {
 
     /// Draws the months in view, each day with its first image and how many it has. Returns the day
     /// clicked.
-    pub(crate) fn pan_calendar(
-        &mut self,
-        ui: &mut egui::Ui,
-        months: &[Month],
-        days: &[Day],
-    ) -> Option<usize> {
+    fn pan_calendar(&mut self, ui: &mut egui::Ui, months: &[Month], days: &[Day]) -> Option<usize> {
         let cell = self.cell();
         let w = (ui.available_width() / 7.0).min(cell.x);
         let h = w * cell.y / cell.x;
@@ -534,7 +529,7 @@ impl crate::App {
 /// The images of `files` in `dir` by day. Only the dates that `known` lacks are read. `found` gets
 /// the days so far every half second, and at the end all of them with the dates known then. When
 /// `stop` is set, the last call comes with no days.
-pub fn timeline(
+fn timeline(
     dir: &Path,
     files: &[OsString],
     uses_exif_dates: bool,
@@ -665,7 +660,7 @@ fn by_day(
 
 /// The rows of `days` with `columns` thumbnails to a row, each with its top, and the height of them
 /// all.
-pub fn layout(days: &[Day], columns: usize, heading: f32, cell: f32) -> (Vec<(f32, Row)>, f32) {
+fn layout(days: &[Day], columns: usize, heading: f32, cell: f32) -> (Vec<(f32, Row)>, f32) {
     let (mut rows, mut y) = (Vec::new(), 0.0);
     for (d, (_, list)) in days.iter().enumerate() {
         rows.push((y, Row::Heading(d)));
@@ -691,7 +686,7 @@ fn parse_date(date: &str) -> Option<(i32, u32, u32)> {
 }
 
 /// Oldest first. "No date" has none.
-pub fn months(days: &[Day]) -> Vec<Month> {
+fn months(days: &[Day]) -> Vec<Month> {
     let mut out: Vec<Month> = Vec::new();
     for (d, (date, _)) in days.iter().enumerate() {
         let Some((y, m, day)) = parse_date(date) else {

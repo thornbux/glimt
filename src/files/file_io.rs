@@ -1373,7 +1373,7 @@ impl<T> Stepped<T> {
     /// a match.
     #[cfg(test)]
     #[track_caller]
-    pub(crate) fn failed_in_a_test(self) -> StepError {
+    fn failed_in_a_test(self) -> StepError {
         match self.0 {
             StepOutcome::Done(_) => panic!("done"),
             StepOutcome::NotDone(e) | StepOutcome::MaybeDone(e) => e,
@@ -1687,7 +1687,7 @@ pub(crate) enum RenameFailed {
 /// What the name that a rename takes a file or folder from held right before the rename, by which
 /// `done_after_all` tells after a lost answer whether the rename was done.
 #[derive(Clone, Copy)]
-pub(crate) struct BeforeRename {
+struct BeforeRename {
     fingerprint: FileFingerprint,
     is_folder: bool,
     began: std::time::SystemTime,
@@ -2522,7 +2522,7 @@ pub(crate) fn names_in_folder(dir: &Path) -> Option<std::collections::HashSet<st
 }
 
 /// By the listing of the folder of `path`.
-pub(crate) fn spelt_in_folder(path: &Path) -> Spelt {
+fn spelt_in_folder(path: &Path) -> Spelt {
     let listed = path.parent().and_then(names_in_folder);
     Spelt::among(listed.as_ref(), path)
 }
@@ -4142,7 +4142,7 @@ pub(crate) fn path_through(opened: &std::fs::File) -> PathBuf {
 /// `/proc/self/fd/N/…`, gets the opened folder's own path in place of the descriptor's link, and
 /// any other path is given back as it is. The link is read from /proc, which reads no disk. `None`
 /// when the descriptor's link cannot be read.
-pub(crate) fn named_without_descriptor(path: &Path) -> Option<std::borrow::Cow<'_, Path>> {
+fn named_without_descriptor(path: &Path) -> Option<std::borrow::Cow<'_, Path>> {
     let Ok(rest) = path.strip_prefix(DESCRIPTORS) else {
         return Some(std::borrow::Cow::Borrowed(path));
     };
@@ -4206,7 +4206,7 @@ pub fn replace_existing<Undo: FnOnce(RenameFailed) -> std::io::Result<()>>(
 /// sidecar are written this way. Only the tests call it: the window's code writes through
 /// `replace_what_was_read_with`, `replace_existing` and `replace_what_was_read`.
 #[cfg(test)]
-pub fn replace_name(path: &Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
+fn replace_name(path: &Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
     use std::io::Write;
     replace_name_with(
         path,
@@ -4352,7 +4352,7 @@ fn replace<Undo: FnOnce(RenameFailed) -> std::io::Result<()>>(
 }
 
 /// For a step before a replace's rename that has nothing to take back.
-pub(crate) fn nothing_to_undo(_: RenameFailed) -> std::io::Result<()> {
+fn nothing_to_undo(_: RenameFailed) -> std::io::Result<()> {
     Ok(())
 }
 
@@ -4480,7 +4480,7 @@ pub(crate) fn is_still_the_file<'a>(
 }
 
 /// For a file read or picked that is no longer there.
-pub(crate) fn gone_meanwhile() -> std::io::Error {
+fn gone_meanwhile() -> std::io::Error {
     std::io::Error::new(
         std::io::ErrorKind::NotFound,
         crate::support::lang::tr("the file was moved, renamed or deleted meanwhile"),
@@ -5098,11 +5098,7 @@ pub fn instance_tag() -> &'static str {
 /// written: no one else can open it meanwhile. A new file is made for `readers`, but only when
 /// nothing is surely at `path`. A look at `path` that fails returns its error, as a new file would
 /// lose the mode, the user's attributes and the ACL of the file it replaces.
-pub(crate) fn create_temp_beside(
-    readers: Readers,
-    tmp: &Path,
-    path: &Path,
-) -> std::io::Result<std::fs::File> {
+fn create_temp_beside(readers: Readers, tmp: &Path, path: &Path) -> std::io::Result<std::fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
     // Glimt's own: the temporary name. The file is made new, never opened: a link left or planted
     // at `tmp` would be followed and the file it points to emptied. Not told: a name still at `tmp`

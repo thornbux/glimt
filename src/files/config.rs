@@ -35,7 +35,7 @@ macro_rules! config {
             /// which keeps the value from before.
             #[allow(irrefutable_let_patterns)]
             // String's parse cannot fail, so its `if let` is irrefutable.
-            pub fn set(&mut self, key: &str, value: &str) -> Option<bool> {
+            fn set(&mut self, key: &str, value: &str) -> Option<bool> {
                 let value = by_number(key, value);
                 let value = value.as_str();
                 match key {
@@ -70,10 +70,10 @@ macro_rules! config {
 }
 
 /// Images kept decoded on each side of the shown one.
-pub(crate) const DEFAULT_PRELOAD: usize = 2;
+const DEFAULT_PRELOAD: usize = 2;
 
 /// Seconds between images.
-pub(crate) const DEFAULT_SLIDESHOW_DELAY: u64 = 3;
+const DEFAULT_SLIDESHOW_DELAY: u64 = 3;
 
 pub(crate) const MAX_SLIDESHOW_DELAY: u64 = 60;
 
@@ -144,7 +144,7 @@ pub(crate) const MEMORY_LEVELS: [MemoryLevel; 3] = [
 ];
 
 /// For Open Recent.
-pub const MAX_RECENT: usize = 10;
+const MAX_RECENT: usize = 10;
 
 /// Either way, for a size or position in the window state, in points. X11 has 16-bit coordinates,
 /// and a larger, infinite or NaN value in a planted or hand-edited state file would be handed to
@@ -168,7 +168,7 @@ const NAMED: [(&str, &[&str]); 7] = [
 ];
 
 /// In the window state file, beside `WindowState`'s keys.
-pub const LAST_FOLDER: &str = "last_folder";
+const LAST_FOLDER: &str = "last_folder";
 
 /// The key that Glimt 0.106 and older wrote the last folder under. It is read while the state has
 /// no `LAST_FOLDER`.
@@ -545,7 +545,7 @@ config! {
 }
 
 impl Config {
-    pub fn parse(text: &str) -> Self {
+    fn parse(text: &str) -> Self {
         let mut c = Config::default();
         for (key, value) in text.lines().filter_map(|l| l.split_once('=')) {
             if let Some((key, value)) = old_names_mapped(key.trim(), value.trim(), text) {
@@ -871,7 +871,7 @@ pub fn recent_text(recent: &[PathBuf]) -> Vec<u8> {
         .collect()
 }
 
-pub fn xdg_file(var: &str, home_fallback: &str, name: &str) -> Option<PathBuf> {
+fn xdg_file(var: &str, home_fallback: &str, name: &str) -> Option<PathBuf> {
     Some(xdg_dir(var, home_fallback, "glimt")?.join(name))
 }
 
@@ -1010,7 +1010,7 @@ fn with_old_names_mapped(text: &str) -> String {
 }
 
 /// Of the first line of `key` in the window state's text.
-pub fn state_value<'a>(state: &'a str, key: &str) -> Option<&'a str> {
+fn state_value<'a>(state: &'a str, key: &str) -> Option<&'a str> {
     state.lines().find_map(|l| {
         l.strip_prefix(key)?
             .strip_prefix('=')

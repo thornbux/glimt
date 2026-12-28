@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
 
-pub const ALL: [(By, &str); 7] = [
+const ALL: [(By, &str); 7] = [
     (By::Checksum, "Checksum (identical files)"),
     (By::Name, "Name"),
     (By::Size, "Size"),
@@ -39,7 +39,7 @@ const WINDOW_SIZE: [f32; 2] = [620.0, 480.0];
 const SIGNATURE_SIDE: u32 = 16;
 
 #[derive(Clone, Copy, PartialEq)]
-pub enum By {
+enum By {
     /// The same content (only files of the same size are read).
     Checksum,
     Name,
@@ -94,7 +94,7 @@ impl Step {
 
 /// And a way to stop the search.
 #[derive(Default)]
-pub struct Progress {
+struct Progress {
     done: AtomicUsize,
     total: AtomicUsize,
     /// The one running.
@@ -713,7 +713,7 @@ fn seen_as(path: &Path) -> Option<SeenAs> {
 
 /// Groups of two or more of `paths` that match `by`, largest groups first. `rotate` and `save` are
 /// passed on to the thumbnails used for similarity.
-pub(crate) fn find(
+fn find(
     paths: Vec<PathBuf>,
     by: By,
     rotate: bool,

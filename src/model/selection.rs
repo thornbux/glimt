@@ -176,7 +176,7 @@ impl crate::App {
     }
 
     /// Kept for the shown file and one other.
-    pub(crate) fn row_of(&self, m: &[usize], file: usize) -> Option<usize> {
+    fn row_of(&self, m: &[usize], file: usize) -> Option<usize> {
         (self.search).row_of(file, self.list.shown(), || {
             m.iter().position(|&i| i == file)
         })
@@ -252,7 +252,7 @@ impl crate::App {
     /// Moves the end of the selection from file `anchor` to file `from` to `to`, only the rows
     /// between changed: Shift+↓ held in a selection of 500,000. False when the selection is not
     /// that range.
-    pub(crate) fn move_range_end(&mut self, anchor: usize, from: usize, to: usize) -> bool {
+    fn move_range_end(&mut self, anchor: usize, from: usize, to: usize) -> bool {
         if self.list.range_end() != Some(from) {
             return false;
         }
@@ -487,7 +487,7 @@ impl crate::App {
 
 /// Wrapping round or stopping at the ends; from before the first row (`None`, the shown file hidden
 /// by a search) the step counts from there.
-pub(crate) fn next_row(row: Option<usize>, delta: isize, n: usize, wrap: bool) -> Option<usize> {
+fn next_row(row: Option<usize>, delta: isize, n: usize, wrap: bool) -> Option<usize> {
     if n == 0 {
         return None;
     }

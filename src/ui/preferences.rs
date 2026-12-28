@@ -407,7 +407,7 @@ impl crate::App {
         changed
     }
 
-    pub(crate) fn slideshow_settings(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) -> bool {
+    fn slideshow_settings(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) -> bool {
         let mut changed = false;
         ui.show_weak(tr(
             "S starts and stops, R random order, Ctrl+= faster, Ctrl+- slower",
@@ -445,7 +445,7 @@ impl crate::App {
         changed
     }
 
-    pub(crate) fn image_settings(&mut self, ui: &mut egui::Ui) -> bool {
+    fn image_settings(&mut self, ui: &mut egui::Ui) -> bool {
         let mut changed = false;
         let mut rotate = self.config.auto_rotate;
         if checkbox(ui, &mut rotate, tr("Auto rotate images using EXIF (Alt+X)")).changed() {
@@ -550,7 +550,7 @@ impl crate::App {
         changed
     }
 
-    pub(crate) fn search_settings(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) -> bool {
+    fn search_settings(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) -> bool {
         let mut changed = false;
         ui.show_label(tr("Search field above the file list:"));
         let fuzzy = self.config.fuzzy_search;
@@ -570,7 +570,7 @@ impl crate::App {
         changed
     }
 
-    pub(crate) fn list_settings(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) -> bool {
+    fn list_settings(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) -> bool {
         let mut show = self.config.thumbnails;
         if checkbox(ui, &mut show, tr("Show thumbnails in the file list (T)")).changed() {
             self.set_thumbnails(show);
@@ -641,7 +641,7 @@ impl crate::App {
     }
 
     /// Low, Medium or High set the settings below it at once; other values are Custom.
-    pub(crate) fn memory_settings(&mut self, ui: &mut egui::Ui) -> bool {
+    fn memory_settings(&mut self, ui: &mut egui::Ui) -> bool {
         let c = &self.config;
         let now = (
             c.preload,
@@ -720,7 +720,7 @@ impl crate::App {
         changed
     }
 
-    pub(crate) fn cpu_settings(&mut self, ui: &mut egui::Ui) {
+    fn cpu_settings(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.show_label(tr("CPU use:"));
             for (k, (name, hover)) in CPU_LEVELS.iter().enumerate() {
@@ -806,7 +806,7 @@ impl crate::App {
         });
     }
 
-    pub(crate) fn cache_settings(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) -> bool {
+    fn cache_settings(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) -> bool {
         let mut changed = false;
         let c = &mut self.config;
         changed |= checkbox(
@@ -870,7 +870,7 @@ impl crate::App {
         changed
     }
 
-    pub(crate) fn bar_settings(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) -> bool {
+    fn bar_settings(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) -> bool {
         let mut changed = false;
         self.toggle_box(
             ui,
@@ -950,7 +950,7 @@ impl crate::App {
         changed
     }
 
-    pub(crate) fn window_settings(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) -> bool {
+    fn window_settings(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) -> bool {
         let (mut changed, mut clear) = (false, false);
         let c = &mut self.config;
         changed |= checkbox(
@@ -999,7 +999,7 @@ impl crate::App {
     }
 
     /// Every action with a key, which can be changed (the next key press) or reset to Geeqie's.
-    pub(crate) fn key_settings(&mut self, ui: &mut egui::Ui, query: &str) {
+    fn key_settings(&mut self, ui: &mut egui::Ui, query: &str) {
         if let Some(action) = self.preferences.key_being_chosen_for {
             let pressed = ui.input(pressed_key);
             if let Some((key, mods)) = pressed {
@@ -1077,7 +1077,7 @@ impl crate::App {
         });
     }
 
-    pub(crate) fn delete_settings(&mut self, ui: &mut egui::Ui) -> bool {
+    fn delete_settings(&mut self, ui: &mut egui::Ui) -> bool {
         let mut changed = false;
         let c = &mut self.config;
         changed |= checkbox(
@@ -1098,7 +1098,7 @@ impl crate::App {
     }
 
     #[cfg(feature = "video")]
-    pub(crate) fn video_settings(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) -> bool {
+    fn video_settings(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) -> bool {
         let mut changed = false;
         let c = &mut self.config;
         ui.show_weak(tr("Previews need ffmpeg"));

@@ -18,7 +18,7 @@ const OLD_LOG_FOLDERS: [&str; 3] = ["renames", "moves", "deletes"];
 /// stars, collections, tools and added formats (data). Thumbnails are not: they are made again. A
 /// folder that could not be looked at is kept, so that the backup fails and says so rather than
 /// leave it out.
-pub fn own_folders() -> Vec<(&'static str, PathBuf)> {
+fn own_folders() -> Vec<(&'static str, PathBuf)> {
     [
         ("config", xdg_dir("XDG_CONFIG_HOME", ".config", "glimt")),
         ("state", xdg_dir("XDG_STATE_HOME", ".local/state", "glimt")),
@@ -35,7 +35,7 @@ pub fn own_folders() -> Vec<(&'static str, PathBuf)> {
 /// folder it points to, so a themes folder that is a link into a dotfiles repository is backed up
 /// too. A link that leads nowhere is left out, and so are the files and folders directly in `from`
 /// named in `leave_out`, which are not looked at.
-pub fn copy_tree(from: &Path, to: &Path, leave_out: &[&str]) -> std::io::Result<usize> {
+fn copy_tree(from: &Path, to: &Path, leave_out: &[&str]) -> std::io::Result<usize> {
     std::fs::create_dir_all(to)?;
     let mut above = Vec::from_iter(disk_identity(from));
     let copied = copy_into(from, to, &ids_above(to), &mut above, leave_out)?;

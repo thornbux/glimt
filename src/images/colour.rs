@@ -19,25 +19,24 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::Instant;
 
 /// Read by the decode and thumbnail threads.
-pub static COLOR_MANAGEMENT: AtomicBool = AtomicBool::new(true);
+static COLOR_MANAGEMENT: AtomicBool = AtomicBool::new(true);
 
 /// View → Filter, for low vision: an index into `FILTERS`; read by the decode and thumbnail
 /// threads.
-pub static VIEW_FILTER: AtomicUsize = AtomicUsize::new(0);
+static VIEW_FILTER: AtomicUsize = AtomicUsize::new(0);
 
 pub const FILTERS: [&str; 4] = ["None", "Greyscale", "Inverted", "More Contrast"];
 
-pub static COLOUR: std::sync::LazyLock<std::sync::RwLock<Colour>> =
-    std::sync::LazyLock::new(|| {
-        std::sync::RwLock::new(Colour {
-            screen: None,
-            screen_path: String::new(),
-            input: None,
-            use_image_profile: true,
-            intent: moxcms::RenderingIntent::Perceptual,
-            transforms: Arc::default(),
-        })
-    });
+static COLOUR: std::sync::LazyLock<std::sync::RwLock<Colour>> = std::sync::LazyLock::new(|| {
+    std::sync::RwLock::new(Colour {
+        screen: None,
+        screen_path: String::new(),
+        input: None,
+        use_image_profile: true,
+        intent: moxcms::RenderingIntent::Perceptual,
+        transforms: Arc::default(),
+    })
+});
 
 /// For what Glimt writes or hands to other programs: the image's own profile to sRGB, untagged
 /// images left as sRGB, and the perceptual intent. They never change, so the shared thumbnail
@@ -55,11 +54,11 @@ static FOR_FILES: std::sync::LazyLock<Colour> = std::sync::LazyLock::new(|| Colo
 
 /// Until when images for the screen wait for the desktop's screen profile at start, so the first
 /// ones are not shown in sRGB and then again in the screen's colours; `None`: no waiting.
-pub static SCREEN_WAIT: (Mutex<Option<Instant>>, std::sync::Condvar) =
+static SCREEN_WAIT: (Mutex<Option<Instant>>, std::sync::Condvar) =
     (Mutex::new(None), std::sync::Condvar::new());
 
 /// Colord usually answers in about 50 ms.
-pub const SCREEN_WAIT_MS: u64 = 150;
+const SCREEN_WAIT_MS: u64 = 150;
 
 /// (config value, label, intent)
 pub const INTENTS: [(&str, &str, moxcms::RenderingIntent); 4] = [
@@ -138,7 +137,7 @@ pub(crate) enum ProfileAsked {
 
 /// With what `set_screen` answered (whether the screen's transform changed), or `set_input` (always
 /// true), or `Broke` when the work panicked.
-pub(crate) type ProfileSet = Answered<ProfileAsked, Result<bool, ShownText>>;
+type ProfileSet = Answered<ProfileAsked, Result<bool, ShownText>>;
 
 /// The colour profiles chosen are read and set in threads of their own, because a profile's file
 /// may be on a share that stopped answering. Their answers keep the busy pointer until the window
@@ -193,14 +192,14 @@ impl ProfileChanges {
     }
 }
 
-pub type BuiltIn = fn() -> Option<moxcms::ColorProfile>;
+type BuiltIn = fn() -> Option<moxcms::ColorProfile>;
 
 /// By (source, to the screen, the pixels' form); `None` where none can be made.
-pub type Transforms = HashMap<(u64, bool, Form), Option<Transform>>;
+type Transforms = HashMap<(u64, bool, Form), Option<Transform>>;
 
 /// Of the pixels a colour transform reads and writes.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub struct Form {
+struct Form {
     /// For each channel, else 8.
     sixteen_bits: bool,
     /// Which the transform carries over unchanged.
@@ -210,7 +209,7 @@ pub struct Form {
 impl Form {
     /// Its own depth (a float as 16 bits) and its own alpha, grey as RGB, so that Export Frames
     /// writes a 16-bit page with a profile in 16 bits.
-    pub fn of(img: &image::DynamicImage) -> Form {
+    fn of(img: &image::DynamicImage) -> Form {
         let colour = img.color();
         Form {
             sixteen_bits: colour.bytes_per_pixel() > colour.channel_count(),
@@ -221,7 +220,7 @@ impl Form {
 
 /// Of 8-bit or of 16-bit pixels.
 #[derive(Clone)]
-pub enum Transform {
+enum Transform {
     Eight(Arc<moxcms::Transform8BitExecutor>),
     Sixteen(Arc<moxcms::Transform16BitExecutor>),
 }
@@ -367,7 +366,7 @@ pub fn profile_fits(icc: &[u8], pixels: image::ColorType) -> bool {
 
 /// `None` when it shows sRGB as it is (so that it costs nothing); an error for one that cannot be
 /// read or is not RGB.
-pub fn rgb_profile(path: &str) -> Result<Option<moxcms::ColorProfile>, ShownText> {
+fn rgb_profile(path: &str) -> Result<Option<moxcms::ColorProfile>, ShownText> {
     use moxcms::{ColorProfile, DataColorSpace};
     #[cfg(test)]
     if let Some(hook) = READING.get() {
@@ -385,7 +384,7 @@ pub fn rgb_profile(path: &str) -> Result<Option<moxcms::ColorProfile>, ShownText
 }
 
 /// A few colours from sRGB through `profile` come out unchanged.
-pub fn is_like_srgb(profile: &moxcms::ColorProfile) -> bool {
+fn is_like_srgb(profile: &moxcms::ColorProfile) -> bool {
     use moxcms::{ColorProfile, Layout, TransformOptions};
     let samples = [
         255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 128, 128, 128, 255, 30, 60, 90, 255,
@@ -426,7 +425,7 @@ pub fn set_colour(change: impl FnOnce(&mut Colour)) {
 
 /// An empty `path` is none, sRGB. A file that is not an RGB profile is an error, and the old one
 /// stays. False when it was sRGB and still is, so nothing need be shown again.
-pub fn set_screen(path: &str) -> Result<bool, ShownText> {
+fn set_screen(path: &str) -> Result<bool, ShownText> {
     let was = {
         let c = crate::support::threads::read_even_if_poisoned(&COLOUR);
         if c.screen_path == path {
@@ -453,7 +452,7 @@ fn use_screen_profile(path: &str, profile: Option<moxcms::ColorProfile>, was: bo
 }
 
 /// While the desktop's screen profile is being read at start, at most until the deadline.
-pub fn wait_for_screen() {
+fn wait_for_screen() {
     let (lock, ready) = &SCREEN_WAIT;
     let mut until = lock_even_if_poisoned(lock);
     while let Some(deadline) = *until {
@@ -469,7 +468,7 @@ pub fn wait_for_screen() {
 }
 
 /// A value of `INPUT_PROFILES`, an empty one for sRGB, or the path of an ICC file.
-pub fn set_input(name: &str) -> Result<(), ShownText> {
+fn set_input(name: &str) -> Result<(), ShownText> {
     let profile = match INPUT_PROFILES.iter().find(|p| p.0 == name) {
         Some(p) => p.2(),
         None if name.is_empty() => None,
@@ -576,7 +575,7 @@ fn take_desktop_screen(path: Option<&str>) {
 /// alike. Runs `gdbus`, so it belongs in a background thread.
 /// shortcut: the first screen's profile is used on every screen; take each screen's own once Glimt
 /// knows which screen it is on.
-pub fn desktop_screen_profile() -> Option<String> {
+fn desktop_screen_profile() -> Option<String> {
     let call = |object: &str, method: &[&str]| {
         let mut args = vec!["call", "--system", "--dest", "org.freedesktop.ColorManager"];
         args.extend(["--object-path", object, "--method"]);
@@ -599,7 +598,7 @@ pub fn desktop_screen_profile() -> Option<String> {
 
 /// Of what gdbus prints: "([objectpath '/a', '/b'],)" is "/a". `None` for an empty list, "(@ao
 /// [],)".
-pub fn first_quoted(text: &str) -> Option<&str> {
+fn first_quoted(text: &str) -> Option<&str> {
     text.split('\'').nth(1).filter(|s| !s.is_empty())
 }
 
@@ -659,7 +658,7 @@ fn make_transform(
 }
 
 /// `t` was made for the pixels' form (`Form::of`).
-pub fn transformed(t: &Transform, img: image::DynamicImage) -> image::DynamicImage {
+fn transformed(t: &Transform, img: image::DynamicImage) -> image::DynamicImage {
     let alpha = img.color().has_alpha();
     match t {
         Transform::Eight(t) if alpha => in_place(&**t, img.into_rgba8(), 4),

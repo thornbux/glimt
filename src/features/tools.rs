@@ -197,7 +197,7 @@ impl CommandWord {
 }
 
 /// Sorted by name. A desktop file in the user's folder hides one of the same name in the system's.
-pub fn find() -> Vec<Tool> {
+fn find() -> Vec<Tool> {
     let mut tools: Vec<Tool> = (desktop_files("tools").into_iter())
         .filter_map(|(path, text)| parse(&text, path.parent()?))
         .collect();

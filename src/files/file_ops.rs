@@ -142,7 +142,7 @@ pub(crate) type Moved = (PathBuf, PathBuf, FileFingerprint);
 /// What waits for a look at a folder before its job (its real path, its file system), which
 /// `App::wait_for_look_up_before_the_job` waits for in the background. It runs in the window's
 /// thread once the look has answered or been given up.
-pub(crate) type WithRealFolder = Box<dyn FnOnce(&mut crate::App, &egui::Context) + Send>;
+type WithRealFolder = Box<dyn FnOnce(&mut crate::App, &egui::Context) + Send>;
 
 /// In the background (a turned image, or a tool's file). A failure is worded where the save failed,
 /// so the window can only tell it as a failure.
@@ -2501,7 +2501,7 @@ fn quoted_for_shell(path: &[u8]) -> String {
 /// The entries `removed` from a collection, into `all`, which is what is left, each at the place it
 /// had then. It does this in one pass, also for thousands. An entry that is there again is not
 /// added twice.
-pub(crate) fn put_back(all: &mut Vec<PathBuf>, removed: &[(usize, PathBuf)]) {
+fn put_back(all: &mut Vec<PathBuf>, removed: &[(usize, PathBuf)]) {
     let have: HashSet<PathBuf> = all.iter().cloned().collect();
     let mut left = std::mem::take(all).into_iter();
     for (at, path) in removed.iter().filter(|(_, p)| !have.contains(p)) {
@@ -2612,7 +2612,7 @@ pub(super) fn job_log_dir(path: &Path) -> Option<PathBuf> {
 /// The window's jobs on the files in `folder` keep their logs in `folder/jobs`, as they do outside
 /// the tests in the state folder (`job_log_dir`).
 #[cfg(test)]
-pub(crate) fn keep_job_logs_in_a_test(folder: &Path) {
+fn keep_job_logs_in_a_test(folder: &Path) {
     lock_even_if_poisoned(&JOB_LOGS_KEPT_FOR).push(folder.to_path_buf());
 }
 

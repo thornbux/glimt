@@ -48,7 +48,7 @@ const PAGE_TEXT_HEIGHT: f32 = 16.0;
 /// More would only make the PDF larger.
 const PPI: f32 = 300.0;
 
-pub const POINTS_PER_MM: f32 = 72.0 / 25.4;
+const POINTS_PER_MM: f32 = 72.0 / 25.4;
 
 /// Images per page, and their grid on a portrait page as [columns, rows].
 pub const PER_PAGE: [(usize, [usize; 2]); 7] = [
@@ -87,7 +87,7 @@ pub enum Orientation {
 
 impl Orientation {
     /// An unknown value gives `Auto`.
-    pub fn from(setting: &str) -> Self {
+    fn from(setting: &str) -> Self {
         (ORIENTATIONS.iter().find(|o| o.0 == setting)).map_or(Self::Auto, |o| o.1)
     }
 }
@@ -112,7 +112,7 @@ pub struct Layout {
 
 impl Layout {
     /// One image a page, as large as fits within 10 mm.
-    pub fn new(paper: [f32; 2], per_page: usize) -> Self {
+    fn new(paper: [f32; 2], per_page: usize) -> Self {
         Layout {
             paper,
             per_page,
@@ -135,7 +135,7 @@ impl Layout {
 
 /// In PDF's points from the bottom left.
 #[derive(Debug)]
-pub struct Page {
+struct Page {
     size: [f32; 2],
     type_size: f32,
     cells: Vec<Cell>,
@@ -147,7 +147,7 @@ pub struct Page {
 /// One image is drawn at `image` ([x, y, w, h]) and cut to `clip`, and its caption is on the line
 /// at `caption` ([x, baseline, width]).
 #[derive(Debug)]
-pub struct Cell {
+struct Cell {
     image: [f32; 4],
     clip: [f32; 4],
     caption: [f32; 3],
@@ -570,7 +570,7 @@ fn is_landscape(layout: &Layout, sizes: &[[u32; 2]]) -> bool {
 }
 
 /// `sizes` are in pixels.
-pub fn lay_out_page(layout: &Layout, sizes: &[[u32; 2]], captions: bool) -> Page {
+fn lay_out_page(layout: &Layout, sizes: &[[u32; 2]], captions: bool) -> Page {
     let one = layout.per_page == 1;
     let landscape = is_landscape(layout, sizes);
     let [pw, ph] = match landscape {
@@ -635,7 +635,7 @@ pub fn lay_out_page(layout: &Layout, sizes: &[[u32; 2]], captions: bool) -> Page
 }
 
 /// The longest side an image needs on a page.
-pub fn max_pixels(layout: &Layout) -> u32 {
+fn max_pixels(layout: &Layout) -> u32 {
     let [pw, ph] = layout.paper;
     let [cols, rows] = grid(layout.per_page);
     // This is the margin `lay_out_page` uses, because on small photo paper a wide margin is less
@@ -760,7 +760,7 @@ pub(crate) fn page_text(text: &str, page: usize, pages: usize) -> ShownText {
 }
 
 /// Written to `out` as it is made, so only one page of images is ever in memory.
-pub fn pdf(
+fn pdf(
     images: impl Iterator<Item = (image::DynamicImage, Option<ShownText>)>,
     layout: &Layout,
     pages: usize,
@@ -894,7 +894,7 @@ fn pdf_text(text: &str) -> String {
 }
 
 /// And the default, from `lpstat`. In the Flatpak it is the desktop's print dialog.
-pub fn printers() -> (Vec<String>, Option<String>) {
+fn printers() -> (Vec<String>, Option<String>) {
     #[cfg(feature = "portals")]
     if crate::files::external::in_flatpak() {
         return (vec![SYSTEM_DIALOG.into()], Some(SYSTEM_DIALOG.into()));
@@ -942,7 +942,7 @@ fn lp_args(printer: &str, copies: u32, sides: Option<&str>, title: &str) -> Vec<
 /// Portrait pages turn on the long edge and landscape ones on the short edge, so the back is the
 /// right way up. It holds for every page only when they all turn one way, which `layout_and_sides`
 /// makes sure of.
-pub fn sides(layout: &Layout) -> &'static str {
+fn sides(layout: &Layout) -> &'static str {
     match layout.orientation {
         Orientation::Landscape => "two-sided-short-edge",
         _ => "two-sided-long-edge",
@@ -952,7 +952,7 @@ pub fn sides(layout: &Layout) -> &'static str {
 /// lp is told one way to turn the paper for the whole job, so on both sides every page turns as the
 /// first one does, whose image is `first` in size: Automatic becomes Portrait or Landscape for all
 /// of them.
-pub fn layout_and_sides(
+fn layout_and_sides(
     layout: &Layout,
     two_sided: bool,
     first: Option<[u32; 2]>,
@@ -970,7 +970,7 @@ pub fn layout_and_sides(
 
 /// Through `lp`'s input, so no file is left behind (and the Flatpak's private /tmp does not
 /// matter).
-pub fn send(
+fn send(
     printer: &str,
     copies: u32,
     sides: Option<&str>,

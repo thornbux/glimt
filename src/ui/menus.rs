@@ -21,7 +21,7 @@ use std::sync::mpsc;
 use std::time::Instant;
 
 /// Where the popup IDs of the menu bar's menus are kept, for `scroll_menu` and `close_menus`.
-pub(crate) const BAR_MENUS: &str = "menu bar menus";
+const BAR_MENUS: &str = "menu bar menus";
 
 /// As many as Nautilus opens without asking.
 const OPENED_WITHOUT_ASKING: usize = 5;
@@ -368,7 +368,7 @@ impl crate::App {
         ctx.set_zoom_factor(self.config.ui_scale as f32 / 100.0 * desktop.unwrap_or(1.0));
     }
 
-    pub(crate) fn theme_menu(&mut self, ui: &mut egui::Ui) {
+    fn theme_menu(&mut self, ui: &mut egui::Ui) {
         for name in self.desktop_settings.theme_names(ui.ctx()) {
             let icon = match name.as_str() {
                 "Dark" => theme::icon::MOON,
@@ -827,7 +827,7 @@ impl crate::App {
 
     /// On the targets, in the background. The files are read again afterwards, as tools change
     /// them.
-    pub(crate) fn tools_menu(&mut self, ui: &mut egui::Ui) {
+    fn tools_menu(&mut self, ui: &mut egui::Ui) {
         scroll_menu(ui, with_icon(ui, theme::icon::TOOL, tr("Tools")), |ui| {
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
             // Looked for only when it is opened, in its thread.
@@ -964,7 +964,7 @@ impl crate::App {
 
     /// The applications registered for the type of the first selected file, or of the shown one.
     /// The chosen one opens the targets.
-    pub(crate) fn open_with_menu(&mut self, ui: &mut egui::Ui) {
+    fn open_with_menu(&mut self, ui: &mut egui::Ui) {
         let first = self.first_target();
         let Some(name) = self.list.files().get(first) else {
             return;
@@ -1074,7 +1074,7 @@ impl crate::App {
     }
 
     /// Geeqie's toolbar.
-    pub(crate) fn toolbar(&mut self, ui: &mut egui::Ui, chosen: &mut Option<Action>) {
+    fn toolbar(&mut self, ui: &mut egui::Ui, chosen: &mut Option<Action>) {
         let size = [14.0, 20.0, 28.0][self.config.toolbar_icons.min(2)];
         egui::Panel::top("toolbar").show(ui, |ui| {
             ui.style_mut().override_font_id = Some(egui::FontId::proportional(size));
@@ -1250,7 +1250,7 @@ pub(crate) fn collapsing(text: impl AsRef<ShownText>) -> egui::CollapsingHeader<
     egui::CollapsingHeader::new(text.as_ref().as_str())
 }
 
-pub(crate) fn rich(text: impl AsRef<ShownText>) -> egui::RichText {
+fn rich(text: impl AsRef<ShownText>) -> egui::RichText {
     #[allow(clippy::disallowed_methods)] // The one place a rich text is made.
     egui::RichText::new(text.as_ref().as_str())
 }
@@ -1463,12 +1463,7 @@ pub(crate) fn menu_item(ui: &mut egui::Ui, chosen: &mut Option<Action>, action: 
 }
 
 /// With a check mark when `on`.
-pub(crate) fn menu_toggle(
-    ui: &mut egui::Ui,
-    chosen: &mut Option<Action>,
-    on: bool,
-    action: Action,
-) {
+fn menu_toggle(ui: &mut egui::Ui, chosen: &mut Option<Action>, on: bool, action: Action) {
     let mut text = with_icon(ui, action.icon(), action.label());
     // On the accent colour of a row that is on, the weak grey would hardly show.
     if on {
@@ -1480,7 +1475,7 @@ pub(crate) fn menu_toggle(
 }
 
 /// With the action's keys after it. `on` tells whether the entry is a row that is on.
-pub(crate) fn menu_button(
+fn menu_button(
     ui: &mut egui::Ui,
     chosen: &mut Option<Action>,
     mut button: egui::Button,
@@ -1516,7 +1511,7 @@ pub(crate) fn tip_of(ctx: &egui::Context, action: Action) -> ShownText {
 }
 
 /// With the action's name and shortcut as tooltip.
-pub(crate) fn tool_button(
+fn tool_button(
     ui: &mut egui::Ui,
     chosen: &mut Option<Action>,
     icon: &'static str,

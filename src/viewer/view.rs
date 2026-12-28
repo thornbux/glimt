@@ -50,7 +50,7 @@ const NOTICE_PADDING: f32 = 16.0;
 const NOTICE_SIGN: f32 = 30.0;
 
 /// A texture shown and its image's size, which a fade goes from.
-pub(crate) type ShownTexture = (egui::TextureHandle, [usize; 2]);
+type ShownTexture = (egui::TextureHandle, [usize; 2]);
 
 /// The name in the list and the identity of the file an image was drawn from.
 type LastDrawnFile = (std::ffi::OsString, Identity);
@@ -68,7 +68,7 @@ pub(crate) struct ImageArea {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum DecodeSize {
+enum DecodeSize {
     Shown,
     Full,
     /// The part on screen of a JPEG too large to decode whole (`large_image`), while the
@@ -76,7 +76,7 @@ pub(crate) enum DecodeSize {
     Part(ImagePart, crate::viewer::large_image::PartWanted),
 }
 
-pub(crate) struct DecodeJob {
+struct DecodeJob {
     size: DecodeSize,
     path: PathBuf,
     page: crate::images::decode::PageNumber,
@@ -883,7 +883,7 @@ impl crate::App {
     /// `awaited_places`, and the next and previous one that an arrow key shows. Called whenever
     /// they or their decodes change, so that an image read ahead counts as soon as it is the next
     /// one.
-    pub(crate) fn publish_awaited_images(&self) {
+    fn publish_awaited_images(&self) {
         let pending = self.list.decodes_pending();
         let arrows = [1, -1].into_iter().filter_map(|d| self.step(d, false));
         let awaited = (self.awaited_places().0.into_iter().chain(arrows))
@@ -1121,7 +1121,7 @@ impl crate::App {
     }
 
     /// The columns and rows on screen. Comparing is two side by side.
-    pub(crate) fn pane_grid(&self) -> [usize; 2] {
+    fn pane_grid(&self) -> [usize; 2] {
         if self.is_comparing {
             [2, 1]
         } else {
@@ -1139,7 +1139,7 @@ impl crate::App {
 
     /// Fills the panes after the first with the images that follow the shown one. A slideshow picks
     /// the images of every pane itself.
-    pub(crate) fn fill_panes(&mut self) {
+    fn fill_panes(&mut self) {
         let [c, r] = layout_grid(&self.config.layout);
         let n = c * r;
         let kept = self.slideshow.is_running()
@@ -1233,7 +1233,7 @@ impl crate::App {
 
     /// Paints image `i` in `rect`, as pane `k` or as the compared image, zoomed as the shown one
     /// is. Returns the scale it is drawn at, `None` while it is decoded or for the compared image.
-    pub(crate) fn paint_pane(
+    fn paint_pane(
         &mut self,
         ui: &egui::Ui,
         rect: egui::Rect,
@@ -1274,7 +1274,7 @@ impl crate::App {
         Some(scale)
     }
 
-    pub(crate) fn paint_name(&self, ui: &egui::Ui, rect: egui::Rect, i: usize) {
+    fn paint_name(&self, ui: &egui::Ui, rect: egui::Rect, i: usize) {
         let p = ui.painter();
         let font = egui::TextStyle::Body.resolve(ui.style());
         let galley = p.layout_shown(self.name(i), font, egui::Color32::WHITE);
@@ -1283,7 +1283,7 @@ impl crate::App {
         p.galley(text.min, galley, egui::Color32::WHITE);
     }
 
-    pub(crate) fn paint_histogram(&self, ui: &egui::Ui, area: egui::Rect) {
+    fn paint_histogram(&self, ui: &egui::Ui, area: egui::Rect) {
         let Some(loaded) = self.list.loaded_images().get(&self.list.shown()) else {
             return;
         };
@@ -1323,7 +1323,7 @@ impl crate::App {
         }
     }
 
-    pub(crate) fn paint_full_screen_info(&mut self, ui: &mut egui::Ui, area: egui::Rect) {
+    fn paint_full_screen_info(&mut self, ui: &mut egui::Ui, area: egui::Rect) {
         let text = self.full_screen_info_text(ui.ctx());
         if text.is_empty() {
             return;
@@ -1440,7 +1440,7 @@ impl crate::App {
         }
     }
 
-    pub(crate) fn paint_projector(&self, ui: &egui::Ui, area: egui::Rect) {
+    fn paint_projector(&self, ui: &egui::Ui, area: egui::Rect) {
         let Some(loaded) = self.list.loaded_images().get(&self.list.shown()) else {
             return;
         };
@@ -1491,7 +1491,7 @@ impl crate::App {
         }
     }
 
-    pub(crate) fn playing_frame(&self) -> usize {
+    fn playing_frame(&self) -> usize {
         let loaded = self.list.loaded_images().get(&self.list.shown());
         match self.config.animate {
             true => loaded.map_or(0, |s| s.frame_at(self.decoding.opened.elapsed()).0),
@@ -1500,11 +1500,7 @@ impl crate::App {
     }
 
     /// What `loaded` shows now, in the main window and on the projector alike.
-    pub(crate) fn texture<'a>(
-        &self,
-        loaded: &'a LoadedImage,
-        ctx: &egui::Context,
-    ) -> &'a egui::TextureHandle {
+    fn texture<'a>(&self, loaded: &'a LoadedImage, ctx: &egui::Context) -> &'a egui::TextureHandle {
         match self.viewing.frame {
             Some(k) => loaded.frames.get(k).map_or(&loaded.texture, |f| &f.0),
             None if self.config.animate => loaded.frame(self.decoding.opened.elapsed(), ctx),
@@ -1797,7 +1793,7 @@ impl crate::App {
 
     /// Sets the box the shown image is decoded into (`view_box`). Returns the longest side a
     /// texture may have.
-    pub(crate) fn decode_size(&mut self, area: egui::Rect, ppp: f32, max_fit: f32) -> u32 {
+    fn decode_size(&mut self, area: egui::Rect, ppp: f32, max_fit: f32) -> u32 {
         // The image area, not the screen: an image for a whole 4K screen is 33 MB.
         let [w, h] = [(area.width() * ppp) as u32, (area.height() * ppp) as u32];
         let quarter = self.viewing.turn.0 % 2 == 1;
@@ -1830,7 +1826,7 @@ impl crate::App {
     }
 
     /// The box file `idx` is shrunk into, for the view and the projector.
-    pub(crate) fn decode_box(&self, idx: usize) -> [u32; 2] {
+    fn decode_box(&self, idx: usize) -> [u32; 2] {
         decode_box(
             self.decoding.view_box,
             self.decoding.view_area,
@@ -1843,7 +1839,7 @@ impl crate::App {
 
     /// Paints the shown image in `area`, fading from the one before in a slideshow. While it is
     /// decoded, it paints `placeholder`, and otherwise why there is no image.
-    pub(crate) fn paint_shown(
+    fn paint_shown(
         &mut self,
         ctx: &egui::Context,
         ui: &mut egui::Ui,
@@ -2006,7 +2002,7 @@ impl crate::App {
     /// The wheel over the image: zooms about the point under the pointer (Ctrl+wheel, or every
     /// wheel with wheel_zoom), or returns the step to the next or previous image. `fit` is the zoom
     /// that fits, and `right` the compared half.
-    pub(crate) fn wheel_input(
+    fn wheel_input(
         &mut self,
         ctx: &egui::Context,
         response: &egui::Response,
@@ -2185,7 +2181,7 @@ impl crate::App {
 
 /// Where an image of `orig` is drawn in `rect`, and its scale: at the `zoom` and pan given, or
 /// fitted in `mode`, larger than its size only with `enlarge`.
-pub(crate) fn placed(
+fn placed(
     rect: egui::Rect,
     orig: [usize; 2],
     ppp: f32,
@@ -2213,7 +2209,7 @@ pub(crate) fn paint_turned(
 }
 
 /// As `paint_turned`, about `pivot`, for a part turned about the image's centre.
-pub(crate) fn paint_turned_about(
+fn paint_turned_about(
     ui: &egui::Ui,
     tex: &egui::TextureHandle,
     rect: egui::Rect,
@@ -2235,7 +2231,7 @@ pub(crate) fn paint_turned_about(
 
 /// Paints a checkerboard under a transparent image, with 8-point squares at any size, as one quad
 /// of a repeating 2×2 texture.
-pub(crate) fn paint_checker(p: &egui::Painter, rect: egui::Rect, turns: u8, tint: egui::Color32) {
+fn paint_checker(p: &egui::Painter, rect: egui::Rect, turns: u8, tint: egui::Color32) {
     let ctx = p.ctx();
     let id = egui::Id::unique("checkerboard");
     let tex = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id));
@@ -2257,13 +2253,13 @@ pub(crate) fn paint_checker(p: &egui::Painter, rect: egui::Rect, turns: u8, tint
 
 /// The tint of a fade. The image before is drawn at 1 - t⁴ under the new one at t, which keeps the
 /// sum near full brightness, where 1 - t would darken the middle.
-pub(crate) fn alpha(a: f32) -> egui::Color32 {
+fn alpha(a: f32) -> egui::Color32 {
     egui::Color32::from_white_alpha((a.clamp(0.0, 1.0) * 255.0) as u8)
 }
 
 /// The scale (screen pixels per image pixel) at which an image of `size` fits `view`, both in
 /// pixels. Mode 0 fits the whole image, 1 its width, 2 its height, and 3 fills the view.
-pub(crate) fn fit_scale(view: egui::Vec2, size: [f32; 2], mode: u8) -> f32 {
+fn fit_scale(view: egui::Vec2, size: [f32; 2], mode: u8) -> f32 {
     let (x, y) = (view.x / size[0], view.y / size[1]);
     match mode {
         1 => x,
@@ -2280,7 +2276,7 @@ pub(crate) fn fit_scale(view: egui::Vec2, size: [f32; 2], mode: u8) -> f32 {
 /// be short by one of its pixels, which is `orig` side to side here. (4000×2657 into a box 1328
 /// high is 1998 wide, where 1328.9 high shows it 2000.6 wide.) Only a texture short by more than
 /// that is decoded again, so it is not decoded again and again.
-pub(crate) fn too_small(tex: [usize; 2], orig: [usize; 2], scale: f32, view: [f32; 2]) -> bool {
+fn too_small(tex: [usize; 2], orig: [usize; 2], scale: f32, view: [f32; 2]) -> bool {
     (0..2).any(|i| {
         let j = 1 - i;
         let [o, other] = [orig[i] as f32, orig[j] as f32];
@@ -2292,7 +2288,7 @@ pub(crate) fn too_small(tex: [usize; 2], orig: [usize; 2], scale: f32, view: [f3
 
 /// Whether an image decoded into the box `was`, to a texture of `tex`, is decoded again for the box
 /// `now`: a larger one, unless the texture is the whole image already.
-pub(crate) fn grown(now: [u32; 2], was: [u32; 2], tex: [usize; 2], orig: [usize; 2]) -> bool {
+fn grown(now: [u32; 2], was: [u32; 2], tex: [usize; 2], orig: [usize; 2]) -> bool {
     let larger = (0..2).any(|i| now[i] > was[i]);
     larger && (0..2).any(|i| tex[i] < orig[i])
 }
@@ -2300,14 +2296,14 @@ pub(crate) fn grown(now: [u32; 2], was: [u32; 2], tex: [usize; 2], orig: [usize;
 /// Whether an image of `orig` at `scale` fits in a texture with sides of at most `long`, and so
 /// needs no full resolution. `long` is not the decoders' limit, whose free side is `long` itself in
 /// Fit Width and Fit Height.
-pub(crate) fn fits_texture(orig: [usize; 2], scale: f32, long: u32) -> bool {
+fn fits_texture(orig: [usize; 2], scale: f32, long: u32) -> bool {
     orig.iter().all(|&side| side as f32 * scale < long as f32)
 }
 
 /// The box an image is decoded into. The shown image's turns with it (`quarter`), except in Fill,
 /// whose view has the turn in it already. A neighbour in Fill gets the longer side's square,
 /// because its shape is not known yet. The box is at least the projector's size.
-pub(crate) fn decode_box(
+fn decode_box(
     view: [u32; 2],
     area: [u32; 2],
     fill: bool,
@@ -2351,7 +2347,7 @@ pub(crate) fn pane_map(ui: &mut egui::Ui, [cols, rows]: [usize; 2], on: usize) {
     ));
 }
 
-pub(crate) fn layout_grid(layout: &str) -> [usize; 2] {
+fn layout_grid(layout: &str) -> [usize; 2] {
     LAYOUTS
         .iter()
         .find(|l| l.0 == layout)
@@ -2361,7 +2357,7 @@ pub(crate) fn layout_grid(layout: &str) -> [usize; 2] {
 /// Starts the decode workers, in a pool that replaces one stuck on a share that stopped answering.
 /// They skip images the list has moved past. On a share an image read ahead waits first for the
 /// images `awaited`.
-pub(crate) fn spawn_decoders(
+fn spawn_decoders(
     ctx: &egui::Context,
     workers: usize,
     (kept_images, awaited): (
@@ -2497,7 +2493,7 @@ fn is_wanted(kept: &[PathBuf], full_count: usize, path: &Path, full: bool) -> (b
 
 /// Draws a play button over a video's preview frame. Returns whether it was clicked.
 #[cfg(feature = "video")]
-pub(crate) fn play_button(ui: &egui::Ui, area: egui::Rect) -> bool {
+fn play_button(ui: &egui::Ui, area: egui::Rect) -> bool {
     let shade = egui::Color32::from_black_alpha(150);
     let button = egui::Rect::from_center_size(area.center(), egui::vec2(96.0, 96.0));
     let play = ui.interact(button, ui.scope_id().with("play"), egui::Sense::click());

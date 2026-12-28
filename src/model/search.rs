@@ -52,7 +52,7 @@ const MAX_NESTING: usize = 32;
 /// A search as a tree. Terms (`exif:canon`, `re:png$`, a fuzzy name) are combined with and (one
 /// after the other), or (`|`) and not (`-` before a prefixed term, or `-(` before a group).
 #[derive(Debug, PartialEq)]
-pub enum Query {
+enum Query {
     Term(String),
     Not(Box<Query>),
     And(Vec<Query>),
@@ -62,7 +62,7 @@ pub enum Query {
 impl Query {
     /// Whether a term anywhere in the query starts with one of `prefixes`. What a search depends on
     /// is read from its tree, never from the text typed.
-    pub fn has_term_with(&self, prefixes: &[&str]) -> bool {
+    fn has_term_with(&self, prefixes: &[&str]) -> bool {
         match self {
             Query::Term(text) => prefixes.iter().any(|p| text.starts_with(p)),
             Query::Not(inner) => inner.has_term_with(prefixes),
@@ -74,11 +74,11 @@ impl Query {
 /// A day of the calendar as the number yyyymmdd, so that days compare in their order. Only
 /// `Day::new` makes one, and it refuses a day the month lacks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct Day(u32);
+struct Day(u32);
 
 impl Day {
     /// `None` for a day the month lacks, or a year of more than four digits.
-    pub(crate) fn new(year: u32, month: u32, day: u32) -> Option<Day> {
+    fn new(year: u32, month: u32, day: u32) -> Option<Day> {
         let last = days_in_month(year, month)?;
         let is_valid = (1..=last).contains(&day) && year <= 9999;
         is_valid.then_some(Day(year * 10_000 + month * 100 + day))
@@ -493,11 +493,7 @@ impl crate::App {
 
     /// The files a search finds: for one term as `term_matches` orders them, and for a combined one
     /// in list order. `None` for no search.
-    pub(crate) fn search_matches(
-        &mut self,
-        ctx: &egui::Context,
-        query: &str,
-    ) -> Option<Vec<usize>> {
+    fn search_matches(&mut self, ctx: &egui::Context, query: &str) -> Option<Vec<usize>> {
         match parse(query)? {
             Query::Term(term) => self.term_matches(ctx, &term, 3),
             // While a term is not known yet, the whole search finds nothing. Taken as "no match", a
@@ -509,11 +505,7 @@ impl crate::App {
     /// The files a part of a combined search finds. An and keeps the order of its first part that
     /// is no "not", and an or that of its parts one after the other. `None` while a term in it is
     /// not known yet.
-    pub(crate) fn query_matches(
-        &mut self,
-        ctx: &egui::Context,
-        query: &Query,
-    ) -> Option<Vec<usize>> {
+    fn query_matches(&mut self, ctx: &egui::Context, query: &Query) -> Option<Vec<usize>> {
         use Query;
         let n = self.list.files().len();
         let mask = |hits: &[usize]| {
@@ -571,12 +563,7 @@ impl crate::App {
 
     /// The files one term finds: a prefixed one, or the names, fuzzy from `min` letters or as a
     /// regular expression.
-    pub(crate) fn term_matches(
-        &mut self,
-        ctx: &egui::Context,
-        term: &str,
-        min: usize,
-    ) -> Option<Vec<usize>> {
+    fn term_matches(&mut self, ctx: &egui::Context, term: &str, min: usize) -> Option<Vec<usize>> {
         // Shown only in Geeqie's mode.
         let case = self.config.search_case_sensitive && !self.config.fuzzy_search;
         let regex = |this: &mut Self, pattern: &str| match regex(pattern, case) {
@@ -614,7 +601,7 @@ impl crate::App {
     }
 
     /// Files whose EXIF contains every word, or that a regular expression after "re:" finds.
-    pub(crate) fn exif_matches(&mut self, ctx: &egui::Context, words: &str) -> Option<Vec<usize>> {
+    fn exif_matches(&mut self, ctx: &egui::Context, words: &str) -> Option<Vec<usize>> {
         let re = match words.strip_prefix("re:").map(|p| regex(p, false)) {
             Some(Err(e)) => {
                 self.search.error = Some(tf!("Not a pattern: {e}", e));
@@ -634,7 +621,7 @@ impl crate::App {
 
     /// Files whose day is within the dates of a "date:" term. Dates that `parse_dates` cannot read
     /// are told under the search field, and find nothing.
-    pub(crate) fn date_matches(&mut self, ctx: &egui::Context, dates: &str) -> Option<Vec<usize>> {
+    fn date_matches(&mut self, ctx: &egui::Context, dates: &str) -> Option<Vec<usize>> {
         let Some(range) = parse_dates(dates) else {
             self.search.error = Some(tr(
                 "Not a date: write 2024, 2024-06, 2024-06-15 or a range such as 2024-06..2024-08",
@@ -804,7 +791,7 @@ impl crate::App {
 
     /// "mark:2" finds the files with mark 2, "stars:3" those with three stars or more.
     #[cfg(feature = "marks")]
-    pub(crate) fn mark_matches(&self, query: &str) -> Option<Vec<usize>> {
+    fn mark_matches(&self, query: &str) -> Option<Vec<usize>> {
         let (mark, n) = match (query.strip_prefix("mark:"), query.strip_prefix("stars:")) {
             (Some(n), _) => (
                 true,
@@ -843,7 +830,7 @@ impl crate::App {
     }
 
     #[cfg(not(feature = "marks"))]
-    pub(crate) fn mark_matches(&self, _: &str) -> Option<Vec<usize>> {
+    fn mark_matches(&self, _: &str) -> Option<Vec<usize>> {
         None
     }
 
@@ -903,7 +890,7 @@ fn index_term(term: &str) -> Option<(IndexTerm, &str)> {
 /// belong to it, so `exif:canon 2024:05` stays one term. `|` binds loosest, and `(`, `-(` and `)`
 /// group, all as words of their own, so a regular expression keeps its own parentheses and bars. A
 /// `)` too many is left out, and a missing one is assumed.
-pub fn parse(query: &str) -> Option<Query> {
+fn parse(query: &str) -> Option<Query> {
     let tokens: Vec<&str> = query.split_whitespace().collect();
     let mut at = 0;
     let parsed = parse_or(&tokens, &mut at, 0);
@@ -1001,7 +988,7 @@ fn parse_and(tokens: &[&str], at: &mut usize, depth: usize) -> Option<Query> {
 }
 
 /// For a pattern that is not valid, returns why, to show while typing.
-pub fn regex(pattern: &str, case: bool) -> Result<regex::bytes::Regex, ShownText> {
+fn regex(pattern: &str, case: bool) -> Result<regex::bytes::Regex, ShownText> {
     regex::bytes::RegexBuilder::new(pattern)
         .case_insensitive(!case)
         .build()
@@ -1014,7 +1001,7 @@ pub fn regex(pattern: &str, case: bool) -> Result<regex::bytes::Regex, ShownText
 }
 
 /// In list order.
-pub fn regex_matches(names: &[std::ffi::OsString], re: &regex::bytes::Regex) -> Vec<usize> {
+fn regex_matches(names: &[std::ffi::OsString], re: &regex::bytes::Regex) -> Vec<usize> {
     let hits = in_parallel(names, |name, _| {
         re.is_match(name.as_encoded_bytes()).then_some(0)
     });
@@ -1022,7 +1009,7 @@ pub fn regex_matches(names: &[std::ffi::OsString], re: &regex::bytes::Regex) -> 
 }
 
 /// The matching names, best first, then in list order. 300,000 names take a few milliseconds.
-pub fn matches(names: &[std::ffi::OsString], query: &str) -> Vec<usize> {
+fn matches(names: &[std::ffi::OsString], query: &str) -> Vec<usize> {
     let query_chars: Vec<char> = query.chars().flat_map(char::to_lowercase).collect();
     let query_bytes = query
         .is_ascii()
@@ -1071,7 +1058,7 @@ fn in_parallel(
 /// The days a "date:" term covers, ends included: `2024`, `2024-06` or `2024-06-15`, or a range
 /// `FROM..TO`, where either end may be left out. `None` for any other text, a bare `..`, or a range
 /// that ends before it starts.
-pub(crate) fn parse_dates(text: &str) -> Option<std::ops::RangeInclusive<Day>> {
+fn parse_dates(text: &str) -> Option<std::ops::RangeInclusive<Day>> {
     let (from, to) = match text.split_once("..") {
         Some(("", "")) => return None,
         Some(ends) => ends,
@@ -1191,7 +1178,7 @@ fn stars_read_from(path: &Path) -> Option<StarsReadFrom> {
 
 /// Reads the index entry of every file in parallel (`small_alloc_threads`) until `is_wanted` says
 /// nobody waits for it. On a share each read waits for the images `awaited` first.
-pub fn exif_index(
+fn exif_index(
     dir: &Path,
     files: &[OsString],
     with_stars: bool,

@@ -133,7 +133,7 @@ pub(crate) const PNG_METADATA_TEXT: [(&[u8], PngMetadataKind); 5] = [
 type NewIfd = Vec<(u16, u16, u32, Vec<u8>)>;
 
 /// Of the EXIF window: (directory, name, value).
-pub type Field = (&'static str, String, String);
+type Field = (&'static str, String, String);
 
 /// (marker, start of its data, length of its data).
 type Segments = Vec<(u8, usize, usize)>;
@@ -558,7 +558,7 @@ fn compose_orientations(a: [i8; 4], b: [i8; 4]) -> [i8; 4] {
 
 /// After the view's `turns` quarter turns clockwise, mirrored first if `mirrored`, on top of
 /// orientation `o`.
-pub fn turned(o: u8, turns: u8, mirrored: bool) -> u8 {
+fn turned(o: u8, turns: u8, mirrored: bool) -> u8 {
     let mut m = ORIENTATIONS[(o.clamp(1, 8) - 1) as usize];
     if mirrored {
         m = compose_orientations([-1, 0, 0, 1], m);

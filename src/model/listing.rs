@@ -129,7 +129,7 @@ thread_local! {
     // thread.
     pub(crate) static FILES_LOOKED_AT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     // By `in_order`, so that a test can count the comparisons that a rename makes.
-    pub(crate) static ROWS_COMPARED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static ROWS_COMPARED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// What a file is sorted by besides its name. Each row of the list carries it in an order that
@@ -363,7 +363,7 @@ impl Rows {
         self.files.len()
     }
 
-    pub fn is_empty(&self) -> bool {
+    fn is_empty(&self) -> bool {
         self.files.is_empty()
     }
 
@@ -869,7 +869,7 @@ impl ReadWhole {
     /// or below one that no longer holds the folder on its way. A folder on its way that the walk
     /// leaves out by rule, a hidden one, is in the list because the walk reached it through a link,
     /// so only its own read tells which of its names are gone.
-    pub fn leaves_out(&self, name: &std::ffi::OsStr) -> bool {
+    fn leaves_out(&self, name: &std::ffi::OsStr) -> bool {
         if self.folders.is_empty() {
             return false;
         }
@@ -994,7 +994,7 @@ pub struct Types {
 
 impl Types {
     #[cfg(test)]
-    pub(crate) const EVERY: Types = Types {
+    const EVERY: Types = Types {
         images: true,
         raw: true,
         videos: true,
@@ -1644,7 +1644,7 @@ where
 /// what they were (`is_still_as_read`), and follows no link, as the walk of the whole tree reads
 /// what it leads to by its own name. The names are relative to `dir` as in a walk of the whole
 /// tree. `passed_over` gets what the walk came to and did not read.
-pub(crate) fn walk_by_from<Id, Real, List, Still, Passed>(
+fn walk_by_from<Id, Real, List, Still, Passed>(
     (dir, starts): (&Path, Option<&[PathBuf]>),
     types: Types,
     (disk_identity, canonical): (Id, Real),
@@ -2181,7 +2181,7 @@ pub fn kept_order(before: Vec<OsString>, listed: &[ListedName]) -> Option<Vec<Li
 }
 
 /// Compares runs of digits by value, so "img2" comes before "img10".
-pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     let (mut a, mut b) = (a, b);
     loop {
         let (Some(ca), Some(cb)) = (a.chars().next(), b.chars().next()) else {

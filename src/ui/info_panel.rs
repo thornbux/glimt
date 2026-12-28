@@ -33,7 +33,7 @@ const KEPT_WHILE_READING: Duration = Duration::from_millis(500);
 /// The label of the panel's row, which the template field %file_size% fills from too.
 pub(crate) const FILE_SIZE: &str = "File size";
 
-pub(crate) struct ExifRead {
+struct ExifRead {
     path: PathBuf,
     /// Taken before the file was read.
     identity: IdentityRead,
@@ -47,7 +47,7 @@ pub(crate) struct ExifRead {
 
 /// How what the panel read of a file is drawn while another file may be shown.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Drawn {
+enum Drawn {
     /// It was read of the shown file.
     AsRead,
     /// It was read of the file shown before, and is drawn without being edited while the read of
@@ -88,7 +88,7 @@ impl MetadataEdit {
 
 /// By its whole path, and the keywords below it by name. The root has an empty path.
 #[derive(Default)]
-pub(crate) struct KeywordNode {
+struct KeywordNode {
     path: String,
     children: std::collections::BTreeMap<String, KeywordNode>,
 }
@@ -216,7 +216,7 @@ impl InfoPanel {
     }
 
     /// Builds its levels and names once for the frames that draw it.
-    pub(crate) fn set_keyword_tree(&mut self, tree: Vec<String>) {
+    fn set_keyword_tree(&mut self, tree: Vec<String>) {
         self.keyword_nodes = KeywordNode::of(&tree);
         self.keyword_names = (tree.iter())
             .map(|p| p.rsplit('|').next().unwrap_or(p).to_lowercase())
@@ -447,7 +447,7 @@ impl crate::App {
     }
 
     /// As in Geeqie's info sidebar, with the alt text and extended description.
-    pub(crate) fn meta_fields(&mut self, ui: &mut egui::Ui) {
+    fn meta_fields(&mut self, ui: &mut egui::Ui) {
         let path = self.path(self.list.shown());
         // While the file is to be read again, an edit of the fields as it was would write them over
         // what changed it.
@@ -516,7 +516,7 @@ impl crate::App {
 
     /// As in Geeqie's sidebar: a box for each keyword, ticked when the shown image has it. A click
     /// sets it on the targets, or takes it off.
-    pub(crate) fn keyword_tree(&mut self, ui: &mut egui::Ui) {
+    fn keyword_tree(&mut self, ui: &mut egui::Ui) {
         let path = self.path(self.list.shown());
         let Some((have, paths, drawn)) = (self.info_panel.edit_drawn_for(&path))
             .map(|(m, drawn)| (m.saved.keywords.clone(), m.paths.clone(), drawn))
@@ -649,7 +649,7 @@ impl crate::App {
 
     /// On the targets, in the background. `tag` is a tree path. The shown image's keywords show it
     /// at once.
-    pub(crate) fn set_keyword_on_files(
+    fn set_keyword_on_files(
         &mut self,
         ctx: &egui::Context,
         targets: Targets,
@@ -941,7 +941,7 @@ impl crate::App {
 /// A pool of one worker, which skips each request but the newest one. A read stuck on a share that
 /// stopped answering is given up, and another worker reads the files shown after it
 /// (`spawn_worker_pool`). On a share each read waits first for the other images `awaited`.
-pub(crate) fn spawn_exif_reader(
+fn spawn_exif_reader(
     ctx: &egui::Context,
     newest_request: &Arc<Mutex<PathBuf>>,
     awaited: &crate::model::listing::ImagesAwaited,

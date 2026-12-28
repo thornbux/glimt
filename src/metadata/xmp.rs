@@ -528,7 +528,7 @@ fn set_alt_text(
 }
 
 /// Letter case does not count ("Oslo" and "oslo").
-pub fn same_keyword(a: &str, b: &str) -> bool {
+fn same_keyword(a: &str, b: &str) -> bool {
     a.to_lowercase() == b.to_lowercase()
 }
 
@@ -2152,7 +2152,7 @@ pub(crate) fn escape(text: &str) -> String {
 /// Trimmed around each level, without empty ones, sorted, and each once. A path with a line break,
 /// which a sidecar can give as `&#10;`, is left out, because the keyword tree file would read it
 /// back as two paths.
-pub(crate) fn keyword_paths<'a>(paths: impl Iterator<Item = &'a str>) -> Vec<String> {
+fn keyword_paths<'a>(paths: impl Iterator<Item = &'a str>) -> Vec<String> {
     let mut out: Vec<String> = paths
         .map(|p| {
             p.split('|')

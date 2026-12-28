@@ -54,30 +54,30 @@ thread_local! {
     // The volume that a test gives a folder and the folders below it on this thread, as if a card
     // with that serial number were mounted there (`volume_of`). A test never looks in the real
     // /dev/disk/by-uuid.
-    pub(crate) static TEST_VOLUMES: std::cell::RefCell<Vec<(PathBuf, std::ffi::OsString)>> =
+    static TEST_VOLUMES: std::cell::RefCell<Vec<(PathBuf, std::ffi::OsString)>> =
         const { std::cell::RefCell::new(Vec::new()) };
     // The medium that a test gives a folder and the folders below it on this thread, as if a card
     // that the kernel gave that number were in the reader there (`medium_of`).
-    pub(crate) static TEST_MEDIA: std::cell::RefCell<Vec<(PathBuf, String)>> =
+    static TEST_MEDIA: std::cell::RefCell<Vec<(PathBuf, String)>> =
         const { std::cell::RefCell::new(Vec::new()) };
     // How many times `volume_of` was asked on this thread.
-    pub(crate) static VOLUME_LOOKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static VOLUME_LOOKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     // A start on this thread fails to read the volumes, as when /dev/disk/by-uuid cannot be read.
-    pub(crate) static VOLUMES_UNREADABLE: std::cell::Cell<bool> =
+    static VOLUMES_UNREADABLE: std::cell::Cell<bool> =
         const { std::cell::Cell::new(false) };
     // The folders that a start on this thread sees on a block device, with the folders below them,
     // as a card in a reader or a stick is (`is_on_a_block_device`). A test's own folder is not on
     // one.
-    pub(crate) static ON_A_BLOCK_DEVICE: std::cell::RefCell<Vec<PathBuf>> =
+    static ON_A_BLOCK_DEVICE: std::cell::RefCell<Vec<PathBuf>> =
         const { std::cell::RefCell::new(Vec::new()) };
     // The mounts that a test gives on this thread, each a mount point with the folder of its file
     // system it shows, as a bind mount (`place_in_file_system`). A test's own folder is in none of
     // them, and gets no place.
-    pub(crate) static TEST_MOUNTS_SHOWING: std::cell::RefCell<Vec<(PathBuf, PathBuf)>> =
+    static TEST_MOUNTS_SHOWING: std::cell::RefCell<Vec<(PathBuf, PathBuf)>> =
         const { std::cell::RefCell::new(Vec::new()) };
     // What a start on this thread does once after it looked at the folders and before it looks at
     // the first name (`name_seen`), as a stick pulled out at that moment.
-    pub(crate) static BEFORE_THE_NAMES: std::cell::Cell<Option<Box<dyn FnOnce()>>> =
+    static BEFORE_THE_NAMES: std::cell::Cell<Option<Box<dyn FnOnce()>>> =
         const { std::cell::Cell::new(None) };
 }
 
@@ -182,7 +182,7 @@ enum PlanAtStart {
 }
 
 /// In the order they are done, as (from, to).
-pub type Moves = Vec<(PathBuf, PathBuf)>;
+type Moves = Vec<(PathBuf, PathBuf)>;
 
 /// The marks and stars that the window knew at each new name of a Rename Many's photos when the job
 /// began, (0, 0) for none. A new name that is also an old name of the job (a swap or a shift) is
@@ -442,7 +442,7 @@ impl Journal {
 impl Journal {
     /// As on a full disk.
     #[cfg(test)]
-    pub fn refuse_writes(&mut self) {
+    fn refuse_writes(&mut self) {
         let path = self.log.path().clone();
         let mut read_only = JobLog::found(path.clone(), File::open(&path).unwrap());
         if let Some(sure) = self.log.end_of_job() {
@@ -2034,7 +2034,7 @@ pub fn cut_short_plans(dir: &Path) -> Vec<CutShort> {
 
 /// In a test's job logs, each as (its file, its renames, how many were done).
 #[cfg(test)]
-pub fn cut_short_parts(dir: &Path) -> Vec<(JobLogPath, Moves, Option<usize>)> {
+fn cut_short_parts(dir: &Path) -> Vec<(JobLogPath, Moves, Option<usize>)> {
     (cut_short_plans(dir).into_iter())
         .map(|cut_short| (cut_short.plan, cut_short.moves, cut_short.done))
         .collect()

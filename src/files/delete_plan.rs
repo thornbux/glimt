@@ -112,7 +112,7 @@ pub(crate) struct DeleteEnded {
 
 /// By the answer of the sidecar's own step, for a photo moved to the trash.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum SidecarWent {
+enum SidecarWent {
     Gone,
     /// Its step surely did nothing, so it is still at its name.
     Left,

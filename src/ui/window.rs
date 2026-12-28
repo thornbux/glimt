@@ -34,7 +34,7 @@ thread_local! {
 }
 
 /// Kills its process, or closes the portal's request.
-pub(crate) type InhibitorStop = Box<dyn FnOnce() + Send>;
+type InhibitorStop = Box<dyn FnOnce() + Send>;
 
 pub(crate) struct Window {
     /// Seen in the last frame, saved at exit.
@@ -199,7 +199,7 @@ impl Window {
         }
     }
 
-    pub(crate) fn note_close_notice(&mut self) {
+    fn note_close_notice(&mut self) {
         self.close_notice = CloseNotice::Given;
     }
 
@@ -607,7 +607,7 @@ impl crate::App {
         }
     }
 
-    pub(crate) fn pointer_hides(&self, fullscreen: bool) -> bool {
+    fn pointer_hides(&self, fullscreen: bool) -> bool {
         fullscreen
             && self.config.hide_pointer
             && !self.working_besides_image()

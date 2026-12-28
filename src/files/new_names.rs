@@ -102,7 +102,7 @@ pub(crate) fn fat_file_system_type(dir: &Path) -> Option<String> {
 /// cannot be read, as in a container or the Flatpak, and so is NTFS through ntfs-3g, which allows :
 /// ? * and the others. A fuseblk mount is not taken as FAT, so that no name is refused on NTFS. On
 /// such a card the copy or rename fails at that file with the system's error instead.
-pub(crate) fn is_fat(kind: &str) -> bool {
+fn is_fat(kind: &str) -> bool {
     matches!(kind, "vfat" | "msdos" | "exfat")
 }
 

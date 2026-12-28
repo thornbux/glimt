@@ -150,7 +150,7 @@ impl crate::App {
 
     /// In background threads, as many as the CPU setting allows, each taking the next file until
     /// all are done or Stop is pressed.
-    pub(crate) fn start_check(&mut self, ctx: &egui::Context) -> ImageCheck {
+    fn start_check(&mut self, ctx: &egui::Context) -> ImageCheck {
         self.broken_files.clear();
         let files: Arc<Vec<(FileId, PathBuf)>> = Arc::new(
             (0..self.list.files().len())

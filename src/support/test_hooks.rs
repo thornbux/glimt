@@ -13,7 +13,7 @@ static THIS_FRAME: Mutex<Vec<(String, egui::Rect)>> = Mutex::new(Vec::new());
 static LAST_FRAME: Mutex<Vec<(String, egui::Rect)>> = Mutex::new(Vec::new());
 
 #[cfg(feature = "test-hooks")]
-pub(crate) fn note_label(label: &str, rect: egui::Rect) {
+fn note_label(label: &str, rect: egui::Rect) {
     crate::support::threads::lock_even_if_poisoned(&THIS_FRAME).push((label.to_owned(), rect));
 }
 

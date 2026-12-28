@@ -80,7 +80,7 @@ impl ZoomedPart {
 /// that equals, or lies inside, the part decoded or on its way, so that no view makes djpeg run
 /// back to back. A view wider than a texture allows shows that part over the image, and asks
 /// nothing more until it moves.
-pub(crate) fn next_part(
+fn next_part(
     asked: Option<ImagePart>,
     decoded: Option<ImagePart>,
     seen: egui::Rect,

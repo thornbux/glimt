@@ -28,8 +28,7 @@ pub(crate) const JOB_KINDS: [&str; 3] = ["rename", "delete", "rename-folder"];
 /// Trash ("trash-folder"). What such a log could still put right is best effort after a sudden end
 /// (docs/adr/0011), so a start removes one that an older Glimt left, unread and untold
 /// (`LogRead::Dropped`).
-pub(crate) const DROPPED_JOB_KINDS: [&str; 5] =
-    ["move", "undo-move", "trash", "undo-trash", "trash-folder"];
+const DROPPED_JOB_KINDS: [&str; 5] = ["move", "undo-move", "trash", "undo-trash", "trash-folder"];
 
 /// After the header, as `Record::kind` names them. Pinned in src/frozen-1.0.txt.
 #[cfg(test)]

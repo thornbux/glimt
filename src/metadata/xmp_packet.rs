@@ -235,7 +235,7 @@ pub(crate) struct TopLevelProperty<'p> {
 
 impl<'p> TopLevelProperty<'p> {
     /// An attribute's text between its quotes, or what is between an element's start and end tags.
-    pub(crate) fn value(&self) -> &'p [u8] {
+    fn value(&self) -> &'p [u8] {
         &self.packet[self.place.value.clone()]
     }
 

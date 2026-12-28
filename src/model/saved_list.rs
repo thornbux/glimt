@@ -100,7 +100,7 @@ impl SavesStopped {
     }
 
     /// When the setting is turned on again.
-    pub(crate) fn go_on(&self) {
+    fn go_on(&self) {
         self.0.store(false, Ordering::SeqCst);
     }
 

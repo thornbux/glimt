@@ -496,7 +496,7 @@ fn told_after_going_back(
 /// Among `paths`. Lightroom's sidecar of a stem belongs to neither of two RAW files, so while a job
 /// has another of them yet to come, it does not know whether the sidecar leaves
 /// (`is_another_of_its_stem_to_come`).
-pub(crate) fn raw_files_by_stem<'a>(
+fn raw_files_by_stem<'a>(
     paths: impl Iterator<Item = &'a PathBuf>,
 ) -> HashMap<(PathBuf, String), usize> {
     let mut to_come: HashMap<(PathBuf, String), usize> = HashMap::new();
@@ -509,7 +509,7 @@ pub(crate) fn raw_files_by_stem<'a>(
 /// Counts `path` as reached in `to_come`, from `raw_files_by_stem`. While another RAW file of its
 /// name stem is still to come, the file takes only its own sidecar, and the last of them takes the
 /// stem's, once the job knows which of them went.
-pub(crate) fn is_another_of_its_stem_to_come(
+fn is_another_of_its_stem_to_come(
     path: &Path,
     to_come: &mut HashMap<(PathBuf, String), usize>,
 ) -> bool {

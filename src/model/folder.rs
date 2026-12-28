@@ -449,7 +449,7 @@ impl Folder {
     }
 
     /// The window then still shows the list from before.
-    pub(crate) fn is_looking_up(&self) -> bool {
+    fn is_looking_up(&self) -> bool {
         self.looking_up.is_some()
     }
 
@@ -627,7 +627,7 @@ impl Folder {
     }
 
     /// Has the next listing sorted anew. A collection is then saved in the new order.
-    pub(crate) fn sort_again(&mut self) {
+    fn sort_again(&mut self) {
         self.sort_collection = self.collection.is_some();
         self.listed_as = None;
     }
@@ -727,7 +727,7 @@ pub(crate) type ListedAs = (PathBuf, Types, listing::Sort, bool, bool, bool);
 
 /// A list is saved only when it was read whole, by the listing and by a change of order after it.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum ListRead {
+enum ListRead {
     Whole,
     /// A folder was left out, or the rows were not taken and the folder is read again.
     PartsLeftOut,
@@ -994,7 +994,7 @@ impl crate::App {
 
     /// Also in the file the other windows read when they start, merged with what they wrote
     /// meanwhile.
-    pub(crate) fn remember_recent(&mut self, path: &Path) {
+    fn remember_recent(&mut self, path: &Path) {
         if !self.config.keep_recent || self.folder.recent.first().is_some_and(|p| p == path) {
             return;
         }
@@ -1005,7 +1005,7 @@ impl crate::App {
 
     /// In its file too. It is taken out also when Open Recent is not kept, because an entry from
     /// before that setting would otherwise stay in the file.
-    pub(crate) fn forget_recent(&mut self, path: &Path) {
+    fn forget_recent(&mut self, path: &Path) {
         self.folder.recent.retain(|p| p != path);
         let path = path.to_path_buf();
         edit_recent(move |mut all| {
@@ -1152,7 +1152,7 @@ impl crate::App {
     }
 
     /// The collection shown, and otherwise the file shown or the folder.
-    pub(crate) fn back_step(&self) -> PathBuf {
+    fn back_step(&self) -> PathBuf {
         self.folder
             .collection
             .clone()
@@ -1455,7 +1455,7 @@ impl crate::App {
     }
 
     /// What a whole listing of the open folder's tree is read and sorted as now.
-    pub(crate) fn tree_listed_as(&self) -> ListedAs {
+    fn tree_listed_as(&self) -> ListedAs {
         let c = &self.config;
         let (dir, types) = (self.folder.dir.clone(), self.shown_types());
         (
@@ -2513,7 +2513,7 @@ fn edit_recent(change: impl FnOnce(Vec<PathBuf>) -> Vec<PathBuf> + Send + 'stati
 /// Whether `path` is a folder, through a link, and `None` only when it is surely not there. A path
 /// that could not be looked at (a share that dropped for a moment) counts as a folder, whose
 /// failure to be read is told when it opens.
-pub(super) fn is_dir_if_there(path: &Path) -> Option<bool> {
+fn is_dir_if_there(path: &Path) -> Option<bool> {
     match look_through(path) {
         Look::There(meta, _) => Some(meta.is_dir()),
         Look::Gone(_) => None,

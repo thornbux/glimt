@@ -29,7 +29,7 @@ const LOOK_AGAIN_AFTER: Duration = Duration::from_secs(3600);
 
 /// Compared by number, so that 0.118.0 is newer than 0.99.0.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct Version(u64, u64, u64);
+struct Version(u64, u64, u64);
 
 impl Version {
     /// Exactly X.Y.Z of digits. `None` for anything else, a pre-release such as 1.0.0-rc1 among

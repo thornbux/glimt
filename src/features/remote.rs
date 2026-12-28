@@ -158,7 +158,7 @@ const INFO_KEYS: [&str; 13] = [
 ];
 
 /// How long `--remote identify` shows the window's ID.
-pub(crate) const IDENTIFY_TIME: std::time::Duration = std::time::Duration::from_secs(3);
+const IDENTIFY_TIME: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// Holds the name of the Glimt that had the focus last.
 pub const FOCUSED_FILE: &str = "focused";
@@ -166,7 +166,7 @@ pub const FOCUSED_FILE: &str = "focused";
 /// The most files `select` and `info` take, because the window finds a select's files in its own
 /// thread. Glimt's client checks it, and the window too, for any other program that sends on the
 /// socket.
-pub const MAX_SELECT: usize = 100_000;
+const MAX_SELECT: usize = 100_000;
 
 const TOO_MANY_FILES: &str = "more than 100000 files";
 
@@ -256,11 +256,11 @@ static UNFINISHED_ANSWERS: std::sync::atomic::AtomicUsize = std::sync::atomic::A
 
 /// For a query's answer: paths, each ending in a NUL byte, as `find -print0` writes them, because a
 /// file name can hold a line break.
-pub type Reply = mpsc::Sender<Vec<u8>>;
+type Reply = mpsc::Sender<Vec<u8>>;
 
 /// A command from a client: its line, where its answer goes, and the time after which the window no
 /// longer does it, a moment before its client stops waiting.
-pub type Sent = (String, Option<Reply>, std::time::Instant);
+type Sent = (String, Option<Reply>, std::time::Instant);
 
 /// Whom the answer goes back to.
 pub(crate) enum NameAskedBy {
@@ -275,7 +275,7 @@ pub(crate) enum NameAskedBy {
 
 /// Who asked, and `Err(None)` for a name that a window cannot take, `Err(Some(why))` for one
 /// refused for another reason, or `Broke` when the naming panicked.
-pub(crate) type NameAnswer = Answered<NameAskedBy, Result<(), Option<ShownText>>>;
+type NameAnswer = Answered<NameAskedBy, Result<(), Option<ShownText>>>;
 
 /// One of `UNFINISHED_ANSWERS` while it lives.
 struct UnfinishedAnswer;
@@ -661,12 +661,7 @@ impl crate::App {
 
     /// A query is answered with what it asks for, and any other command with nothing when it was
     /// done, or with `NOT_DONE_ANSWER` and the reason.
-    pub(crate) fn handle_remote(
-        &mut self,
-        ctx: &egui::Context,
-        command: &str,
-        reply: Option<Reply>,
-    ) {
+    fn handle_remote(&mut self, ctx: &egui::Context, command: &str, reply: Option<Reply>) {
         if let Some(name) = name_asked(command) {
             return self.set_window_name(ctx, name, NameAskedBy::Remote(reply));
         }
@@ -866,7 +861,7 @@ impl crate::App {
     /// read in a thread of their own. Any readable file may be named, listed or not, as nothing is
     /// written. The marks and stars are this window's, with the stars a file holds itself
     /// (`read_xmp_stars`).
-    pub(crate) fn remote_info(&self, command: &str, reply: Reply) {
+    fn remote_info(&self, command: &str, reply: Reply) {
         let paths: Vec<PathBuf> = match command.strip_prefix("info ") {
             Some(paths) => (paths.split('\0').filter(|p| !p.is_empty()))
                 .map(PathBuf::from)
@@ -1137,7 +1132,7 @@ fn is_cut_in_a_path(command: &str, answer: &[u8]) -> bool {
 }
 
 /// Only the user can reach it. It holds the sockets, and the sidecar locks outside a Flatpak.
-pub(crate) fn runtime_dir() -> Option<PathBuf> {
+fn runtime_dir() -> Option<PathBuf> {
     // Tests have a runtime folder of their own under their home, as they have for Glimt's other
     // folders (`config::xdg_dir`).
     #[cfg(test)]
@@ -1285,7 +1280,7 @@ pub fn valid_name(name: &str) -> bool {
 }
 
 /// A `valid_name` whose socket fits.
-pub fn can_be_window_name(name: &str) -> bool {
+fn can_be_window_name(name: &str) -> bool {
     !name.is_empty() && valid_name(name) && name_fits(name)
 }
 
@@ -1317,7 +1312,7 @@ fn is_open(command: &str) -> bool {
 /// With a path where the command takes one and none where it does not. `open` takes one path, and
 /// `select` any number of files. A choice in brackets ([on|off]) may be left out, as may `title`'s
 /// words.
-pub fn is_known_command(words: &[String]) -> bool {
+fn is_known_command(words: &[String]) -> bool {
     (COMMANDS.iter()).any(|(c, _)| {
         let mut parts = c.split(' ');
         if parts.next() != words.first().map(String::as_str) {
@@ -1343,7 +1338,7 @@ pub fn is_known_command(words: &[String]) -> bool {
 }
 
 /// A window took a command but gave no answer within `WAIT`.
-pub fn timed_out() -> bool {
+fn timed_out() -> bool {
     TIMED_OUT.load(std::sync::atomic::Ordering::Relaxed)
 }
 
@@ -1558,7 +1553,7 @@ fn is_running(dir: Option<PathBuf>, name: Option<&str>) -> bool {
 }
 
 /// Or else to another one. False if none runs.
-pub fn send(command: &str) -> bool {
+fn send(command: &str) -> bool {
     let last = runtime_dir()
         .and_then(|d| crate::images::decode::read_text(d.join(FOCUSED_FILE)).ok())
         .and_then(|id| socket(id.trim()));
@@ -1572,13 +1567,13 @@ pub fn send(command: &str) -> bool {
 
 /// To every Glimt started with `--name name`, as several windows may share a name. False if none
 /// runs. Only their sockets are connected to, so the windows of other names see no connection.
-pub fn send_to(dir: Option<PathBuf>, name: &str, command: &str) -> bool {
+fn send_to(dir: Option<PathBuf>, name: &str, command: &str) -> bool {
     let named = socket_files(dir).into_iter().filter(|p| is_named(p, name));
     send_to_each(named, command) > 0
 }
 
 /// Returns how many got it.
-pub fn send_all(command: &str) -> usize {
+fn send_all(command: &str) -> usize {
     send_to_each(socket_files(runtime_dir()), command)
 }
 
@@ -1704,7 +1699,7 @@ fn open_path_sent(path: &str) -> String {
 
 /// In the background: each line goes to `tx`, with where to answer. Returns the reason when the
 /// window cannot listen.
-pub fn listen(tx: mpsc::Sender<Sent>, ctx: eframe::egui::Context) -> Result<(), ShownText> {
+fn listen(tx: mpsc::Sender<Sent>, ctx: eframe::egui::Context) -> Result<(), ShownText> {
     let Some(path) = socket(&socket_id()) else {
         return Err(ShownText::untranslated(
             match runtime_dir_from(std::env::var_os("XDG_RUNTIME_DIR")) {
@@ -2205,7 +2200,7 @@ fn bind_where_removed(
 /// keeps its socket and links it to the new ID before the old ID is removed, so it is never without
 /// remote control. The new name is shared, as at start, when another window has it already. Returns
 /// the reason when the name cannot be taken.
-pub fn rename(name: Option<&str>) -> Result<(), ShownText> {
+fn rename(name: Option<&str>) -> Result<(), ShownText> {
     if name.is_some_and(|n| !can_be_window_name(n)) {
         return Err(ShownText::untranslated(NOT_A_NAME));
     }

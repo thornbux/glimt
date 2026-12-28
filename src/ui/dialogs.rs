@@ -366,7 +366,7 @@ impl Dialogs {
         self.is_confirming_folder_trash = true;
     }
 
-    pub(crate) fn take_folder(&mut self) -> Option<PathBuf> {
+    fn take_folder(&mut self) -> Option<PathBuf> {
         self.folder_target.take()
     }
 
@@ -800,7 +800,7 @@ impl crate::App {
     }
 
     /// An answer left as the dialog opened with does nothing, as Cancel (`Dialogs::opened_with`).
-    pub(crate) fn take_prompt_answer(&mut self, ctx: &egui::Context, prompt: Prompt, text: &str) {
+    fn take_prompt_answer(&mut self, ctx: &egui::Context, prompt: Prompt, text: &str) {
         if !self.dialogs.is_unchanged(prompt, text) {
             self.act_on_prompt_answer(ctx, prompt, text.trim());
         }

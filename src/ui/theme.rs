@@ -202,7 +202,7 @@ pub enum Motion {
 
 /// As `read_theme_files` read them.
 #[derive(PartialEq)]
-pub(crate) struct ThemeFiles {
+struct ThemeFiles {
     /// The built-in ones first, then the user's own.
     names: Vec<String>,
     /// Also one that hides a built-in theme's file.
@@ -650,7 +650,7 @@ fn selection_fill(accent: egui::Color32, text: egui::Color32) -> egui::Color32 {
 
 /// `None` and false where the portal says nothing. Runs `gdbus`, so it belongs in a background
 /// thread.
-pub fn read_desktop_look() -> DesktopLook {
+fn read_desktop_look() -> DesktopLook {
     let read = |namespace: &str, key: &str| {
         let args = [
             "call",

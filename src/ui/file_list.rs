@@ -35,14 +35,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 /// In points (Geeqie's default 96×72).
-pub(crate) const THUMB_SIZES: [egui::Vec2; 3] = [
+const THUMB_SIZES: [egui::Vec2; 3] = [
     egui::vec2(96.0, 72.0),
     egui::vec2(128.0, 96.0),
     egui::vec2(192.0, 144.0),
 ];
 
 /// Added to the thumbnail, for the name below it.
-pub(crate) const CELL_PADDING: egui::Vec2 = egui::vec2(8.0, 26.0);
+const CELL_PADDING: egui::Vec2 = egui::vec2(8.0, 26.0);
 
 /// The same margin all round.
 const CELL_PADDING_NO_NAME: egui::Vec2 = egui::vec2(8.0, 8.0);
@@ -52,15 +52,15 @@ const CELL_PADDING_NO_NAME: egui::Vec2 = egui::vec2(8.0, 8.0);
 pub(crate) static LARGE_THUMBS: AtomicBool = AtomicBool::new(false);
 
 /// Thumbnail jobs further than this from the visible rows are skipped.
-pub(crate) const THUMB_MARGIN: usize = 20;
+const THUMB_MARGIN: usize = 20;
 
 /// Of the size and date columns, in points.
-pub(crate) const DATE_WIDTH: f32 = 140.0;
+const DATE_WIDTH: f32 = 140.0;
 
-pub(crate) const DETAILS_WIDTH: f32 = DATE_WIDTH + 90.0;
+const DETAILS_WIDTH: f32 = DATE_WIDTH + 90.0;
 
 /// Kept in memory (≈ 64 kB each) before those far from view are dropped.
-pub(crate) const MAX_THUMBS: usize = 600;
+const MAX_THUMBS: usize = 600;
 
 /// The most questions about sizes and dates that wait. The newest are answered first, and the older
 /// ones, about rows scrolled past, are dropped, so that on a slow share the rows on screen do not
@@ -521,7 +521,7 @@ impl FolderSize {
 
 /// A file's name in the list, its path, and its size and date, `None` when the question was dropped
 /// (`QUESTIONS_WAITING`) or the look failed.
-pub(crate) type SizeAndDate = (OsString, PathBuf, Option<(u64, i64)>);
+type SizeAndDate = (OsString, PathBuf, Option<(u64, i64)>);
 
 /// The pane the status bar tells about, the panes as [columns, rows], and each pane's image and
 /// scale.
@@ -584,7 +584,7 @@ impl StatusBar {
     }
 
     /// On a share each look waits for the images `awaited` first.
-    pub(crate) fn ask_size_and_date(
+    fn ask_size_and_date(
         &mut self,
         (ctx, awaited): (&egui::Context, &ImagesAwaited),
         name: OsString,
@@ -603,7 +603,7 @@ impl StatusBar {
         let _ = asked.send((name, path));
     }
 
-    pub(crate) fn next_size_and_date(&mut self) -> Took<SizeAndDate> {
+    fn next_size_and_date(&mut self) -> Took<SizeAndDate> {
         let took = self.sizes_and_dates_found.next();
         // A thread that ended is made again at the next question.
         if matches!(took, Took::Gone) {
@@ -745,7 +745,7 @@ impl StatusBar {
 }
 
 impl crate::App {
-    pub(crate) fn thumb(&self) -> egui::Vec2 {
+    fn thumb(&self) -> egui::Vec2 {
         THUMB_SIZES[self.config.thumbnail_size.min(2) as usize]
     }
 
@@ -865,7 +865,7 @@ impl crate::App {
 
     /// The list that draws the row decides `thumbs`, not the setting, as the side panel has names
     /// while the grid in the image area shows.
-    pub(crate) fn file_row(
+    fn file_row(
         &mut self,
         ui: &mut egui::Ui,
         i: usize,
@@ -1125,7 +1125,7 @@ impl crate::App {
 
     /// Size and modification time, `None` while they are looked at in the background, which the
     /// first call asks for.
-    pub(crate) fn file_details(&mut self, i: usize) -> Option<(u64, i64)> {
+    fn file_details(&mut self, i: usize) -> Option<(u64, i64)> {
         let name = &self.list.files()[i];
         if let Some(&d) = self.list.sizes_and_dates().get(name) {
             return d;
@@ -1165,7 +1165,7 @@ impl crate::App {
 
     /// A tree from /, opened up to the current folder. Subfolders are read in the background when a
     /// folder is opened in it.
-    pub(crate) fn folder_tree(&mut self, ui: &mut egui::Ui, open_dir: &mut Option<PathBuf>) {
+    fn folder_tree(&mut self, ui: &mut egui::Ui, open_dir: &mut Option<PathBuf>) {
         while let Ok((dir, subdirs)) = self.tree.subfolders_read.try_recv() {
             self.tree.children.insert(dir, Some(subdirs));
         }
@@ -1260,7 +1260,7 @@ impl crate::App {
         }
     }
 
-    pub(crate) fn folder_menu(&mut self, response: &egui::Response, dir: &Path) {
+    fn folder_menu(&mut self, response: &egui::Response, dir: &Path) {
         response.context_menu(|ui| {
             // Its images in the list together with those shown now.
             let shown =
@@ -1356,7 +1356,7 @@ impl crate::App {
         }
     }
 
-    pub(crate) fn change_sort_folders(&mut self, add: Option<&Path>, remove: Option<&Path>) {
+    fn change_sort_folders(&mut self, add: Option<&Path>, remove: Option<&Path>) {
         if config::locked() {
             return self
                 .notice
@@ -1441,7 +1441,7 @@ impl crate::App {
     }
 
     /// Geeqie's, in the status bar.
-    pub(crate) fn sort_menu(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
+    fn sort_menu(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
         let mut changed = false;
         let title = with_caret(&tr(self.config.sort.row().2), theme::icon::CARET_DOWN);
         scroll_menu(ui, title, |ui| {
@@ -1464,7 +1464,7 @@ impl crate::App {
     /// The folder path, as one button for each folder. A click on the empty part of the bar, or the
     /// keyboard's focus there, turns it into Geeqie's text field. Several folders open at once have
     /// no one path, so they are shown in the text field.
-    pub(crate) fn path_field(&mut self, ui: &mut egui::Ui) {
+    fn path_field(&mut self, ui: &mut egui::Ui) {
         let field = egui::Id::unique("path field");
         let is_typed_in = ui.memory(|m| m.has_focus(field));
         // Filled here, as the buttons take its place while it has no focus, so it opens with the
@@ -1636,7 +1636,7 @@ impl crate::App {
         }
     }
 
-    pub(crate) fn folder_list(&mut self, ui: &mut egui::Ui, open_dir: &mut Option<PathBuf>) {
+    fn folder_list(&mut self, ui: &mut egui::Ui, open_dir: &mut Option<PathBuf>) {
         // Row 0 is ⬆ .. (when there is a parent folder), the rest are subfolders.
         let up = self.folder.dir().parent().map(Path::to_path_buf);
         let rows = up.is_some() as usize + self.folder.subdirs().len();
@@ -1677,7 +1677,7 @@ impl crate::App {
 
     /// Drawn only where it is visible. Returns the file double-clicked, if any.
     #[must_use]
-    pub(crate) fn file_list(
+    fn file_list(
         &mut self,
         ctx: &egui::Context,
         ui: &mut egui::Ui,
@@ -1860,7 +1860,7 @@ impl crate::App {
     /// Selects in the icon grid by dragging a rectangle, added to the selection with Ctrl or Shift.
     /// In a collection, where dragging an image moves it, it starts from the space between the
     /// images. `cells` are the cells shown.
-    pub(crate) fn drag_rubber_band(
+    fn drag_rubber_band(
         &mut self,
         ui: &egui::Ui,
         cells: &[(usize, egui::Rect)],
@@ -1969,7 +1969,7 @@ impl crate::App {
 
     /// Row `i` of a collection, dragged with the selection when it is in it. A line in the accent
     /// colour shows where the images go.
-    pub(crate) fn drag_row(
+    fn drag_row(
         &mut self,
         ui: &egui::Ui,
         row: &egui::Response,
@@ -2010,7 +2010,7 @@ impl crate::App {
     }
 
     /// The shown one and the selected ones.
-    pub(crate) fn is_marked(&self, i: usize) -> bool {
+    fn is_marked(&self, i: usize) -> bool {
         i == self.list.shown() || self.list.selected().contains(&i)
     }
 
@@ -2224,7 +2224,7 @@ impl crate::App {
 /// For rows `rows` of the list as shown (`matches`, or all of `files`) and a third of `max` rows on
 /// each side. It goes by rows, because search matches are spread over the whole folder, and a range
 /// of indices would keep almost every file.
-pub(crate) fn thumbs_to_keep<'a>(
+fn thumbs_to_keep<'a>(
     files: &'a [OsString],
     matches: Option<&[usize]>,
     rows: std::ops::Range<usize>,
@@ -2388,7 +2388,7 @@ pub(crate) fn scrolled_within(
 
 /// For items `size` long, one every `step`, the places that the span `lo..hi` (from the first
 /// item's start) overlaps.
-pub(crate) fn places_overlapped(lo: f32, hi: f32, step: f32, size: f32) -> std::ops::Range<usize> {
+fn places_overlapped(lo: f32, hi: f32, step: f32, size: f32) -> std::ops::Range<usize> {
     let first = ((lo - size) / step).floor() + 1.0;
     first.max(0.0) as usize..(hi / step).ceil().max(0.0) as usize
 }
