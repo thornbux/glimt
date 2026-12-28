@@ -167,6 +167,23 @@ impl Packet {
         Packet::from_bytes(without_property(&self.bytes, tag))
     }
 
+    /// Without each whose name, with the prefix of its namespace (`name_in_namespace`), is dropped.
+    /// In one pass, as a crafted packet may have thousands of them.
+    pub(crate) fn without_properties(&self, is_dropped: impl Fn(&str) -> bool) -> Packet {
+        let text = |at: &std::ops::Range<usize>| String::from_utf8_lossy(&self.bytes[at.clone()]);
+        let mut places = top_level_properties(&self.bytes);
+        places.retain(|found| {
+            let name = text(&found.name);
+            match (name.split_once(':'), &found.namespace) {
+                (Some((prefix, local)), Some(uri)) => {
+                    is_dropped(&name_in_namespace(prefix, local, Some(&text(uri))))
+                }
+                _ => is_dropped(&name),
+            }
+        });
+        Packet::from_bytes(cut_out(&self.bytes, places))
+    }
+
     /// In its first rdf:Description (`insert`). `None` when there is none, or the packet is not
     /// UTF-8.
     pub(crate) fn with_elements_added(
@@ -1240,8 +1257,13 @@ pub(crate) fn unescape(text: &str) -> String {
 /// editor that replaces a property takes the old one out here, as a search for one spelling misses
 /// the others (`xmp:Rating='3'`) and leaves the property twice.
 fn without_property(xmp: &[u8], name: &str) -> Vec<u8> {
+    cut_out(xmp, properties_named(xmp, name))
+}
+
+/// `xmp` without the properties at `places`, which are in the order they are written.
+fn cut_out(xmp: &[u8], places: Vec<PropertyPlace>) -> Vec<u8> {
     let (mut out, mut copied) = (Vec::with_capacity(xmp.len()), 0);
-    for found in properties_named(xmp, name) {
+    for found in places {
         let start = found.whole.start;
         let start = match found.is_attribute {
             true if start > copied && xmp[start - 1].is_ascii_whitespace() => start - 1,

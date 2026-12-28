@@ -58,10 +58,15 @@ const DROPPED_FROM_COPIES: [&str; 14] = [
 ];
 
 /// The XMP properties that place something in the whole frame: the faces and other regions, with
-/// the names of the people in them (digiKam, Lightroom, Windows). A copy with another frame drops
-/// them, and a panorama's (`GPano:`), as they would point at the wrong places and name people who
-/// were cut away.
-const FRAME_XMP: [&str; 2] = ["mwg-rs:Regions", "MP:RegionInfo"];
+/// the names of the people in them (digiKam, Lightroom, Windows, IPTC, ACDSee). A copy with another
+/// frame drops them, and a panorama's (`GPano:`), as they would point at the wrong places and name
+/// people who were cut away.
+const FRAME_XMP: [&str; 4] = [
+    "mwg-rs:Regions",
+    "MP:RegionInfo",
+    "Iptc4xmpExt:ImageRegion",
+    "acdsee-rs:Regions",
+];
 
 /// Every copy for sharing keeps them, also after Remove All, as its EXIF keeps their tags: the
 /// orientation keeps a photo upright, and the colour space says which colours its pixels are in.
@@ -1510,7 +1515,7 @@ pub(crate) fn derived_xmp(xmp: &Packet, how: Derived) -> Packet {
             }
             match how {
                 // The copy is the main image alone, without a gain map or a motion photo's video.
-                Derived::Copy => without_properties(out, |name| {
+                Derived::Copy => out.without_properties(|name| {
                     is_property_of_images_after(name) || is_motion_photo_flag(name)
                 }),
                 _ => out,
@@ -1526,13 +1531,7 @@ pub(crate) fn derived_xmp(xmp: &Packet, how: Derived) -> Packet {
 /// packet `xmp` places in the frame (`FRAME_XMP`).
 fn for_another_frame(xmp: Vec<u8>) -> Vec<u8> {
     let of_frame = |name: &str| FRAME_XMP.contains(&name) || name.starts_with("GPano:");
-    without_properties(Packet::from_bytes(xmp), of_frame).into_bytes()
-}
-
-fn without_properties(xmp: Packet, is_dropped: impl Fn(&str) -> bool) -> Packet {
-    let names = xmp.properties().list.into_iter().map(|(name, ..)| name);
-    let dropped = names.filter(|name| is_dropped(name));
-    dropped.fold(xmp, |xmp, name| xmp.without_property(&name))
+    (Packet::from_bytes(xmp).without_properties(of_frame)).into_bytes()
 }
 
 /// What a copy for sharing may keep: the EXIF block `embedded_exif` that the walk of the image
@@ -4338,17 +4337,48 @@ mod tests {
         // The image's own keep all of it when it is turned.
         let turned = super::derived_xmp(&packet, super::Derived::Turned).into_bytes();
         assert!(has(&turned, "Kari") && has(&turned, "MotionPhoto="));
-        let is_another = |how: super::CopyAs| how.has_another_frame();
-        let plain = super::CopyAs::PLAIN;
-        assert!(!is_another(super::CopyAs {
-            long_side: Some(9),
-            ..plain
-        }));
-        assert!(is_another(super::CopyAs { turns: 1, ..plain }));
-        assert!(is_another(super::CopyAs {
-            crop: Some([0, 0, 1, 1]),
-            ..plain
-        }));
+        // The same in the copy of a file and in the sidecar beside it.
+        let dir = temp_dir();
+        let file = dir.join("a.jpg");
+        image::RgbImage::new(16, 16).save(&file).unwrap();
+        let jpeg = fs::read(&file).unwrap();
+        let body = [&b"http://ns.adobe.com/xap/1.0/\0"[..], xmp.as_bytes()].concat();
+        let jpeg = [
+            &jpeg[..2],
+            &crate::images::shared_copy::jpeg_segment(0xe1, &body),
+            &jpeg[2..],
+        ]
+        .concat();
+        fs::write(&file, jpeg).unwrap();
+        fs::write(crate::metadata::xmp::sidecar(&file), xmp).unwrap();
+        for (how, has_names) in [
+            (super::CopyAs::PLAIN, true),
+            (
+                super::CopyAs {
+                    turns: 1,
+                    ..super::CopyAs::PLAIN
+                },
+                false,
+            ),
+            (
+                super::CopyAs {
+                    mirrored: true,
+                    ..super::CopyAs::PLAIN
+                },
+                false,
+            ),
+            (
+                super::CopyAs {
+                    crop: Some([0, 0, 8, 8]),
+                    ..super::CopyAs::PLAIN
+                },
+                false,
+            ),
+        ] {
+            let (made, _) = super::copy_bytes(&file, &how).unwrap();
+            assert_eq!(has(&made.bytes, "Kari"), has_names);
+            assert_eq!(has(&made.sidecar.unwrap(), "Kari"), has_names);
+        }
     }
 
     #[test]
