@@ -2309,7 +2309,7 @@ fn container_directory(length: usize) -> (String, crate::metadata::xmp::Namespac
 /// The gain map or the list of them (`CONTAINER_DIRECTORY`). They say only how the image looks and
 /// where those images are, so they are no tags, and a copy keeps them while it has the images. Any
 /// other property of the same namespaces is a tag like any other.
-fn is_property_of_images_after(name: &str) -> bool {
+pub(crate) fn is_property_of_images_after(name: &str) -> bool {
     ULTRA_HDR_PROPERTIES.contains(&name)
         || APPLE_GAIN_MAP_PROPERTIES.contains(&name)
         || name == CONTAINER_DIRECTORY
@@ -2319,7 +2319,7 @@ fn is_property_of_images_after(name: &str) -> bool {
 /// frame of the photo is (GCamera, also written with the prefix Camera), and the same of the older
 /// micro video and of other makers. A copy without the video must not claim one, so it keeps them
 /// only with the video.
-fn is_motion_photo_flag(name: &str) -> bool {
+pub(crate) fn is_motion_photo_flag(name: &str) -> bool {
     name.contains(":MotionPhoto") || name.contains(":MicroVideo")
 }
 

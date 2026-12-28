@@ -5,6 +5,7 @@ use crate::files::file_io::{
     Checked, FileFingerprint, RenameFailed, StandsAlone, StepOutcome, Stepped, rename_never_over,
 };
 use crate::images::decode::{ImageBytes, Source, load_icc, start_decode_job};
+use crate::images::shared_copy::{is_motion_photo_flag, is_property_of_images_after};
 use crate::metadata::exif;
 use crate::metadata::xmp_packet::{Packet, TopLevelProperty};
 use crate::model::listing::has_ext;
@@ -38,7 +39,9 @@ const DROPPED_XMP: [&str; 8] = [
 /// only copy of the user's darktable edits.
 /// shortcut: these prefixes are the ones Lightroom and darktable write; match by namespace if
 /// another program's crop is found.
-const DROPPED_FROM_COPIES: [&str; 13] = [
+const DROPPED_FROM_COPIES: [&str; 14] = [
+    // It names an extended packet, which the copy does not have.
+    "xmpNote:HasExtendedXMP",
     "crs:HasCrop",
     "crs:CropTop",
     "crs:CropLeft",
@@ -53,6 +56,12 @@ const DROPPED_FROM_COPIES: [&str; 13] = [
     "darktable:history_end",
     "darktable:masks_history",
 ];
+
+/// The XMP properties that place something in the whole frame: the faces and other regions, with
+/// the names of the people in them (digiKam, Lightroom, Windows). A copy with another frame drops
+/// them, and a panorama's (`GPano:`), as they would point at the wrong places and name people who
+/// were cut away.
+const FRAME_XMP: [&str; 2] = ["mwg-rs:Regions", "MP:RegionInfo"];
 
 /// Every copy for sharing keeps them, also after Remove All, as its EXIF keeps their tags: the
 /// orientation keeps a photo upright, and the colour space says which colours its pixels are in.
@@ -131,6 +140,11 @@ pub struct CopyAs {
 }
 
 impl CopyAs {
+    /// A part of the image, or the image turned or mirrored by the user.
+    fn has_another_frame(&self) -> bool {
+        self.crop.is_some() || !self.turns.is_multiple_of(4) || self.mirrored
+    }
+
     /// As the file is, for a test to change what it is about.
     #[cfg(test)]
     const PLAIN: CopyAs = CopyAs {
@@ -687,6 +701,10 @@ pub fn copy_bytes(path: &Path, how: &CopyAs) -> Result<(MadeCopy, Format), Shown
             crate::untranslated!("{name}: {e}", name = escaped_name(&side), e)
         })?,
     };
+    let sidecar = match how.has_another_frame() {
+        true => sidecar.map(for_another_frame),
+        false => sidecar,
+    };
     // The file is looked at once, after every read of it and of its sidecar, so a file that took
     // the name before a read or during one is refused, and nothing is read after the look. A file
     // too large to be read whole is read twice, for its pixels and for its metadata.
@@ -731,6 +749,10 @@ fn copy_from<'a>(
     let (exif, xmp, quarter) = match how.strip {
         true => (None, None, false),
         false => derived_metadata(file, how.rotate, how.turns, size, Derived::Copy)?,
+    };
+    let xmp = match how.has_another_frame() {
+        true => xmp.map(for_another_frame),
+        false => xmp,
     };
     let out = encode(
         source,
@@ -1486,12 +1508,31 @@ pub(crate) fn derived_xmp(xmp: &Packet, how: Derived) -> Packet {
             for name in DROPPED_XMP.iter().chain(copy.unwrap_or_default()) {
                 out = out.without_property(name);
             }
-            out
+            match how {
+                // The copy is the main image alone, without a gain map or a motion photo's video.
+                Derived::Copy => without_properties(out, |name| {
+                    is_property_of_images_after(name) || is_motion_photo_flag(name)
+                }),
+                _ => out,
+            }
         }
         // A copy for sharing writes a new packet of the properties kept instead
         // (`SharedMetadata::written`), and its pixels and orientation are the image's own.
         Derived::Shared => xmp.clone(),
     }
+}
+
+/// For a copy with another frame than its image (`CopyAs::has_another_frame`): without what the
+/// packet `xmp` places in the frame (`FRAME_XMP`).
+fn for_another_frame(xmp: Vec<u8>) -> Vec<u8> {
+    let of_frame = |name: &str| FRAME_XMP.contains(&name) || name.starts_with("GPano:");
+    without_properties(Packet::from_bytes(xmp), of_frame).into_bytes()
+}
+
+fn without_properties(xmp: Packet, is_dropped: impl Fn(&str) -> bool) -> Packet {
+    let names = xmp.properties().list.into_iter().map(|(name, ..)| name);
+    let dropped = names.filter(|name| is_dropped(name));
+    dropped.fold(xmp, |xmp, name| xmp.without_property(&name))
 }
 
 /// What a copy for sharing may keep: the EXIF block `embedded_exif` that the walk of the image
@@ -4263,9 +4304,57 @@ mod tests {
         }
     }
 
+    /// Risk: a crop names people who were cut away, and a viewer looks for a video or a gain map
+    /// that a copy does not have.
+    #[test]
+    fn a_copys_xmp_tells_only_of_the_copy() {
+        let xmp = "<x:xmpmeta xmlns:x='adobe:ns:meta/'>\
+            <rdf:RDF xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'><rdf:Description \
+            xmlns:xmp='http://ns.adobe.com/xap/1.0/' xmp:Rating='4' \
+            xmlns:GCamera='http://ns.google.com/photos/1.0/camera/' GCamera:MotionPhoto='1' \
+            xmlns:hdrgm='http://ns.adobe.com/hdr-gain-map/1.0/' hdrgm:Version='1.0' \
+            xmlns:GPano='http://ns.google.com/photos/1.0/panorama/' GPano:FullPanoWidthPixels='9' \
+            xmlns:mwg-rs='http://www.metadataworkinggroup.com/schemas/regions/'>\
+            <mwg-rs:Regions rdf:parseType='Resource'><mwg-rs:RegionList><rdf:Bag><rdf:li \
+            mwg-rs:Name='Kari'/></rdf:Bag></mwg-rs:RegionList></mwg-rs:Regions>\
+            </rdf:Description></rdf:RDF></x:xmpmeta>";
+        let packet = crate::metadata::xmp_packet::Packet::from_bytes(xmp.into());
+        let copy = super::derived_xmp(&packet, super::Derived::Copy).into_bytes();
+        let part = super::for_another_frame(copy.clone());
+        let has = |x: &[u8], what: &str| x.windows(what.len()).any(|w| w == what.as_bytes());
+        for (what, in_copy, in_part) in [
+            ("xmp:Rating='4'", true, true),
+            ("Kari", true, false),
+            ("FullPano", true, false),
+            ("MotionPhoto=", false, false),
+            ("hdrgm:Version", false, false),
+        ] {
+            assert_eq!(
+                (has(&copy, what), has(&part, what)),
+                (in_copy, in_part),
+                "{what}"
+            );
+        }
+        // The image's own keep all of it when it is turned.
+        let turned = super::derived_xmp(&packet, super::Derived::Turned).into_bytes();
+        assert!(has(&turned, "Kari") && has(&turned, "MotionPhoto="));
+        let is_another = |how: super::CopyAs| how.has_another_frame();
+        let plain = super::CopyAs::PLAIN;
+        assert!(!is_another(super::CopyAs {
+            long_side: Some(9),
+            ..plain
+        }));
+        assert!(is_another(super::CopyAs { turns: 1, ..plain }));
+        assert!(is_another(super::CopyAs {
+            crop: Some([0, 0, 1, 1]),
+            ..plain
+        }));
+    }
+
     #[test]
     fn survives_broken_xmp_derived() {
         for bytes in broken(BRIDGE_XMP.as_bytes()) {
+            super::for_another_frame(bytes.clone());
             super::derived_xmp(
                 &crate::metadata::xmp_packet::Packet::from_bytes(bytes),
                 super::Derived::Copy,
