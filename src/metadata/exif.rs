@@ -70,8 +70,8 @@ const IFD: u16 = 13;
 /// The fields of IFD0 that describe the stored pixels of the file the block came from: their size,
 /// layout, strips, tiles, thumbnail, the SubIFDs of a RAW and the whole photo as a JPEG that a
 /// Panasonic RAW holds (0x002e and 0x0127, exiftool's JpgFromRaw). A copy has pixels of its own, so
-/// its block drops them, and `DNG_FIELDS` with them. So it does a DNG's XMP packet (0x02bc), which
-/// the copy has as XMP, without what no longer holds (`save::derived_xmp`).
+/// its block drops them, and `DNG_FIELDS` with them. It also drops a RAW's XMP packet (0x02bc),
+/// which the copy has as XMP, without what no longer holds (`save::derived_xmp`).
 const PIXEL_FIELDS: [u16; 26] = [
     0x002e, 0x0127, 0x02bc, 0x00fe, 0x00ff, 0x0100, 0x0101, 0x0102, 0x0103, 0x0106, 0x0111, 0x0115,
     0x0116, 0x0117, 0x0118, 0x0119, 0x011c, 0x0142, 0x0143, 0x0144, 0x0145, 0x014a, 0x0152, 0x0153,
@@ -2484,19 +2484,21 @@ mod tests {
             d.extend(count.to_le_bytes());
             d.extend(value.to_le_bytes());
         };
-        // IFD0 at 8: five entries (2 + 5*12 + 4 = 66 bytes), then the make at 74.
+        // IFD0 at 8: six entries (2 + 6*12 + 4 = 78 bytes), the make at 86 and an XMP
+        // packet at 92, which the copy has apart, without the names of people cut away.
         let mut d = b"II*\0\x08\0\0\0".to_vec();
-        d.extend(5u16.to_le_bytes());
+        d.extend(6u16.to_le_bytes());
         entry(&mut d, 0x0100, 3, 1, 4000);
-        entry(&mut d, 0x010f, 2, 6, 74);
-        entry(&mut d, 0x014a, 4, 1, 118);
-        entry(&mut d, 0x8769, 4, 1, 80);
+        entry(&mut d, 0x010f, 2, 6, 86);
+        entry(&mut d, 0x014a, 4, 1, 136);
+        entry(&mut d, 0x02bc, 1, 6, 92);
+        entry(&mut d, 0x8769, 4, 1, 98);
         entry(&mut d, 0xc612, 1, 4, 0x0104);
         d.extend(0u32.to_le_bytes());
-        d.extend(b"Canon\0");
-        // The Exif IFD at 80 with the date at 98, then the SubIFD at 118.
+        d.extend(b"Canon\0<Kari>");
+        // The Exif IFD at 98 with the date at 116, then the SubIFD at 136.
         d.extend(1u16.to_le_bytes());
-        entry(&mut d, 0x9003, 2, 20, 98);
+        entry(&mut d, 0x9003, 2, 20, 116);
         d.extend(0u32.to_le_bytes());
         d.extend(b"2020:01:02 03:04:05\0");
         d.extend(1u16.to_le_bytes());
@@ -2506,6 +2508,7 @@ mod tests {
         let (_, ifd0, _, _) = super::ifds(&copy).unwrap();
         let tags: Vec<u16> = ifd0.iter().map(|f| f.0).collect();
         assert_eq!(tags, [0x010f, 0x8769]);
+        assert!(!copy.windows(4).any(|w| w == b"Kari"));
         let rows = super::parse(&copy);
         assert!(rows.contains(&("Camera", "Canon".into())), "{rows:?}");
         assert!(
