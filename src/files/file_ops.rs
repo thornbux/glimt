@@ -139,9 +139,6 @@ pub(crate) enum FilesMoved {
 /// fingerprint.
 pub(crate) type Moved = (PathBuf, PathBuf, FileFingerprint);
 
-/// The clipboard with the files on it, and how many of them were gone.
-pub(crate) type FilesCopied = (Result<arboard::Clipboard, arboard::Error>, usize);
-
 /// What waits for a look at a folder before its job (its real path, its file system), which
 /// `App::wait_for_look_up_before_the_job` waits for in the background. It runs in the window's
 /// thread once the look has answered or been given up.
@@ -413,7 +410,6 @@ pub(crate) struct FileOperations {
     clipboard: Option<arboard::Clipboard>,
     /// For the clipboard. egui takes an image only during a frame.
     clip_rx: Receiving<(Option<egui::ColorImage>, Working)>,
-    files_copied_rx: Receiving<(FilesCopied, Working)>,
     /// For what waits for a look at a folder, once the look has answered or been given up
     /// (`wait_for_look_up_before_the_job`). The sender is kept, so the receiver lasts as long as
     /// the window.
@@ -488,7 +484,6 @@ impl FileOperations {
             untrashable: None,
             clipboard: None,
             clip_rx: Receiving::none(),
-            files_copied_rx: Receiving::none(),
             real_folder_tx,
             real_folder_found: Receiving::of(real_folder_found),
             real_folders_awaited: Arc::default(),
@@ -861,23 +856,13 @@ impl FileOperations {
         }
     }
 
-    /// For a thread, which gives it back with its answer (`wait_for_files_copied`). `None` when
-    /// none is open yet.
-    pub(crate) fn lend_clipboard(&mut self) -> Option<arboard::Clipboard> {
-        self.clipboard.take()
-    }
-
-    pub(crate) fn wait_for_files_copied(&mut self, rx: mpsc::Receiver<(FilesCopied, Working)>) {
-        self.files_copied_rx = Receiving::of(rx);
-    }
-
-    /// Whether the files came on the clipboard, which is kept, as they go from it when it closes,
-    /// and how many of them were gone.
-    pub(crate) fn take_files_copied(&mut self) -> Option<(Result<(), arboard::Error>, usize)> {
-        let Took::Answer(((copied, gone), _pointer)) = self.files_copied_rx.take() else {
-            return None;
+    /// Made the first time. On X11 the clipboard is served from it, so it is kept.
+    pub(crate) fn clipboard(&mut self) -> Result<&mut arboard::Clipboard, arboard::Error> {
+        let clipboard = match self.clipboard.take() {
+            Some(clipboard) => clipboard,
+            None => arboard::Clipboard::new()?,
         };
-        Some((copied.map(|c| self.clipboard = Some(c)), gone))
+        Ok(self.clipboard.insert(clipboard))
     }
 }
 

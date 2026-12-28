@@ -112,7 +112,6 @@ impl crate::App {
         self.receive_mount(ctx);
         self.receive_lightroom();
         self.receive_renames(ctx);
-        self.receive_files_copied();
         self.receive_picked(ctx);
         self.receive_saved_theme(ctx);
         self.receive_update_check();
