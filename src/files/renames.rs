@@ -42,6 +42,8 @@ pub(super) enum LeftAlone {
     AnotherFile,
     /// An Undo without its fingerprint (`Moved`).
     NotKnown,
+    /// The same, with nothing at the name, so nothing is left to put back or to tell.
+    Gone,
     /// Which tells neither, so an Undo can be tried again.
     LookFailed(std::io::Error),
 }
@@ -52,9 +54,9 @@ pub(crate) struct RenameOutcome {
     pub(super) result: Result<(), RenameFailed>,
     pub(super) left_alone: Vec<(usize, LeftAlone)>,
     /// The Undo of a rename that went through, with the token the rename took when it started, or
-    /// the remainder of an Undo that failed, with the token of Ctrl+Z's take. The outcome holds the
-    /// token until the window has taken the Undo, so Ctrl+Z waits for it, and no outcome can leave
-    /// an Undo without one.
+    /// the remainder of an Undo that failed or could not look at a file, with the token of Ctrl+Z's
+    /// take. The outcome holds the token until the window has taken the Undo, so Ctrl+Z waits for
+    /// it, and no outcome can leave an Undo without one.
     pub(super) undo: Option<ReportedUndo>,
     /// The plan of the renames done, kept on disk until the window has followed them with the marks
     /// and collections, or of those put back after a failure, until the marks set at the new names
@@ -310,9 +312,10 @@ impl crate::App {
         let is_left_alone = |k: usize| left_alone.binary_search_by_key(&k, |l| l.0).is_ok();
         // The files left alone are told by name, as an Undo of a move tells them.
         let mut errors: Vec<ShownText> = (left_alone.iter())
-            .map(|(k, why)| {
+            .filter_map(|(k, why)| {
                 let name = escaped_name(&job.from[*k]);
-                match why {
+                Some(match why {
+                    LeftAlone::Gone => return None,
                     LeftAlone::LookFailed(e) => tf!("{name}: {e}", name, e),
                     LeftAlone::NotKnown => tf!("{name}: {e}", name, e = not_known_to_be_the_same()),
                     LeftAlone::AnotherFile => {
@@ -322,7 +325,7 @@ impl crate::App {
                         };
                         tf!("{name}: {e}", name, e)
                     }
-                }
+                })
             })
             .collect();
         let told = if !errors.is_empty() {

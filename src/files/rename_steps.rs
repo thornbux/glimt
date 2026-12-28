@@ -3,7 +3,7 @@
 //! Stop, each step through file_io and the plan (`journal`).
 
 use crate::files::file_io::{
-    Checked, ListedFile, PickedFingerprints, Spelt, StandsAlone, StepOutcome,
+    Checked, ListedFile, PickedFingerprints, Spelt, StandsAlone, StepOutcome, is_surely_gone,
 };
 use crate::files::file_ops::{
     Moved, ReportedUndo, Undo, UndoOnTheWay, UndoTaken, with_fingerprint,
@@ -27,8 +27,8 @@ use std::path::{Path, PathBuf};
 /// file at `from` that is no longer the one `picked` is left out, so a file that another program
 /// put at the name since keeps it. Returns how it went, with the places left out and the Undo it
 /// leaves: of a rename that went through, or of an Undo (`undoing`, the token of Ctrl+Z's take)
-/// that failed, what it still has to put back. A new Undo carries `undo_on_the_way` and a remainder
-/// carries `undoing`, and a token goes here when no Undo is left.
+/// what it still has to put back, because it failed or the look at a file did. A new Undo carries
+/// `undo_on_the_way` and a remainder carries `undoing`, and a token goes here when no Undo is left.
 pub(super) fn rename_undoable(
     plans: Option<PathBuf>,
     (listed, to): (Vec<ListedFile>, Vec<PathBuf>),
@@ -52,7 +52,12 @@ pub(super) fn rename_undoable(
                 not_looked_at.push((new, now.clone(), picked.picked_as(&now)));
                 LeftAlone::LookFailed(e)
             }
-            Err(_) if undoing.is_some() && picked.picked_as(&now).is_none() => LeftAlone::NotKnown,
+            Err(_) if undoing.is_some() && picked.picked_as(&now).is_none() => {
+                match is_surely_gone(&now) {
+                    true => LeftAlone::Gone,
+                    false => LeftAlone::NotKnown,
+                }
+            }
             Err(_) => LeftAlone::AnotherFile,
         };
         left_alone.push((k, why));
@@ -81,7 +86,13 @@ pub(super) fn rename_undoable(
         (Some(undo_taken), is_done) => {
             let failed = if is_done { &[][..] } else { &pairs[..] };
             let undo: Vec<Moved> = (failed.iter())
-                .filter_map(|(now, before)| with_fingerprint(&(before.clone(), now.clone())))
+                .filter_map(|(now, before)| {
+                    // Only a name with nothing at it drops out. A rename keeps the fingerprint
+                    // known, so a look that fails now takes nothing from the Undo.
+                    let (before, now, _) = with_fingerprint(&(before.clone(), now.clone()))?;
+                    let known = picked.picked_as(&now);
+                    Some((before, now, known))
+                })
                 .chain(not_looked_at)
                 .collect();
             (!undo.is_empty()).then_some(ReportedUndo::Remainder(Undo::Rename(undo), undo_taken))

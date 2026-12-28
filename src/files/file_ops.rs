@@ -6557,6 +6557,26 @@ mod tests {
         let told = app.notice.text().unwrap_or_default().to_owned();
         assert!(told.contains("cannot tell"), "{told}");
         assert!(b.exists() && !a.exists());
+
+        // The share drops once the first photo has its old name, and is back for the next Ctrl+Z.
+        save_images(&dir, 2, &["1.png", "2.png"]);
+        let undo = ["1.png", "2.png"].map(|n| {
+            let pair = (dir.join(n).with_extension("jpg"), dir.join(n));
+            super::with_fingerprint(&pair).unwrap()
+        });
+        app.file_operations.undo = Some(super::Undo::Rename(undo.into()));
+        let share = SimulatedShare::over(&dir);
+        share.fails_after_step(&dir.join("1.png"), &[&dir.join("2.png")], libc::EIO);
+        app.undo(&ctx);
+        wait_until(&mut app, &ctx, |app| {
+            !app.working() && app.file_operations.undo.is_some()
+        });
+        drop(share);
+        app.undo(&ctx);
+        wait_until(&mut app, &ctx, |app| {
+            !app.working() && dir.join("2.jpg").exists()
+        });
+        assert!(dir.join("1.jpg").exists());
     }
 
     /// The window starts the next operation on them once no work runs. Risk: that operation is

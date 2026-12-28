@@ -1242,8 +1242,8 @@ const DIFFERENCES: &[(&str, &str, &str)] = &[
     ),
     (
         "Buttons over the image",
-        "Previous and Next at the sides while the pointer moves, and the zoom in full screen; \
-         Preferences → Image turns them off",
+        "Previous and Next at the sides while the pointer moves or after a tap, and the zoom in full \
+         screen; Preferences → Image turns them off",
         "None",
     ),
     (

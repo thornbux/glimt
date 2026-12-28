@@ -1,5 +1,5 @@
 //! The buttons over the image: Previous and Next at its sides, and the zoom at the bottom in full
-//! screen, shown while the pointer moves (`image_buttons`).
+//! screen, shown while the pointer moves and for a moment after a tap (`image_buttons`).
 
 use crate::support::test_hooks::noted;
 use crate::ui::actions::Action;

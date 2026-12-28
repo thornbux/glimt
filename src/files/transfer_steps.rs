@@ -52,7 +52,8 @@ impl Fingerprints<'_> {
     /// Whether the photo at `path`, the `i`th of the job, is still the one its fingerprint names,
     /// as another window or program may have given the name to another photo meanwhile. Returns the
     /// proof that its step may change it, with its fingerprint, which a copy holds the file it
-    /// opens to, or why it stays: it is another file, or its fingerprint was not taken in time.
+    /// opens to, or why it stays: it is another file, the look at it failed, or it has no
+    /// fingerprint.
     fn still_the_one<'p>(
         &self,
         i: usize,
@@ -158,10 +159,14 @@ pub(crate) fn put_files(
 /// For the Undo of a move, each with its sidecar (`put_photos`). A file that cannot go back, as
 /// when its old name is taken or the step failed, stays where it is and is among the files left to
 /// be undone again. One that another file has replaced at its new name is not among them, as no
-/// later Undo can take it back, and neither is one without a fingerprint.
+/// later Undo can take it back, and neither is one without a fingerprint, which is told unless it
+/// is gone.
 pub(crate) fn move_back(pairs: Vec<Moved>) -> MovedBack {
-    let pairs = pairs
-        .into_iter()
+    let is_left = |(_, now, at_move): &Moved| {
+        at_move.is_some() || !crate::files::file_io::is_surely_gone(now)
+    };
+    let pairs = (pairs.into_iter())
+        .filter(is_left)
         .map(|(before, now, at_move)| (before, (now, at_move)));
     let (before, (now, at_move)): (Vec<PathBuf>, (Vec<PathBuf>, Vec<_>)) = pairs.unzip();
     let at_the_move = Fingerprints::AtTheMove(&at_move);
@@ -624,6 +629,10 @@ mod tests {
         // Without a fingerprint, another file could have the name, so it stays.
         let not_known = with_fingerprint(&(old.clone(), new.clone())).unwrap();
         drop(share);
+        // One that a tool wrote anew and removed is gone, which is nothing to tell.
+        let gone = (dir.join("b.jpg"), dir.join("to/b.jpg"), None);
+        let (back, dropped, errors) = super::move_back(vec![gone]);
+        assert!(back.is_empty() && dropped.is_empty() && errors.is_empty());
         let (back, dropped, errors) = super::move_back(vec![not_known]);
         assert!(back.is_empty() && dropped.is_empty() && new.exists());
         assert!(errors[0].contains("cannot tell"), "{}", errors[0]);

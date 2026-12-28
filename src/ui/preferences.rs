@@ -387,7 +387,7 @@ impl crate::App {
             }
         });
         if lang::is_machine_translation(&self.config.language) {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.show_weak(tr("Machine translation, not yet read by a native speaker"));
                 if crate::ui::menus::link(ui, tr("Send a correction")).clicked() {
                     crate::files::external::open_url(TRANSLATING);
