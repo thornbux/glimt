@@ -318,14 +318,15 @@ pub(crate) type FileFingerprint = (Option<(u64, u64)>, u64, (i64, i64));
 /// `NoneOnThisDisk`). An unknown identity is never taken for another file's (`is_another_file`).
 pub(crate) type Identity = Option<std::num::NonZeroU64>;
 
-/// A write found another file under a name than the one a window's list showed there
-/// (`ListedFile::check`). Each window has its own (`Folder::list_is_old`), given to every file it
-/// picks, so only the window whose list is old reads its folder again.
+/// A write or a decode found another file under a name than the one a window's list showed there
+/// (`ListedFile::check`, `App::is_of_the_listed_file`). Each window has its own
+/// (`Folder::list_is_old`), given to every file it picks, so only the window whose list is old
+/// reads its folder again.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ListIsOld(std::sync::Arc<std::sync::atomic::AtomicBool>);
 
 impl ListIsOld {
-    fn raise(&self) {
+    pub(crate) fn raise(&self) {
         self.0.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
@@ -3526,7 +3527,6 @@ fn copy_into(
     })
 }
 
-/// The name, where Glimt wrote a file whole (a copy, a temporary file) and has closed its writer,
 /// `set`, of the mode or time of a file that Glimt just made. Where every file shows as another
 /// user's (a FAT, exFAT or cifs mount without `uid=`), only that user may set them (EPERM), and
 /// some mounts have none to set. The file then has those the mount gives it, as with `cp`, and it
@@ -3539,6 +3539,7 @@ fn if_the_mount_can(set: std::io::Result<()>) -> std::io::Result<()> {
     })
 }
 
+/// The name, where Glimt wrote a file whole (a copy, a temporary file) and has closed its writer,
 /// holds all of it: a regular file of `written` bytes. `writer` is what the writer's own look found
 /// of the file before the close. The standard library drops the error of a close. On a mount that
 /// sends a file at its close (rclone with its default --vfs-cache-mode off, MTP), where a sync does
@@ -5261,7 +5262,6 @@ mod tests {
     use std::thread;
     use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-    /// Of edits without their lock, one to a line.
     /// Risk: no copy and no second save of a sidecar on a mount whose files are another user's. The
     /// release tests hold it on a real one.
     #[test]
@@ -5273,6 +5273,7 @@ mod tests {
         assert!(set(libc::EIO).is_err() && set(libc::ENOSPC).is_err());
     }
 
+    /// Of edits without their lock, one to a line.
     fn lock_warnings() -> String {
         let warnings = super::take_lock_warnings();
         let texts: Vec<String> = warnings.iter().map(super::Failure::text).collect();

@@ -126,6 +126,8 @@ pub(crate) struct Decoding {
     /// The file whose part djpeg could not decode, and why. It is decoded whole at a fraction of
     /// its size instead.
     part_failed: Option<(PathBuf, ShownText)>,
+    /// Those that a decode found at the name of a file in the list.
+    other_files_found: std::collections::HashSet<(PathBuf, crate::files::file_io::Identity)>,
     backdrops: crate::viewer::blurred_background::Backdrops,
 }
 
@@ -164,6 +166,7 @@ impl Decoding {
             profile_changes: Default::default(),
             zoomed_part: None,
             part_failed: None,
+            other_files_found: Default::default(),
             backdrops: Default::default(),
         }
     }
@@ -894,6 +897,23 @@ impl crate::App {
         self.decoding.images_awaited.set(awaited);
     }
 
+    /// Whether `d` was decoded from the file that the list shows at `idx`. Another file may have
+    /// taken its name since the list was read, so the list is read again, also a collection's or
+    /// one that is not followed, and asks for it. Once for each such file, as a file mounted over a
+    /// name never has the identity its folder gives.
+    fn is_of_the_listed_file(&mut self, idx: usize, d: &Decoded, ctx: &egui::Context) -> bool {
+        if !self.is_file(idx, &d.path) {
+            return false;
+        }
+        let identity = d.read.and_then(|f| std::num::NonZeroU64::new(f.0?.1));
+        let is_another = crate::files::file_io::is_another_file(identity, self.list.identity(idx));
+        if is_another && (self.decoding.other_files_found).insert((d.path.clone(), identity)) {
+            self.folder.list_is_old().raise();
+            ctx.request_repaint();
+        }
+        !is_another
+    }
+
     pub(crate) fn receive_decoded(&mut self, ctx: &egui::Context) {
         while let Ok(d) = self.decoding.decoded.try_recv() {
             let Some(d) = self.receive_part(d, ctx) else {
@@ -908,11 +928,7 @@ impl crate::App {
                 continue;
             };
             let decoded_for = (self.list.take_decode((idx, full))).map_or([0; 2], |j| j.2);
-            // Another file may have taken the name since the list was read. The listing that
-            // follows finds it and asks for it again.
-            let identity = d.read.and_then(|f| std::num::NonZeroU64::new(f.0?.1));
-            let wanted = self.is_file(idx, &d.path)
-                && !crate::files::file_io::is_another_file(identity, self.list.identity(idx))
+            let wanted = self.is_of_the_listed_file(idx, &d, ctx)
                 && d.rotated == self.config.auto_rotate
                 && d.page.0 == if idx == self.list.shown() { self.viewing.page } else { 0 }
                 && lock_even_if_poisoned(&self.decoding.kept_images).contains(&d.path)

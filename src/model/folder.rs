@@ -5161,6 +5161,25 @@ mod tests {
         assert!(asked(&app), "the image shown decoded again");
     }
 
+    /// Risk: a photo saved anew by another program is not drawn, and the one before it stands under
+    /// its name, in a collection and where the folder is not followed.
+    #[test]
+    fn a_decode_of_another_file_reads_the_list_again() {
+        let dir = temp_dir();
+        save_images(&dir, 4, &["a.png"]);
+        let (mut app, ctx) = app_on(&dir);
+        app.config.auto_refresh = false;
+        let width = |a: &crate::App| {
+            (a.list.loaded_images().get(&a.list.shown())).map(|image| image.original_size[0])
+        };
+        wait_until(&mut app, &ctx, |a| width(a) == Some(4));
+        save_images(&dir, 8, &["new.png"]);
+        fs::rename(dir.join("new.png"), dir.join("a.png")).unwrap();
+        app.list.forget_loaded_images();
+        app.refill_preload();
+        wait_until(&mut app, &ctx, |a| width(a) == Some(8));
+    }
+
     /// (#396)
     #[test]
     fn a_name_order_sorts_the_list_without_reading_the_folder() {
