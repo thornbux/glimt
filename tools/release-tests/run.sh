@@ -16,8 +16,8 @@
 # run after them with nothing else running, then cargo audit. The logs are printed in order.
 #
 # The work folder is under $HOME, as Docker on macOS (colima) only shares the home folder.
-# The volumes glimt-target and glimt-cargo keep the builds and crates between runs, and the
-# builds of OLD and of the reference by their commits, as a release never changes. The real
+# The volumes glimt-target and glimt-cargo keep the builds and crates between runs, and this
+# run's three versions by their commits, which never change. The real
 # files of samples.txt are downloaded once to ~/.cache/glimt-samples.
 set -e
 cd "$(git rev-parse --show-toplevel)"
@@ -174,7 +174,8 @@ if ! docker image inspect $tools >/dev/null 2>&1; then
         xargs docker rmi >/dev/null 2>&1 || :
 fi
 status=0
-docker run --name glimt-release-tests-$$ -e STEP=prepare -e OLD_COMMIT="$(git rev-parse "$old^{commit}")" \
+docker run --name glimt-release-tests-$$ -e STEP=prepare -e NEW_COMMIT="$(git rev-parse "$new^{commit}")" \
+    -e OLD_COMMIT="$(git rev-parse "$old^{commit}")" \
     -e REF_COMMIT="$(git rev-parse "$reference^{commit}")" \
     -v "$work:/t" -v glimt-target:/work-target -v glimt-cargo:/usr/local/cargo/registry \
     $tools bash /t/tests.sh || status=$?

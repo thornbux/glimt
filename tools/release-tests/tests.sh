@@ -38,11 +38,11 @@ if [ "$(id -u)" = 0 ]; then
     # tools/screenshots/run.sh (SHOTS=1) needs only this version.
     # ref is the fixed reference of the timings (run.sh's reference).
     for v in new $([ -z "$SHOTS" ] && echo old ref); do
-        # The last release and the reference built once: kept by their commits, which never
-        # change. The reference is built in the last release's build folder, which holds most of
+        # Each built once and kept by its commit, which never changes, so the version tested before
+        # its release is there as the last release of the next. The reference is built in the last release's build folder, which holds most of
         # its crates already, as it is built only once.
         case $v in
-            new) commit= target=new ;;
+            new) commit=${NEW_COMMIT:-} target=new ;;
             old) commit=$OLD_COMMIT target=old ;;
             ref) commit=$REF_COMMIT target=old ;;
         esac
@@ -61,10 +61,10 @@ if [ "$(id -u)" = 0 ]; then
                    || cargo build -q --release --locked --features full; fi) || exit 1
         cp /work-target/release-tests-$target/release/glimt /opt/glimt-$v
         if [ -n "$commit" ]; then
-            # Only the last release's and the reference's: a release a run is past is not
-            # needed again.
+            # Only this run's: a version that a run is past is not needed again.
             mkdir -p /work-target/old-builds
-            find /work-target/old-builds -type f ! -name "$OLD_COMMIT" ! -name "$REF_COMMIT" -delete
+            find /work-target/old-builds -type f ! -name "$OLD_COMMIT" ! -name "$REF_COMMIT" \
+                ! -name "${NEW_COMMIT:-}" -delete
             cp /opt/glimt-$v $kept
         fi
     done
