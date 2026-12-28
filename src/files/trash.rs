@@ -1768,9 +1768,12 @@ mod tests {
             super::restore(&trash_move(&["IMG_0001.jpg"], &[]), dirs);
         assert_eq!((back, error), (vec![photos.join("IMG_0001.jpg")], None));
         assert!(!photos.join("IMG_0001.jpg.xmp").exists());
-        // Even when asked for: it is older than the move.
+        // Even when asked for, with nothing in its way: it is older than the move.
+        fs::remove_file(photos.join("IMG_0001.jpg")).unwrap();
         let old = super::restore(&trash_move(&["IMG_0001.jpg.xmp"], &[]), dirs);
-        assert!(old.back.is_empty() && old.error.is_some());
+        assert!(old.back.is_empty(), "{:?}", old.back);
+        let told = old.error.unwrap();
+        assert!(told.contains("is not in the trash"), "{told}");
         // IMG_0002.jpg went with its sidecar, and both come back; never over a file there.
         fs::write(photos.join("IMG_0002.jpg"), "new").unwrap();
         let taken = super::restore(&trash_move(&["IMG_0002.jpg"], &["IMG_0002.jpg.xmp"]), dirs);
@@ -1812,6 +1815,10 @@ mod tests {
         assert_eq!((back, error), (vec![photos.join("IMG_0003.jpg")], None));
         let got = fs::read_to_string(photos.join("IMG_0003.jpg")).unwrap();
         assert_eq!(got, "IMG_0003.jpg");
+        // Nor does it come back when it is the only one left.
+        fs::remove_file(photos.join("IMG_0003.jpg")).unwrap();
+        let planted = super::restore(&trash_move(&["IMG_0003.jpg"], &[]), both);
+        assert!(planted.back.is_empty(), "{:?}", planted.back);
         // The same in one trash folder, the stick's own, where the user's file went too.
         let at = |kept: &str, from: &str, date: &str, text: &str| {
             fs::write(stick.join("files").join(kept), text).unwrap();
