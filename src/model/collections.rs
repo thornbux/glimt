@@ -823,6 +823,8 @@ pub fn load(file: &Path) -> std::io::Result<Vec<PathBuf>> {
 /// is left out.
 fn parse_list(text: &[u8], base: &Path) -> Vec<PathBuf> {
     let mut seen = std::collections::HashSet::new();
+    // The byte order mark that Windows programs put first is no part of the first name.
+    let text = text.strip_prefix(b"\xef\xbb\xbf").unwrap_or(text);
     (text.split(|&b| b == b'\n'))
         .map(|line| line.trim_ascii())
         .filter(|line| !line.is_empty() && !line.starts_with(b"#"))
@@ -1649,6 +1651,9 @@ mod tests {
             ]
             .map(PathBuf::from)
         );
+        // As Windows programs start a text file.
+        let marked = super::parse_list(b"\xef\xbb\xbfa.jpg\nb.jpg\n", "/lists".as_ref());
+        assert_eq!(marked, ["/lists/a.jpg", "/lists/b.jpg"].map(PathBuf::from));
         assert!(super::is_list(std::path::Path::new("x.M3U")));
         assert!(!super::is_list(std::path::Path::new("x.gqv")));
     }
