@@ -15,19 +15,14 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
-/// The places in the list of the files that an action on the selection acts on: the selected
-/// files, or the shown image when none is selected. Only `App::targets`, `App::asked_targets`
-/// and `App::select_for_action` make one, so a function that takes it cannot be given the shown
-/// image in place of the files the user picked (AGENTS.md, rule 2). Every function that acts on
-/// the picked files takes one. Its caller asks for it, or the menu item itself asks where it acts
-/// (the Open With submenu's choices, the Sort Manager's folder buttons).
-///
-/// The places hold only for the list of the frame they were made in, as a listing moves the
-/// files. So a `Targets` is never kept in a struct, a channel or a dialog's state. A wait goes
-/// through `PickedFiles` or `Asked`, and `asked_targets` finds the files again after it, or
-/// carries the paths themselves (Open With's question). The
-/// type is not `Send`, which keeps it out of a thread and a channel to one. A field of `App`
-/// that held one is not refused by the compiler, and is for review to find.
+/// The places in the list of the files that an action on the selection acts on: the selected files,
+/// or the shown image when none is selected. Only `App::targets`, `App::asked_targets` and
+/// `App::select_for_action` make one, so a function that takes it cannot be given the shown image
+/// in place of the files the user picked (AGENTS.md, rule 2).
+/// The places hold only for the list of the frame they were made in, so a `Targets` is never kept
+/// in a struct, a channel or a dialog's state. A wait goes through `PickedFiles` or `Asked`, and
+/// `asked_targets` finds the files again after it. The type is not `Send`, which keeps it out of a
+/// thread. A field of `App` that held one is for review to find.
 pub(crate) struct Targets {
     places: Vec<usize>,
     /// Makes the type neither `Send` nor `Sync`.
@@ -35,7 +30,7 @@ pub(crate) struct Targets {
 }
 
 impl Targets {
-    /// The targets at `places`, made only by the three ways in that `Targets` names.
+    /// Only for the three ways in that `Targets` names.
     fn new(places: Vec<usize>) -> Targets {
         Targets {
             places,
@@ -43,7 +38,6 @@ impl Targets {
         }
     }
 
-    /// Targets at `places`, for a test that acts on given files.
     #[cfg(test)]
     pub(crate) fn at(places: Vec<usize>) -> Targets {
         Targets::new(places)
@@ -59,20 +53,15 @@ impl std::ops::Deref for Targets {
 }
 
 impl crate::App {
-    // ---- Moving through the list, and the selection ----
-
-    /// Image `i`'s name as shown: relative to the folder, or in a collection the file name.
-    /// Returns an empty text when there is no image `i`. Every caller only shows the name, and a
-    /// frame drawn while the list is empty (an empty folder, the last file just deleted) asks
-    /// for the shown image's name too.
+    /// Relative to the folder, or in a collection the file name. Empty when there is no image `i`:
+    /// a frame drawn while the list is empty asks for the shown image's name too.
     pub(crate) fn name(&self, i: usize) -> ShownText {
         (self.list.files().get(i)).map_or_else(ShownText::default, |name| self.name_shown(name))
     }
 
-    /// Returns how the list shows `name`, an entry of the list's files, with its control
-    /// characters written as escapes (`escaped_name`).
+    /// With its control characters written as escapes (`escaped_name`).
     pub(crate) fn name_shown(&self, name: &std::ffi::OsStr) -> ShownText {
-        // Several folders: the folder and the file, "Holiday/IMG_0012.jpg".
+        // The folder and the file, "Holiday/IMG_0012.jpg".
         if !self.folder.folders().is_empty() {
             let path = Path::new(name);
             let folder = path.parent().and_then(Path::file_name).unwrap_or_default();
@@ -85,18 +74,15 @@ impl crate::App {
         }
     }
 
-    /// Full path of image `i`.
     pub(crate) fn path(&self, i: usize) -> PathBuf {
         self.folder.dir().join(&self.list.files()[i])
     }
 
-    /// Image `i` as a file a write can check is still the one listed, as the list makes it from
-    /// its row (`List::listed_file`).
     pub(crate) fn listed_file(&self, i: usize) -> crate::files::file_io::ListedFile {
         self.list.listed_file(&self.folder, i)
     }
 
-    /// Is `path` image number `i` in the list? (Without building the path.)
+    /// Without building the path.
     pub(crate) fn is_file(&self, i: usize, path: &Path) -> bool {
         // Names are relative to the folder; in a slideshow with subfolders they have folders too.
         self.list.files().get(i).is_some_and(|name| {
@@ -105,10 +91,8 @@ impl crate::App {
         })
     }
 
-    /// Shows file `idx`. When it is the image shown already, its zoom, turn and page stay. This
-    /// holds for every caller: a click, a pane, a slide or a remote command. Only a decode that
-    /// failed (a share away for a moment), at the size shown or at full resolution, is tried
-    /// again, as when it is shown anew.
+    /// When it is the image shown already, whatever the caller, its zoom, turn and page stay. Only
+    /// a decode that failed is tried again.
     pub(crate) fn show_file(&mut self, ctx: &egui::Context, idx: usize) {
         if self.list.files().is_empty() {
             return;
@@ -124,18 +108,16 @@ impl crate::App {
         }
     }
 
-    /// Shows file `idx`, also when it is the image shown. The image before is left, with its
-    /// turn saved or dropped, the zoom is reset unless kept, and the images around the new one
-    /// are decoded. A new list calls it after it has set the shown file itself.
+    /// Also when it is the image shown. The image before is left, with its turn saved or dropped. A
+    /// new list calls it after it has set the shown file itself.
     pub(crate) fn show_file_anew(&mut self, ctx: &egui::Context, idx: usize) {
         if self.list.files().is_empty() {
             return;
         }
         // Browsing by hand shows the image at once; the slideshow sets a fade after this.
         self.decoding.stop_fade();
-        // Glimt no longer shows the first image of a tree by itself, so a whole list that
-        // comes later does not go to its first image instead. A new list that shows its first
-        // part's image notes it again after this.
+        // A whole list that comes later does not go to its first image instead. A new list that
+        // shows its first part's image notes it again after this.
         self.folder.forget_image_shown_by_itself();
         // Saving the old image's rotation may leave a notice, which must outlive the move.
         let saved = self.config.save_orientation && self.viewing.is_turned();
@@ -143,8 +125,7 @@ impl crate::App {
         let notice = if saved { self.notice.set_aside() } else { None };
         self.list.set_shown(idx.min(self.list.files().len() - 1));
         self.notice.put_back(notice);
-        // A failure of before (a share away for a moment) is tried again now that the image is
-        // shown again, not kept for the rest of the session.
+        // Tried again, as a share may have been away for a moment.
         self.list.forget_decode_error(self.list.shown());
         // Geeqie's "keep zoom": the next image at the same zoom and place, to compare a series.
         if !self.config.keep_zoom {
@@ -152,37 +133,32 @@ impl crate::App {
         }
         self.decoding.image_opened();
         self.panel.scroll_to_shown();
-        // Every image gets the full delay, also when the user moves back or forward by hand.
+        // Every image gets the full delay, also when the user moves by hand.
         self.slideshow.restart_delay();
         self.refill_preload();
         self.update_window_title(ctx);
     }
 
-    /// The shown image is left: its rotation saved (with Save Orientation on) or dropped, and a
-    /// TIFF page other than the first and the zoomed part of a large JPEG let go. Called while
-    /// `dir` and `shown` still name the image, so before the folder or the list changes.
+    /// Its rotation is saved (with Save Orientation on) or dropped. Called while `dir` and `shown`
+    /// still name the image, so before the folder or the list changes.
     pub(crate) fn leave_image(&mut self, ctx: &egui::Context) {
-        // A TIFF shown at another page than the first: its decoded page must not stay for when
-        // it is shown again from the first page.
+        // The decoded page must not stay for when the TIFF is shown again from the first page.
         if self.viewing.page() > 0 {
             self.list.forget_loaded_image(self.list.shown());
         }
         if self.config.save_orientation && self.viewing.is_turned() {
             self.save_orientation(ctx);
         }
-        // Everything that belonged to it, whole.
         self.viewing = Viewing::default();
         self.decoding.forget_zoomed_part();
     }
 
-    /// The file `delta` rows from the shown one, in the order the list shows (the search matches
-    /// while searching); clamped at the ends, or going round with `wrap`. A file the search
-    /// hides counts as being before the first row.
+    /// The file `delta` rows from the shown one, in the order the list shows; clamped at the ends,
+    /// or going round with `wrap`. A file the search hides counts as being before the first row.
     pub(crate) fn step(&self, delta: isize, wrap: bool) -> Option<usize> {
         self.step_from(self.list.shown(), delta, wrap)
     }
 
-    /// As `step`, from file `from`.
     pub(crate) fn step_from(&self, from: usize, delta: isize, wrap: bool) -> Option<usize> {
         let m = self.list.matches();
         let n = m.map_or(self.list.files().len(), <[usize]>::len);
@@ -194,21 +170,19 @@ impl crate::App {
         Some(m.map_or(r, |m| m[r]))
     }
 
-    /// The row of the shown file among the search matches `m`. Returns `None` if the search hides
-    /// it.
+    /// `None` if the search hides the shown file.
     pub(crate) fn shown_row(&self, m: &[usize]) -> Option<usize> {
         self.row_of(m, self.list.shown())
     }
 
-    /// The row of `file` among the search matches `m`, kept for the shown file and one other.
+    /// Kept for the shown file and one other.
     pub(crate) fn row_of(&self, m: &[usize], file: usize) -> Option<usize> {
         (self.search).row_of(file, self.list.shown(), || {
             m.iter().position(|&i| i == file)
         })
     }
 
-    /// The shown image's position in the list as shown: "[3/16]", or "[–/12]" when a search
-    /// hides it.
+    /// "[3/16]", or "[–/12]" when a search hides the image.
     pub(crate) fn position_text(&self) -> ShownText {
         let (row, total) = self.shown_position();
         let parts = [ShownText::untranslated("["), position_of(row, total, "/")];
@@ -217,15 +191,13 @@ impl crate::App {
         text
     }
 
-    /// The shown image's place in the list as the status bar shows it: "3 / 16", or "– / 12"
-    /// when a search hides it.
+    /// "3 / 16", or "– / 12" when a search hides the image.
     pub(crate) fn status_position(&self) -> ShownText {
         let (row, total) = self.shown_position();
         position_of(row, total, " / ")
     }
 
-    /// Returns the shown image's row in the list as shown, from 1, or `None` when a search
-    /// hides it, and the length of that list.
+    /// From 1, `None` when a search hides the image, and the length of the list as shown.
     fn shown_position(&self) -> (Option<usize>, usize) {
         match self.list.matches() {
             Some(m) => (self.shown_row(m).map(|row| row + 1), m.len()),
@@ -233,8 +205,8 @@ impl crate::App {
         }
     }
 
-    /// The `status_position` of image `idx` in another pane. The search matches are looked through
-    /// once for each image, not in every frame.
+    /// Of image `idx` in another pane. The search matches are looked through once for each image,
+    /// not in every frame.
     pub(crate) fn status_position_of(&mut self, idx: usize) -> ShownText {
         let total = self
             .list
@@ -250,14 +222,13 @@ impl crate::App {
         })
     }
 
-    /// The files the list shows: the search matches, or all.
+    /// The search matches, or all.
     pub(crate) fn shown_files(&self) -> Vec<usize> {
         (self.list.matches().map(<[usize]>::to_vec))
             .unwrap_or_else(|| (0..self.list.files().len()).collect())
     }
 
-    /// Select the list rows from file `a` to file `b`, in the order the list shows them (the
-    /// search matches while searching).
+    /// In the order the list shows the rows.
     pub(crate) fn select_range(&mut self, a: usize, b: usize) {
         match self.list.matches().map(<[usize]>::to_vec) {
             Some(rows) => self.select_range_in(&rows, a, b),
@@ -265,9 +236,8 @@ impl crate::App {
         }
     }
 
-    /// Selects the files from file `a` to file `b` in `order`, the order that a view shows them
-    /// in, such as the list's rows or the Pan view's days. When either file is not in `order`,
-    /// only `b` is selected.
+    /// In `order`, such as the Pan view's days. When either file is not in it, only `b` is
+    /// selected.
     pub(crate) fn select_range_in(&mut self, order: &[usize], a: usize, b: usize) {
         let position = |i| order.iter().position(|&x| x == i);
         match (position(a), position(b)) {
@@ -279,9 +249,9 @@ impl crate::App {
         }
     }
 
-    /// The selection from file `anchor` to file `from` made to end at `to`, only the rows between
-    /// changed: Shift+↓ held in a selection of 500,000. False when the selection is not that range
-    /// (a Ctrl-click, a click or a search since).
+    /// Moves the end of the selection from file `anchor` to file `from` to `to`, only the rows
+    /// between changed: Shift+↓ held in a selection of 500,000. False when the selection is not
+    /// that range.
     pub(crate) fn move_range_end(&mut self, anchor: usize, from: usize, to: usize) -> bool {
         if self.list.range_end() != Some(from) {
             return false;
@@ -302,10 +272,8 @@ impl crate::App {
         true
     }
 
-    /// Selects the files at `places` and nothing else, and tells what follows the selection
-    /// (`selection_changed`). This is the one way the window sets a whole selection, so no
-    /// writer can leave out the title, the range's end or the size in the status bar. A new list
-    /// carries its own (`List::replacing`), and `replace_list` tells what follows it.
+    /// The one way the window sets a whole selection, so no writer can leave out the title, the
+    /// range's end or the size in the status bar. A new list carries its own (`List::replacing`).
     pub(crate) fn set_selection(
         &mut self,
         ctx: &egui::Context,
@@ -315,14 +283,10 @@ impl crate::App {
         self.selection_changed(ctx);
     }
 
-    /// Selects the files at `places` for an action to act on, as Find Duplicates, Check
-    /// Images, a dialog's answer and `--remote select` do. Returns `None`, with a notice and the
-    /// selection left as it was, when the search hides any of them. The search would keep those
-    /// apart, and the action would then act on fewer files than meant, or on the shown image.
-    /// Returns the targets of the selection made, or `None` when it refused. An empty set is
-    /// selected too, as nothing, and returns `None`: `targets()` would give the shown image
-    /// for an empty selection, which nobody picked here (Find Duplicates' "Move to Trash
-    /// Anyway" after "Uncheck all").
+    /// Selects the files at `places` for an action such as Find Duplicates' or a dialog's answer.
+    /// `None`, with a notice and the selection left as it was, when the search hides any of them,
+    /// as the action would then act on fewer files than meant. An empty set is selected too and
+    /// gives `None`: `targets()` would give the shown image, which nobody picked here.
     pub(crate) fn select_for_action(
         &mut self,
         ctx: &egui::Context,
@@ -342,7 +306,6 @@ impl crate::App {
         self.targets()
     }
 
-    /// Called when the selection changes: update the title and compute the size in the background.
     pub(crate) fn selection_changed(&mut self, ctx: &egui::Context) {
         self.list.set_range_end(None);
         self.update_window_title(ctx);
@@ -355,7 +318,7 @@ impl crate::App {
         ctx.request_repaint_after(wait);
     }
 
-    /// The size of the selection, in the background, once it has stayed the same a moment.
+    /// Once the selection has stayed the same a moment.
     pub(crate) fn sum_selection_size(&mut self, ctx: &egui::Context) {
         match self.status_bar.size_due() {
             SizeDue::No => return,
@@ -372,7 +335,7 @@ impl crate::App {
         {
             return self.status_bar.set_selection_size(total);
         }
-        // The paths made in the thread: only the names are copied here.
+        // The paths are made in the thread: only the names are copied here.
         let names: Vec<OsString> = self
             .list
             .selected()
@@ -392,7 +355,7 @@ impl crate::App {
         let is_wanted = sum.is_waited_for();
         threads::spawn(Busy::NoPointer(Unwaited::LookUp), move || {
             let paths: Vec<PathBuf> = names.iter().map(|n| dir.join(n)).collect();
-            // The receiver is gone if the selection changed again; then the answer is dropped.
+            // The receiver is gone if the selection changed again.
             if tx
                 .send(total_size_unless_on_a_share(
                     &places,
@@ -408,11 +371,10 @@ impl crate::App {
         self.status_bar.sum_selection(sum);
     }
 
-    /// The files that an action on the selection acts on: the selected files, otherwise the
-    /// shown image, sorted. This is the one place that decides it. Returns `None`, with a
-    /// notice, when every selected file is one the search hides, because the shown image
-    /// would then stand in for files the user picked. When the search hides only some of
-    /// them, the action acts on the others, and the status bar counts the ones it leaves out.
+    /// The files that an action on the selection acts on, sorted: the one place that decides it.
+    /// `None`, with a notice, when every selected file is one the search hides, because the shown
+    /// image would then stand in for files the user picked. When only some are hidden, the action
+    /// acts on the others.
     pub(crate) fn targets(&mut self) -> Option<Targets> {
         let targets = self.targets_without_notice();
         if targets.is_none() {
@@ -423,10 +385,9 @@ impl crate::App {
         targets.map(Targets::new)
     }
 
-    /// The places now of the files the dialog asked about that are still in the list, and the
-    /// files as they were picked, with their fingerprints. A name that another file has taken
-    /// since the question is not one of them. Returns `None`, with a notice, when none of them
-    /// is, or when another folder or collection is shown.
+    /// The places now of the files the dialog asked about, and the files as they were picked, with
+    /// their fingerprints. A name that another file has taken since is not one of them. `None`,
+    /// with a notice, when none is left, or when another folder or collection is shown.
     pub(crate) fn asked_targets(&mut self) -> Option<(Targets, PickedFiles)> {
         let (opened_folder_hash, files, picked) = self.dialogs.take_asked()?;
         let mut found: Vec<usize> = match opened_folder_hash == self.opened_folder_hash() {
@@ -443,8 +404,7 @@ impl crate::App {
         Some((Targets::new(found), picked))
     }
 
-    /// Says how many selected files the search hides, which an action on the selection
-    /// leaves out. Returns `None` when the search hides none of them.
+    /// How many selected files an action leaves out, `None` when the search hides none.
     pub(crate) fn hidden_selection_notice(&self) -> Option<ShownText> {
         let files = match self.list.hidden_selected().len() {
             0 => return None,
@@ -456,7 +416,7 @@ impl crate::App {
         ))
     }
 
-    /// The files of `targets()`, without the notice, for a query that changes nothing.
+    /// For a query that changes nothing.
     pub(crate) fn targets_without_notice(&self) -> Option<Vec<usize>> {
         if self.list.only_hidden_selected() {
             return None;
@@ -467,7 +427,7 @@ impl crate::App {
         })
     }
 
-    /// The first of `targets()`, without copying a selection that may hold every file.
+    /// Without copying a selection that may hold every file.
     pub(crate) fn first_target(&self) -> usize {
         self.list
             .selected()
@@ -476,27 +436,20 @@ impl crate::App {
             .unwrap_or(self.list.shown())
     }
 
-    /// First, Previous, Next and Last, along the list as shown (the search matches while
-    /// searching), or through the images a slideshow that runs showed. With Shift the selection
-    /// runs from where it started to the new image, as in a file manager, and moving without
-    /// Shift clears it, also in a slideshow. Before, the slideshow's keys went around this rule,
-    /// and a Delete, Move or keyword after them acted on a selection made before the slideshow
-    /// instead of on the image on screen. In a slideshow, a move with Shift is a plain move,
-    /// which clears the selection too. The slideshow's moves are picks and steps through the
-    /// images it showed, not steps along the rows, so a range from where the selection started
-    /// would select rows that were never on screen, thousands of them in random order.
+    /// First, Previous, Next and Last, along the list as shown, or through the images a running
+    /// slideshow showed. With Shift the selection runs from where it started to the new image, and
+    /// moving without Shift clears it, also in a slideshow, so that an action after it acts on the
+    /// image on screen. In a slideshow a move with Shift is a plain move: its moves are not steps
+    /// along the rows, and a range would select rows that were never on screen.
     pub(crate) fn move_along(&mut self, ctx: &egui::Context, action: Action) {
         let from = self.list.shown();
-        // A slideshow that runs goes through the images it showed, and shows the one it goes to.
         let in_slideshow = self.move_in_slideshow(ctx, action);
-        // The anchor is where the selection started, or the image shown before the move. Only
-        // a move along the rows has one.
+        // The anchor is where the selection started, or the image shown before the move.
         let shift = self.panel.extends_selection() && !in_slideshow;
         let anchor = shift.then(|| self.list.anchor_or_shown());
         let to = match in_slideshow {
             true => self.list.shown(),
             false => {
-                // Along the list as shown: the search matches while searching.
                 let row = self.panel.row_step();
                 let delta = match action {
                     Action::First => -isize::MAX / 2,
@@ -510,8 +463,6 @@ impl crate::App {
                 to
             }
         };
-        // With Shift held on an arrow, Page Up/Down, Home or End, the selection runs from where
-        // it started to the new image, as in a file manager. Moving in any other way clears it.
         if let Some(anchor) = anchor {
             if !self.move_range_end(anchor, from, to) {
                 self.list.clear_selection();
@@ -534,8 +485,8 @@ impl crate::App {
     }
 }
 
-/// The row `delta` on from `row` of `n` rows, wrapping round or stopping at the ends; from
-/// before the first row (`None`, the shown file hidden by a search) the step counts from there.
+/// Wrapping round or stopping at the ends; from before the first row (`None`, the shown file hidden
+/// by a search) the step counts from there.
 pub(crate) fn next_row(row: Option<usize>, delta: isize, n: usize, wrap: bool) -> Option<usize> {
     if n == 0 {
         return None;
@@ -548,8 +499,7 @@ pub(crate) fn next_row(row: Option<usize>, delta: isize, n: usize, wrap: bool) -
     Some(r as usize)
 }
 
-/// Returns "5/16", the place `row` (from 1) of `total` with `separator` between, or "–/16" for
-/// no place.
+/// "5/16", the place `row` (from 1) of `total` with `separator` between, or "–/16" for no place.
 fn position_of(row: Option<usize>, total: usize, separator: &'static str) -> ShownText {
     let row = row.map_or_else(|| ShownText::untranslated("–"), thousands);
     ShownText::join(
@@ -562,11 +512,8 @@ fn position_of(row: Option<usize>, total: usize, separator: &'static str) -> Sho
 mod tests {
     use crate::support::test_support::app_on;
 
-    /// A file the list shows as an entry of a list's file that no listing has checked yet (a
-    /// collection's entry, a saved list's row) is refused by the check every change makes, and
-    /// passes once the listing has checked it. Risk: a mark or stars set on a name where no
-    /// listed file is, which the next file of that name then shows. Before, such a file had no
-    /// identity and passed without a look.
+    /// Risk: a mark or stars set on a name where no listed file is, which the next file of that
+    /// name then shows.
     #[test]
     fn an_entry_no_listing_has_checked_is_refused() {
         let dir = crate::support::test_support::contract_folder();
@@ -583,11 +530,8 @@ mod tests {
         assert!(app.listed_file(0).check().is_ok());
     }
 
-    /// A file planted with line breaks and a mark that turns the text around in its name is
-    /// shown with them written as escapes, in the list, the title and the delete question,
-    /// which all take the name from `name_shown`. Before, the name added a sentence of its own
-    /// to the delete question (#189).
-    /// Risk: a planted name adds words of its own to the list, the title or the delete question.
+    /// Risk: a planted name adds words of its own to the list, the title or the delete question
+    /// (#189).
     #[test]
     fn a_name_is_shown_with_its_control_characters_escaped() {
         let dir = crate::support::test_support::temp_dir();
@@ -600,9 +544,8 @@ mod tests {
         );
     }
 
-    /// Next on the last image, a click on the shown image's row and a pane step that clamps to
-    /// it keep the shown image as it is. Its turn is not dropped, or written into the file, as
-    /// when another image is shown.
+    /// Risk: its turn is dropped, or written into the file, by Next on the last image or a click on
+    /// its own row.
     #[test]
     fn the_shown_image_stays_as_it_is_when_it_stays() {
         let dir = crate::support::test_support::temp_dir();
@@ -631,9 +574,7 @@ mod tests {
         assert_eq!(app.viewing.turn(), (1, false));
     }
 
-    /// When the search hides every selected file, an action on the selection acts on none of
-    /// them, and not on the shown image in their place: it is refused with a notice. A
-    /// right-click on the shown image selects it, so its menu acts on it.
+    /// A right-click on the shown image selects it, so its menu acts on it.
     #[test]
     fn a_selection_the_search_hides_is_not_the_shown_image() {
         let dir = crate::support::test_support::temp_dir();
@@ -657,10 +598,8 @@ mod tests {
         assert!(app.list.hidden_selected().is_empty());
     }
 
-    /// A feature that selects the files it acts on and is given none acts on nothing, never on
-    /// the shown image, which `targets()` gives for an empty selection. Before, Find
-    /// Duplicates' "Move to Trash Anyway" after "Uncheck all" asked to trash the shown image.
-    /// Risk: an action meant for files the user picked acts on the shown image instead.
+    /// Risk: Find Duplicates' "Move to Trash Anyway" after "Uncheck all" asks to trash the shown
+    /// image.
     #[test]
     fn selecting_no_files_for_an_action_gives_no_targets() {
         let dir = crate::support::test_support::temp_dir();
@@ -676,9 +615,7 @@ mod tests {
         );
     }
 
-    /// When the search hides some of the selected files, an action acts on the others, and the
-    /// delete's question says how many it leaves out: the count when it asked, whatever changes
-    /// while it is open. Without hidden files it says nothing of them.
+    /// The count when it asked, whatever changes while the question is open.
     #[test]
     fn a_partly_hidden_selection_says_what_it_leaves_out() {
         let dir = crate::support::test_support::temp_dir();
@@ -707,11 +644,7 @@ mod tests {
         assert_eq!(app.dialogs.asked_left_out(), None);
     }
 
-    /// A question's answer finds the files it asked about by their names and identities, so a
-    /// name that another file took while it was open, and the folder was read again, is left
-    /// out. Before, the answer found the files by name, the other file among them: a delete or
-    /// rename then left it alone as changed, and New Collection took it in.
-    /// Risk: an answer that takes in the photo that took the name of the one asked about.
+    /// Risk: an answer takes in the photo that took the name of the one asked about.
     #[test]
     fn an_answer_leaves_out_a_name_another_file_took_meanwhile() {
         let dir = crate::support::test_support::temp_dir();
@@ -744,8 +677,7 @@ mod tests {
         );
     }
 
-    /// Moving the end of a Shift range changes the selection as selecting the range anew does,
-    /// in the list and among search matches, also across the anchor.
+    /// In the list and among search matches, also across the anchor.
     #[test]
     fn a_range_end_moved_is_the_range_anew() {
         let dir = crate::support::test_support::temp_dir();
@@ -768,8 +700,8 @@ mod tests {
                 app.list.set_range_end(Some(end));
             }
         }
-        // Ctrl-clicks since (on 9, then 2, the image shown 0): a selection of three that looks
-        // like the range 2..=0 but holds 9; it is made anew, not moved.
+        // Ctrl-clicks since (on 9, then 2, the image shown 0): a selection of three that looks like
+        // the range 2..=0 but holds 9; it is made anew, not moved.
         app.list.set_matches(None);
         app.list.select([0, 2, 9].into());
         app.selection_changed(&ctx);

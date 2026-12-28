@@ -38,186 +38,157 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 /// How many of a tree's subfolders the folder watcher looks at each second, besides the open
-/// folders. A tree of 10,000 subfolders is looked through in ten seconds, at 1,000 stats a
-/// second, instead of 10,000 stats every second.
+/// folders: a tree of 10,000 takes ten seconds, not 10,000 stats every second.
 const SUBFOLDERS_A_SECOND: usize = 1_000;
 
-/// How long the folder watcher's looks at a tree's subfolders on a share may take in each
-/// second, besides the open folders. A share such as gvfsd-smb serves its calls one at a time,
-/// so the watcher then holds at most a tenth of the share's time, and the image the window
-/// waits for has the rest. Before, it looked at up to 1,000 subfolders a second there, which
-/// filled the share's queue, and a slideshow's next image stood behind them for many seconds.
+/// How long those looks may take in each second on a share. A share such as gvfsd-smb serves its
+/// calls one at a time, so the image the window waits for has the rest of its time.
 const SHARE_LOOKS_A_SECOND: Duration = Duration::from_millis(100);
 
-/// How many times as long as the last listing took the window rests from it before a change
-/// that the watcher saw lists the folder again. A sync client that writes into a tree of
-/// 500,000 files every second then has it read at most a fifth of the time, while a small
-/// folder, listed in milliseconds, is read again at once.
+/// How many times as long as the last listing took the window rests before a change lists the
+/// folder again. A sync client that writes into a tree of 500,000 files every second then has it
+/// read at most a fifth of the time, while a small folder is read again at once.
 pub(crate) const REST_AFTER_LISTING: u32 = 4;
 
-/// How long a look-up of a place to open runs before a notice says that it is still opening.
+/// How long a look-up runs before a notice says that the place is still opening.
 const STILL_OPENING_AFTER: std::time::Duration = std::time::Duration::from_secs(3);
 
-/// How many `Folder`s were made, which numbers each one. A window has one, and tests make many
-/// in one process.
+/// It numbers each `Folder`. A window has one, and tests make many in one process.
 static FOLDERS_MADE: AtomicUsize = AtomicUsize::new(0);
 
 /// What is open (a folder, a collection or several folders), its listing in the background, the way
 /// back and forward, and the folders sorted into.
 pub(crate) struct Folder {
-    /// The number of this window's folder in the process, which its changes to a plain list
-    /// are kept by (`collections::keep_window_list_of`).
+    /// Its changes to a plain list are kept by it (`collections::keep_window_list_of`).
     number: usize,
     dir: PathBuf,
     subdirs: Vec<PathBuf>,
-    /// The folder path in the toolbar, as typed.
+    /// In the toolbar, as typed.
     path_text: String,
-    /// The type of the file opened directly (not the folder), listed even when the Types menu
-    /// leaves it out.
+    /// The type of the file opened directly, listed even when the Types menu leaves it out.
     opened_type: Types,
-    /// The list holds the images of the subfolders too (slideshow with subfolders).
+    /// The list holds the images of the subfolders too.
     recursive: bool,
-    /// View → Include Subfolders This Session: whether a folder opened lists its subfolders'
-    /// images too. It starts as the setting says and is not saved.
+    /// View → Include Subfolders This Session. It starts as the setting says and is not saved.
     subfolders_this_session: bool,
     /// The open collection's file. The list is then its images, with `dir` "/" and the paths
     /// without their leading "/" as names, so `path()` works unchanged.
     collection: Option<PathBuf>,
-    /// The collection's next listing is sorted (Sort menu), and saved in that order.
+    /// The collection's next listing is sorted, and saved in that order.
     sort_collection: bool,
-    /// Several folders shown as one list (glimt DIR DIR …, File → Open Folders…). The names
-    /// are relative to /, as in a collection, and the folders are read again on refresh.
+    /// Several folders shown as one list. The names are relative to /, as in a collection.
     folders: Vec<PathBuf>,
-    /// The folders to show together, chosen in a folder's menu. They are opened after the
-    /// frame.
+    /// Chosen in a folder's menu, and opened after the frame.
     together: Option<Vec<PathBuf>>,
-    /// The paths asked to be opened, looked up in the background before anything changes:
-    /// whether each is a folder, a file or a collection, and its real path. A share that stopped
-    /// answering holds only that thread, not the window.
+    /// The paths asked to be opened, looked up in the background before anything changes: a share
+    /// that stopped answering holds only that thread, not the window.
     looking_up: Receiving<(Opening, Found)>,
-    /// When the look-up that runs started, and the path it looks up. It is forgotten once the
-    /// notice that the place is still opening has been given (`tell_still_opening`).
+    /// When the look-up started, and its path, until the notice that it is still opening has been
+    /// given.
     looking_up_since: Option<(Instant, PathBuf)>,
-    /// The notice that the place is still opening, as given. It is taken away when the look-up
-    /// answers or another one replaces it.
+    /// Taken away when the look-up answers or another one replaces it.
     still_opening_notice: Option<ShownText>,
-    /// The place that Remember Last Folder keeps while the one shown cannot be kept: the place
-    /// remembered at the start, until the first look-up answers, and the folder or collection
-    /// shown before several folders were shown together.
+    /// What Remember Last Folder keeps while the place shown cannot be kept: the place remembered
+    /// at the start, until the first look-up answers, or the one shown before several folders were
+    /// shown together.
     place_before: Option<PathBuf>,
-    /// The folder listing in the background, as (subfolders, images).
     listing_rx: Receiving<Listed>,
-    /// How far the listing that reads folders has come, for the status bar. It is made with the
-    /// listing's own counter, so a listing that took another's place counts from zero. None for
-    /// the listing of a collection, which reads no folder.
+    /// For the status bar, made with the listing's own counter. `None` for a collection's listing,
+    /// which reads no folder.
     listing_progress: Option<ListingProgress>,
-    /// The parts left out of a listing because they could not be read, which have been told
-    /// since the place was opened or F5 read it again.
+    /// The parts left out of a listing that have been told since the place was opened or F5 read it
+    /// again.
     told_left_out: HashSet<PathBuf>,
-    /// The list's version when the listing that runs started. A collection's listing works
-    /// from the list or file as they were then.
+    /// The list's version when the listing that runs started. A collection's listing works from the
+    /// list as it was then.
     listing_version: usize,
-    /// The subfolders of a folder listed with its tree. They are sent at once, because the
-    /// tree may take long.
+    /// Sent before the tree is read, which may take long.
     subdirs_rx: Receiving<Vec<PathBuf>>,
-    /// The images of the tree found so far, as it is read, a folder of it at a time.
+    /// The images of the tree found so far, as it is read.
     part_rx: Receiving<TreePart>,
-    /// The saved list of the folder just opened (`saved_list`), which its listing sends before
-    /// it reads the folder.
+    /// The saved list of the folder just opened (`saved_list`).
     saved_rx: Receiving<Rows>,
-    /// How long the window took to take the last part of the tree, in microseconds. The
-    /// listing thread waits for four times as long before it sends the next part.
+    /// How long the window took to take the last part, in microseconds. The listing thread waits
+    /// for four times as long before it sends the next.
     part_taken_in: Arc<AtomicU64>,
-    /// The next listing is of a folder just opened or of its tree just asked for, which keeps
-    /// no order of the list before it (`listing::kept_order`).
+    /// The next listing is of a folder just opened or of its tree just asked for, which keeps no
+    /// order of the list before it (`listing::kept_order`).
     lists_tree_in_parts: bool,
-    /// The listing that runs is of a tree, which sends its images in parts as they are found,
-    /// each of the images found since the part before that the list lacks. Every listing of a
-    /// tree does (`source_rules::every_listing_of_a_tree_sends_parts`).
+    /// Every listing of a tree does (`source_rules::every_listing_of_a_tree_sends_parts`).
     listing_sends_parts: bool,
-    /// What the list shown was read and sorted as (`ListedAs`), and whether it was read whole.
+    /// What the list shown was read and sorted as, and whether it was read whole.
     listed_as: Option<(ListedAs, ListRead)>,
-    /// Whether the last listing that ended failed, so the list is not of what the folder holds.
+    /// The last listing failed, so the list is not of what the folder holds.
     could_not_be_read: bool,
-    /// The list's own rows put in the order chosen in the Sort menu, in a thread, with no read
-    /// of the folder (`App::sort_changed`), and the list's version when they were taken.
+    /// The list's own rows put in the order chosen in the Sort menu (`App::sort_changed`), and the
+    /// list's version when they were taken.
     resorted_rx: Receiving<Rows>,
     resorted_version: usize,
-    /// The image the first part of a tree showed by itself. The whole list then goes to its
+    /// The image that the first part of a tree showed by itself. The whole list then goes to its
     /// first image instead.
     first_part_shown: Option<OsString>,
-    /// Whether the list is a part of the tree being read, whose files' sizes and dates the
-    /// next part, and the whole list after the parts, carry over by name.
+    /// The list is a part of the tree being read, so the next part, and the whole list after the
+    /// parts, carry the sizes and dates over.
     list_is_a_part: bool,
     /// Set to stop the listing of the tree before, when another one starts.
     listing_stop: Arc<AtomicBool>,
-    /// Whether the folder changed while a listing was running. It is listed again when the
-    /// listing is done.
+    /// The folder changed while a listing was running.
     relist_when_done: bool,
-    /// The watcher saw the folder change, and the folder is read again once the window has
-    /// rested from the last listing (`rest_of_the_change`).
+    /// The watcher saw a change, which is read once the window has rested from the last listing
+    /// (`rest_of_the_change`).
     change_waits: bool,
-    /// What changed since the last listing began, by the watcher and by the operations here.
+    /// Since the last listing began, by the watcher and by the operations here.
     changes_seen: ChangesSeen,
-    /// The number of the last listing that started.
     listings_started: ListingNumber,
-    /// The number of the last listing taken, which ended with a list.
+    /// The last listing taken.
     last_listed: ListingNumber,
-    /// The folder is to be read whole when it is read again, as something other than the
-    /// watcher asked for it (`relist_later`).
+    /// Something other than the watcher asked for the folder (`relist_later`), so it is read whole.
     relist_whole: bool,
-    /// Whether the tree was read whole before the listing that runs. The parts of a listing clear
-    /// `listed_as`, so it is taken when the listing starts.
+    /// Whether the tree was read whole before the listing that runs. The parts clear `listed_as`,
+    /// so it is taken when the listing starts.
     tree_read_before: ListRead,
-    /// The folders that the last listing could not read. They are not watched, so a listing of
-    /// some of the tree's folders tries them again too.
+    /// The folders that the last listing could not read. They are not watched, so a listing of some
+    /// of the tree's folders tries them again too.
     left_out: Vec<PathBuf>,
-    /// What the last listing found of the tree that some of its folders read again go by.
+    /// What a listing of some of the tree's folders goes by.
     tree_names: TreeNames,
-    /// How long the last listing took when it found that the whole tree has to be read
-    /// (`ListedRows::WholeNeeded`), until the listing of the whole tree starts.
+    /// How long the last listing took when it found that the whole tree has to be read, until that
+    /// listing starts.
     took_for_nothing: Duration,
-    /// The folders that the watcher watches, as the last listings read them, so that a subfolder
-    /// read again replaces only its own folders in it.
+    /// The folders that the watcher watches, as the last listings read them.
     watched: FoldersRead,
-    /// Until when the window rests from the last listing before a change lists it again.
     rest_until: Instant,
-    /// The generation of the folder watcher, which each new watcher counts up. Opening another
-    /// folder ends the old thread.
+    /// Each new watcher counts it up, which ends the old thread.
     watcher_generation: Arc<AtomicUsize>,
-    /// The watcher saw these folders change.
+    /// The watcher sends the folders it saw change.
     changed_tx: mpsc::Sender<Vec<PathBuf>>,
     changed_rx: mpsc::Receiver<Vec<PathBuf>>,
-    /// File → Open Recent's folders and collections, those opened last, newest first.
+    /// File → Open Recent, newest first.
     recent: Vec<PathBuf>,
-    /// Go → Back / Forward's earlier locations. Each is the file shown, or the folder if it had
-    /// no images.
+    /// Go → Back and Forward. Each is the file shown, or the folder if it had no images.
     back: Vec<PathBuf>,
     forward: Vec<PathBuf>,
-    /// A network location (smb:// …) being mounted. It answers with its local path, or with
-    /// why it failed.
+    /// A network location being mounted. It answers with its local path, or with why it failed.
     mounting_rx: Receiving<(Mounted, Login)>,
     /// The login dialog for a network share that needs one.
     login: Option<Login>,
-    /// The sort manager's folders, kept in `$XDG_CONFIG_HOME/glimt/sort-folders`.
+    /// The sort manager's, kept in `$XDG_CONFIG_HOME/glimt/sort-folders`.
     sort_folders: Vec<PathBuf>,
-    /// The saved collections that the File menu lists.
     saved_collections: crate::model::collections::SavedCollections,
-    /// The sort manager's folders as their file has them once this window's last change is
-    /// written, with what other windows wrote there meanwhile.
+    /// The sort manager's folders as their file has them once this window's last change is written,
+    /// with what other windows wrote.
     sort_folders_written: Receiving<Vec<PathBuf>>,
     /// Raised by a write that found another file at a name this window's list showed
     /// (`ListedFile::check`). Each file the window picks carries it.
     list_is_old: ListIsOld,
-    /// Whether a save of a saved list failed in this window, which then saves none until the
-    /// setting is turned on again.
+    /// A save of a saved list failed, and this window saves none until the setting is turned on
+    /// again.
     saves_stopped: SavesStopped,
 }
 
 impl Folder {
-    /// A `Folder` with nothing open yet, with the `recent` list and the Sort Manager's
-    /// `sort_folders` as `main` read them (`read_recent`, `read_sort_folders`). `remembered` is
-    /// the last folder kept from the window before, if any.
+    /// `recent` and `sort_folders` are as `main` read them, and `remembered` is the last folder
+    /// kept from the window before.
     pub(crate) fn new(
         remembered: Option<PathBuf>,
         recent: Vec<PathBuf>,
@@ -285,35 +256,30 @@ impl Folder {
         }
     }
 
-    /// The flag of this window's list, for the files it picks (`ListedFile::new`).
     pub(crate) fn list_is_old(&self) -> &ListIsOld {
         &self.list_is_old
     }
 
-    /// Returns whether a write found, since this was last asked, that another file has taken
-    /// a name this window's list showed, so that the folder must be read again.
+    /// Whether a write found, since this was last asked, that another file has taken a name this
+    /// window's list showed.
     pub(crate) fn take_list_is_old(&self) -> bool {
         self.list_is_old.take()
     }
 
-    /// Whether a save of a saved list failed in this window (`SavesStopped`).
     pub(crate) fn saves_stopped(&self) -> &SavesStopped {
         &self.saves_stopped
     }
 
-    /// The saved collections that the File menu lists, read in the background.
     pub(crate) fn saved_collections(&mut self) -> &mut crate::model::collections::SavedCollections {
         &mut self.saved_collections
     }
 
-    /// The folder open, or "/" for a collection or several folders, whose names are relative
-    /// to it.
+    /// "/" for a collection or several folders, whose names are relative to it.
     pub(crate) fn dir(&self) -> &Path {
         &self.dir
     }
 
-    /// Returns the folders whose files the list shows: the folders shown together, or else the
-    /// folder (`dir`), which for a collection is "/".
+    /// The folders shown together, or else `dir`, which for a collection is "/".
     pub(crate) fn places(&self) -> Vec<PathBuf> {
         match self.folders.is_empty() {
             true => vec![self.dir.clone()],
@@ -321,10 +287,9 @@ impl Folder {
         }
     }
 
-    /// Returns the place that Remember Last Folder keeps: the collection or the one folder
-    /// shown. The "/" that stands for several folders shown together is never kept, and neither
-    /// is the empty folder before the first look-up answers. Then it is the place kept before
-    /// (`place_before`), and `None` when there is none.
+    /// What Remember Last Folder keeps: the collection or the one folder shown, and otherwise the
+    /// place kept before. The "/" of several folders shown together is never kept, and neither is
+    /// the empty folder before the first look-up answers.
     pub(crate) fn place_to_remember(&self) -> Option<&Path> {
         if let Some(file) = &self.collection {
             return Some(file);
@@ -335,38 +300,32 @@ impl Folder {
         }
     }
 
-    /// The open collection's file, or `None` when no collection is open.
     pub(crate) fn collection(&self) -> Option<&Path> {
         self.collection.as_deref()
     }
 
-    /// Follows the collection to its new file, after Rename Collection.
     pub(crate) fn collection_renamed(&mut self, new: PathBuf) {
         self.collection = Some(new);
     }
 
-    /// Whether the list holds the images of the subfolders too.
     pub(crate) fn recursive(&self) -> bool {
         self.recursive
     }
 
-    /// Returns whether the list walks the trees of `places`, so that a share mounted below one
-    /// of them is read too. The "/" of a collection is no tree walked, even with `recursive`
-    /// set, and asked about the mounts below it, it would see every mount on the system.
+    /// Whether the list walks the trees of `places`, so that a share mounted below one of them is
+    /// read too. The "/" of a collection is no tree walked: asked about the mounts below it, it
+    /// would see every mount on the system.
     pub(crate) fn walks_subfolders(&self) -> bool {
         self.recursive && self.collection.is_none()
     }
 
-    /// Returns whether files put in `folder` join the list when the places shown are read again:
-    /// `folder` is one of the places, or below one while their trees are walked. Before, files put
-    /// anywhere counted with several folders or a collection shown with Subfolders on, as their
-    /// `dir` is "/", and the folders shown were read again for nothing. Both paths are real, as
-    /// `listing::walk` lists a folder reached through a link only when its real path is inside.
+    /// Whether files put in `folder` join the list: it is one of the places, or below one while
+    /// their trees are walked. Both paths are real, as `listing::walk` lists a folder reached
+    /// through a link only when its real path is inside.
     pub(crate) fn takes_files_put_in(&self, folder: &Path) -> bool {
         self.takes_files_put_in_any([folder])
     }
 
-    /// Returns whether files put in any of `folders` join the list, as `takes_files_put_in` does.
     pub(crate) fn takes_files_put_in_any(
         &self,
         folders: impl IntoIterator<Item = impl AsRef<Path>>,
@@ -378,42 +337,38 @@ impl Folder {
         })
     }
 
-    /// Lists the subfolders' images too, or not, from the next listing on.
+    /// From the next listing on.
     pub(crate) fn set_recursive(&mut self, on: bool) {
         self.recursive = on;
     }
 
-    /// Whether a folder opened in this run lists its subfolders' images too.
     pub(crate) fn subfolders_this_session(&self) -> bool {
         self.subfolders_this_session
     }
 
-    /// Turns View → Include Subfolders This Session on or off. The next listing shows a tree's
-    /// images as they are found, when it is on.
     pub(crate) fn include_subfolders(&mut self, on: bool) {
         self.subfolders_this_session = on;
         self.recursive = on;
         self.lists_tree_in_parts = on;
     }
 
-    /// The folders shown together as one list. It is empty when one folder or a collection is
-    /// open.
+    /// Empty when one folder or a collection is open.
     pub(crate) fn folders(&self) -> &[PathBuf] {
         &self.folders
     }
 
-    /// The subfolders of the open folder, for the folder list.
+    /// Of the open folder, for the folder list.
     pub(crate) fn subdirs(&self) -> &[PathBuf] {
         &self.subdirs
     }
 
-    /// Takes `dir` out of the folder list, because it was moved to the trash.
+    /// It was moved to the trash.
     pub(crate) fn forget_subdir(&mut self, dir: &Path) {
         self.subdirs.retain(|d| d != dir);
     }
 
-    /// Makes the folders shown together, and the collection's own file, follow the folder
-    /// `old`, which was renamed to `new`.
+    /// The folders shown together, and the collection's own file, follow the folder `old`, renamed
+    /// to `new`.
     pub(crate) fn follow_rename(&mut self, old: &Path, new: &Path) {
         for folder in &mut self.folders {
             if let Ok(rest) = folder.strip_prefix(old) {
@@ -427,52 +382,44 @@ impl Folder {
         }
     }
 
-    /// Makes the open folder follow the folder `old`, which was renamed to `new`. Returns the
-    /// open folder's new place when it was `old` or inside it, and `None` otherwise.
+    /// The open folder's new place when it was `old` or inside it, and `None` otherwise.
     pub(crate) fn dir_renamed(&mut self, old: &Path, new: &Path) -> Option<PathBuf> {
         let rest = self.dir.strip_prefix(old).ok()?;
         self.dir = new.join(rest);
         Some(self.dir.clone())
     }
 
-    /// Whether the folder is being read in the background, or the place to open looked up
-    /// before it is read.
+    /// Also while the place to open is looked up before it is read.
     pub(crate) fn is_listing(&self) -> bool {
         self.listing_rx.is_some() || self.looking_up.is_some() || self.resorted_rx.is_some()
     }
 
-    /// Whether the last listing that ended failed.
     pub(crate) fn could_not_be_read(&self) -> bool {
         self.could_not_be_read
     }
 
-    /// What the list shown was read and sorted as, whether or not it was read whole.
+    /// Whether or not it was read whole.
     fn listed_as(&self) -> Option<&ListedAs> {
         self.listed_as.as_ref().map(|(listed, _)| listed)
     }
 
-    /// Returns how many folders the listing that runs has opened, and how many images it found
-    /// in them. Returns `None` while no listing of folders runs: none at all, the place is still
-    /// looked up, or a collection is checked.
+    /// How many folders the listing that runs has opened, and how many images it found in them.
+    /// `None` while no listing of folders runs.
     pub(crate) fn listing_counts(&self) -> Option<(usize, usize)> {
         let progress = self.listing_progress.as_ref()?;
         (self.listing_rx.is_some() && self.looking_up.is_none())
             .then(|| progress.folders_and_images())
     }
 
-    /// Forgets that Glimt showed the first image of a tree's first part by itself
-    /// (`first_part_shown`), because an image was shown since, by the user, the slideshow or a
-    /// new list, or the slideshow stopped. A whole list that comes later then keeps the image
-    /// shown. Before, a stop on that image while the tree was read had the whole list go to its
-    /// first image, minutes later on a share.
+    /// An image was shown since, or the slideshow stopped, so a whole list that comes later keeps
+    /// the image shown and does not go to its first.
     pub(crate) fn forget_image_shown_by_itself(&mut self) {
         self.first_part_shown = None;
     }
 
-    /// Returns whether `name`, a name of the list, is one of the own images of the folder
-    /// shown, or of the folders shown together, and not of a subfolder. A collection's images
-    /// are all its own. The names of several folders are their paths without the leading "/",
-    /// so a name of the folder itself is no name without "/" there.
+    /// Whether `name` is an image of the folder shown, or of the folders shown together, and not of
+    /// a subfolder. The names of several folders are their paths without the leading "/", so a name
+    /// of the folder itself is no name without "/" there.
     pub(crate) fn holds_as_its_own(&self, name: &OsString) -> bool {
         if self.collection.is_some() {
             return true;
@@ -484,14 +431,12 @@ impl Folder {
         }
     }
 
-    /// Whether a tree is being read in parts, whose images come after those listed so far: the
-    /// tree of a folder opened, or of a slideshow with its subfolders.
     pub(crate) fn reads_tree_in_parts(&self) -> bool {
         self.listing_rx.is_some() && self.listing_sends_parts
     }
 
-    /// Waits up to five seconds for the next part of the tree being read, and takes its names.
-    /// The whole list stays in its channel.
+    /// Waits up to five seconds for the next part, and takes its names. The whole list stays in its
+    /// channel.
     #[cfg(test)]
     pub(crate) fn wait_for_part(&mut self) -> Option<Vec<ListedName>> {
         (0..250).find_map(|_| match self.part_rx.next() {
@@ -503,39 +448,34 @@ impl Folder {
         })
     }
 
-    /// Whether the place to open is still being looked up, so that the window still shows the
-    /// list from before it.
+    /// The window then still shows the list from before.
     pub(crate) fn is_looking_up(&self) -> bool {
         self.looking_up.is_some()
     }
 
-    /// Whether the place to open is still being looked up or mounted, so that the window still
-    /// shows the list from before it.
+    /// Being looked up or mounted, so that the window still shows the list from before.
     pub(crate) fn is_opening(&self) -> bool {
         self.is_looking_up() || self.is_mounting()
     }
 
-    /// Whether a network location is being mounted.
     pub(crate) fn is_mounting(&self) -> bool {
         self.mounting_rx.is_some()
     }
 
-    /// Takes the answer of the mount, when it has come.
     pub(crate) fn take_mounted(&mut self) -> Took<(Mounted, Login)> {
         self.mounting_rx.take()
     }
 
-    /// Has the folder read again once the listing that runs is done, or at once when none
-    /// runs.
+    /// Once the listing that runs is done, or at once when none runs.
     pub(crate) fn relist_later(&mut self) {
         self.relist_when_done = true;
         self.relist_whole = true;
     }
 
-    /// Has what `reads` says of the places shown read again, once the listing that runs is done.
-    /// Of a tree, only those folders are read (`reads_for_changes`), and one that no place shown
-    /// holds is left out. A collection's images lie anywhere, so it is read whole. Returns the
-    /// number of the listing that reads them, and `None` when nothing is to be read.
+    /// Has what `reads` says read again, once the listing that runs is done. Of a tree, only those
+    /// folders are read, and one that no place shown holds is left out. A collection's images lie
+    /// anywhere, so it is read whole. Returns the number of the listing that reads them, `None`
+    /// when nothing is to be read.
     pub(crate) fn read_again(&mut self, reads: ListingReads) -> Option<ListingNumber> {
         match reads {
             ListingReads::Folders(folders) if self.collection.is_none() => {
@@ -556,16 +496,14 @@ impl Folder {
         Some(self.listings_started + 1)
     }
 
-    /// Returns the number of the last listing taken, so a later number means that the list was
-    /// read again since.
+    /// A later number means that the list was read again since.
     pub(crate) fn last_listed(&self) -> ListingNumber {
         self.last_listed
     }
 
-    /// Notes, when `changed`, that the watcher saw the folder change. A change has the folder
-    /// read again (`read_the_changes`) once no listing runs and the window has rested from the
-    /// last one `REST_AFTER_LISTING` times as long as it took. Returns how long the change still
-    /// waits for that rest, zero when it is over, and `None` when no change waits for it.
+    /// Notes, when `changed`, that the watcher saw the folder change. Returns how long the change
+    /// still waits for the rest after the last listing, zero when it is over, and `None` when no
+    /// change waits for it.
     pub(crate) fn rest_of_the_change(&mut self, changed: bool) -> Option<std::time::Duration> {
         self.change_waits |= changed;
         // A listing that runs sets a new rest when it is done.
@@ -575,20 +513,17 @@ impl Folder {
         Some(self.rest_until.saturating_duration_since(threads::now()))
     }
 
-    /// Has the changes that the watcher saw read.
     pub(crate) fn read_the_changes(&mut self) {
         self.change_waits = false;
         self.relist_when_done = true;
     }
 
-    /// Has the place shown read whole when the changes that the watcher sees are read.
     pub(crate) fn read_whole_after_rest(&mut self) {
         self.change_waits = true;
         self.relist_whole = true;
     }
 
-    /// Tells the window in a test that the folders `changed` changed, in place of the watcher,
-    /// which is stopped, and that the rest after the last listing is over.
+    /// Stands in for the watcher, which is stopped, and ends the rest after the last listing.
     #[cfg(test)]
     pub(crate) fn tell_changed(&mut self, changed: Vec<PathBuf>) {
         self.watcher_generation.fetch_add(1, Ordering::Relaxed);
@@ -596,39 +531,35 @@ impl Folder {
         self.rest_until = threads::now();
     }
 
-    /// Ends the folder watcher, which then watches nothing until the next listing.
+    /// Nothing is watched until the next listing.
     fn stop_watching(&mut self) {
         self.watcher_generation.fetch_add(1, Ordering::Relaxed);
         self.watched = Vec::new();
     }
 
-    /// Whether the folder is to be read again.
     pub(crate) fn wants_relist(&self) -> bool {
         self.relist_when_done
     }
 
-    /// Whether the folder watcher saw the folder change since this was last asked. The folders
-    /// it saw change are kept for the next listing (`App::relist_changes`).
+    /// Whether the watcher saw a change since this was last asked. The folders are kept for the
+    /// next listing (`App::relist_changes`).
     pub(crate) fn changed_on_disk(&mut self) -> bool {
         self.receive_changes();
         std::mem::take(&mut self.changes_seen.not_told)
     }
 
-    /// Has the folder of the file at `path` read again as one that the watcher saw change, because
-    /// the file was found written in place, which changes no folder, and so has an old place in
-    /// the list. Only of a tree, as the change is else read with the next one in the folder.
+    /// Has the folder of `path` read again, because the file was written in place, which changes no
+    /// folder, and so has an old place in the list. Only of a tree, as the change is else read with
+    /// the next one in the folder.
     pub(crate) fn note_written_in_place(&self, path: &Path) {
         if let Some(folder) = path.parent().filter(|_| self.walks_subfolders()) {
             let _ = self.changed_tx.send(vec![folder.to_path_buf()]);
         }
     }
 
-    /// Takes what the folder watcher saw change, keeping the folders for the next listing, so
-    /// that a minimized window, which draws no frame, takes them too (`App::receive_answers`).
-    /// Before, only a drawn frame took them, and they piled up in the channel while the window
-    /// was minimized (#188). A folder outside the open folder, which the watcher of a folder
-    /// shown before told, is left out. The folders of a collection, and several folders shown
-    /// together, are all taken.
+    /// Keeps what the watcher saw for the next listing, without a frame, as a minimized window
+    /// draws none (#188). A folder outside the open one, told by the watcher of a folder shown
+    /// before, is left out.
     pub(crate) fn receive_changes(&mut self) {
         let one_folder = self.collection.is_none() && self.folders.is_empty();
         for folder in self.changed_rx.try_iter().flatten() {
@@ -639,10 +570,9 @@ impl Folder {
         }
     }
 
-    /// Returns what is read again for the changes that the watcher saw since the last listing
-    /// began: the folders that changed, when the whole tree is listed (`listed_whole_as` gives
-    /// how) and watched, nothing else asked for it to be read whole, and the names in the tree do
-    /// not need it either (`TreeNames::need_the_whole_tree`). Otherwise it is the whole tree.
+    /// The folders that changed, when the whole tree is listed and watched, nothing asked for it to
+    /// be read whole, and its names do not need it either (`TreeNames::need_the_whole_tree`).
+    /// Otherwise the whole tree.
     fn reads_for_changes(&self, listed_whole_as: &ListedAs) -> ListingReads {
         let one_tree = self.collection.is_none() && self.folders.is_empty() && self.recursive;
         let listed = self.listed_as() == Some(listed_whole_as);
@@ -660,23 +590,21 @@ impl Folder {
         }
     }
 
-    /// Opens `all` as folders shown together, after the frame.
+    /// After the frame.
     pub(crate) fn show_together(&mut self, all: Vec<PathBuf>) {
         self.together = Some(all);
     }
 
-    /// Takes the folders to show together, when some were chosen.
     pub(crate) fn take_together(&mut self) -> Option<Vec<PathBuf>> {
         self.together.take()
     }
 
-    /// The sort manager's folders.
     pub(crate) fn sort_folders(&self) -> &[PathBuf] {
         &self.sort_folders
     }
 
-    /// Shows the sort manager's folders `dirs` at once, and those that `written` sends once
-    /// they are written to their file, with another window's folders.
+    /// Shows `dirs` at once, and what `written` sends once they are in their file, with another
+    /// window's folders.
     pub(crate) fn set_sort_folders(
         &mut self,
         dirs: Vec<PathBuf>,
@@ -686,31 +614,26 @@ impl Folder {
         self.sort_folders_written = Receiving::of(written);
     }
 
-    /// Takes the sort manager's folders as their file has them once this window's last change
-    /// is written. So another window's folders show here after this window's next change, as
-    /// they did when the window wrote the file itself.
+    /// Another window's folders show here after this window's next change.
     pub(crate) fn receive_sort_folders(&mut self) {
         if let Took::Answer(dirs) = self.sort_folders_written.take() {
             self.sort_folders = dirs;
         }
     }
 
-    /// The type of the file opened directly, which is listed even when the Types menu leaves
-    /// it out.
+    /// Listed even when the Types menu leaves it out.
     pub(crate) fn opened_type(&self) -> Types {
         self.opened_type
     }
 
-    /// Has the next listing sorted anew, because the sort order changed. A collection is then
-    /// saved in the new order.
+    /// Has the next listing sorted anew. A collection is then saved in the new order.
     pub(crate) fn sort_again(&mut self) {
         self.sort_collection = self.collection.is_some();
         self.listed_as = None;
     }
 
-    /// Returns what a listing of `reads` goes by of the tree as the listings before found it. A
-    /// listing of the whole tree listed before (`listed_whole_as` gives how) keeps the mounts it
-    /// was read with.
+    /// What a listing of `reads` goes by of the tree as found before. One of the whole tree keeps
+    /// the mounts it was read with.
     fn known_for(&self, reads: &ListingReads, listed_whole_as: &ListedAs) -> TreeKnown {
         match reads {
             ListingReads::Whole if self.listed_as() != Some(listed_whole_as) => {
@@ -728,17 +651,16 @@ impl Folder {
         }
     }
 
-    /// Returns when the time that the listing takes counts from: now, or as long before as the
-    /// read of some folders took that found that the whole tree has to be read, so that the rest
-    /// after it is as long as both ask for.
+    /// Now, or as long before as the read of some folders took that found that the whole tree has
+    /// to be read, so that the rest after it is as long as both ask for.
     fn time_counts_from(&mut self) -> Instant {
         let now = threads::now();
         now.checked_sub(std::mem::take(&mut self.took_for_nothing))
             .unwrap_or(now)
     }
 
-    /// Notes that a listing starts, and forgets what asked for the folder to be read again, as it
-    /// reads every change seen before it.
+    /// It reads every change seen before it, so what asked for the folder to be read again is
+    /// forgotten.
     fn listing_starts(&mut self) {
         self.listings_started += 1;
         self.relist_when_done = false;
@@ -747,22 +669,19 @@ impl Folder {
         self.relist_whole = false;
     }
 
-    /// The folder path in the toolbar, as typed.
     pub(crate) fn path_text(&self) -> &str {
         &self.path_text
     }
 
-    /// The folder path in the toolbar, as it is being typed.
     pub(crate) fn path_text_mut(&mut self) -> &mut String {
         &mut self.path_text
     }
 
-    /// Puts what is open into the folder path in the toolbar, while it is not being typed in.
+    /// While it is not being typed in.
     pub(crate) fn show_path(&mut self) {
         let shown = self.collection.as_ref().unwrap_or(&self.dir);
         self.path_text = match self.folders.is_empty() {
             true => shown.to_string_lossy().into_owned(),
-            // With several folders, it is each of them.
             false => (self.folders.iter())
                 .map(|f| f.to_string_lossy().into_owned())
                 .collect::<Vec<_>>()
@@ -770,38 +689,32 @@ impl Folder {
         };
     }
 
-    /// Opens the login dialog for a network share, with `login` filled in.
     pub(crate) fn ask_login(&mut self, login: Login) {
         self.login = Some(login);
     }
 
-    /// Takes the login dialog's fields while it is drawn. It stays open only when they are
-    /// given back with `ask_login`.
+    /// The dialog stays open only when the fields are given back with `ask_login`.
     pub(crate) fn take_login(&mut self) -> Option<Login> {
         self.login.take()
     }
 
-    /// Whether the login dialog is open.
     pub(crate) fn asks_login(&self) -> bool {
         self.login.is_some()
     }
 }
 
-/// For tests of other modules, which hold a listing back to see what waits for it.
 #[cfg(test)]
 impl Folder {
-    /// Makes `listing` the listing in the background.
     pub(crate) fn hold_listing(&mut self, listing: mpsc::Receiver<Listed>) {
         self.listing_rx = Receiving::of(listing);
     }
 
-    /// Drops the listing in the background, as when it is done.
+    /// As when it is done.
     pub(crate) fn drop_listing(&mut self) {
         self.listing_rx = Receiving::none();
     }
 
-    /// Starts a look-up that never answers, as on a share that stopped answering, until the
-    /// value returned is dropped.
+    /// As on a share that stopped answering, until the value returned is dropped.
     pub(crate) fn hold_look_up(&mut self) -> impl Sized + use<> {
         let (tx, rx) = mpsc::channel();
         self.looking_up = Receiving::of(rx);
@@ -809,95 +722,81 @@ impl Folder {
     }
 }
 
-/// What a list was read and sorted as: the folder, the types shown, the order, ascending, case
-/// and subfolders.
+/// (folder, types shown, order, ascending, case, subfolders).
 pub(crate) type ListedAs = (PathBuf, Types, listing::Sort, bool, bool, bool);
 
-/// Whether the listing of the list shown read it whole, as the listing saves a list only then
-/// (`saved_list`), and so does a change of order after it (`App::sort_changed`).
+/// A list is saved only when it was read whole, by the listing and by a change of order after it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum ListRead {
-    /// Every folder was read, and the rows were taken.
     Whole,
     /// A folder was left out, or the rows were not taken and the folder is read again.
     PartsLeftOut,
 }
 
-/// What changed since the last listing began.
+/// Since the last listing began.
 #[derive(Default)]
 struct ChangesSeen {
-    /// The folders that the watcher saw change, or that an operation asked to have read again
-    /// (`Folder::read_again`), or everything when they are too many.
+    /// The folders that changed, or everything when they are too many.
     reads: ListingReads,
-    /// Whether the watcher saw a change that `Folder::changed_on_disk` has not told yet.
+    /// `Folder::changed_on_disk` has not told it yet.
     not_told: bool,
 }
 
 /// What was asked to be opened, and how it opens once its paths are looked up.
 struct Opening {
-    /// One path (a folder, a file or a collection), or several folders shown as one list.
+    /// One path, or several folders shown as one list.
     paths: Vec<PathBuf>,
-    /// How it changes Go → Back and Forward's history, once its look-up answers.
     history: HistoryStep,
-    /// What happens when the path is not there.
     if_gone: IfGone,
 }
 
-/// How opening a place changes Go → Back and Forward's history. The change is made when the
-/// look-up of the place answers, not when it is asked for, so a look-up that another replaces
-/// changes nothing.
+/// How opening a place changes Go → Back and Forward's history. The change is made when the look-up
+/// answers, so one that another replaces changes nothing.
 #[derive(Clone, Copy)]
 enum HistoryStep {
-    /// The history stays as it is.
     None,
-    /// The place is a new step (`visit`): the place before goes onto Back, and Forward is
-    /// emptied.
+    /// The place before goes onto Back, and Forward is emptied.
     New,
-    /// Go → Back: the last place of Back is taken off, and the place before goes onto Forward.
+    /// The last place of Back is taken off, and the place before goes onto Forward.
     Back,
-    /// Go → Forward: the last place of Forward is taken off, and the place before goes onto
-    /// Back.
+    /// The last place of Forward is taken off, and the place before goes onto Back.
     Forward,
 }
 
-/// What happens when the one path asked to be opened is not there.
 #[derive(Clone, Copy)]
 enum IfGone {
-    /// Its folder opens, as for a file named on the command line.
+    /// As for a file named on the command line.
     OpenItsFolder,
-    /// The notice made from the path says so. The path is not opened, and it leaves Open
-    /// Recent.
+    /// The notice says so, nothing opens, and the path leaves Open Recent.
     Tell(fn(&Path) -> Failure),
-    /// The current folder opens instead, as for the last folder shown, which may be gone since.
+    /// As for the last folder shown, which may be gone since.
     OpenCurrentFolder,
 }
 
-/// What the paths asked to be opened are on disk, as `look_up` found them in the background.
+/// What `look_up` found on disk.
 enum Found {
-    /// A folder by its real path, with the file to show in it and that file's type, and
-    /// whether the path asked for is there at all. The type is found here too, because an added
-    /// format's folder is read for it.
+    /// A folder by its real path, with the file to show in it and that file's type, and whether the
+    /// path asked for is there at all. The type is found here because an added format's folder is
+    /// read for it.
     Folder {
         dir: PathBuf,
         file: Option<PathBuf>,
         file_type: Types,
         is_there: bool,
     },
-    /// A collection's file, made absolute, with its entries by their real paths relative to
-    /// "/", or why the file could not be read.
+    /// A collection's file, made absolute, with its entries by their real paths relative to "/", or
+    /// why it could not be read.
     Collection {
         file: PathBuf,
         entries: std::io::Result<Vec<OsString>>,
     },
-    /// Several folders, each by its real path, to show as one list.
+    /// Each by its real path, to show as one list.
     Folders(Vec<PathBuf>),
 }
 
 impl crate::App {
-    // ---- Opening a folder, a collection or several folders, and listing it ----
-
-    /// Opens a folder, a collection, or the folder of a file with that file shown, once the path
-    /// is looked up in the background.
+    /// Opens a folder, a collection, or the folder of a file with that file shown, once the path is
+    /// looked up in the background.
     pub(crate) fn open(&mut self, ctx: &egui::Context, path: PathBuf) {
         let opening = Opening {
             paths: vec![path],
@@ -907,10 +806,9 @@ impl crate::App {
         self.look_up(ctx, opening);
     }
 
-    /// Opens the folder or collection shown last, at start, once it is looked up in the
-    /// background. When it is gone, the current folder opens instead. It is looked up as any
-    /// other path, because a share that stopped answering would otherwise hold the start for
-    /// ever, before the window opens.
+    /// At start. When the place is gone, the current folder opens instead. It is looked up as any
+    /// other path, because a share that stopped answering would otherwise hold the start before the
+    /// window opens.
     pub(crate) fn open_last_folder(&mut self, ctx: &egui::Context, path: PathBuf) {
         let opening = Opening {
             paths: vec![path],
@@ -920,12 +818,11 @@ impl crate::App {
         self.look_up(ctx, opening);
     }
 
-    /// Looks up in the background what `opening`'s paths are, and opens them when the answer
-    /// comes (`receive_looked_up`). Nothing changes in the window until then. A look-up asked
-    /// for later replaces this one, so the place the user went to last is the one that opens.
+    /// Nothing changes in the window until the answer comes (`receive_looked_up`). A later look-up
+    /// replaces this one, so the place the user went to last is the one that opens.
     fn look_up(&mut self, ctx: &egui::Context, opening: Opening) {
-        // A share that answers late is not opened over the place the user goes to now. The
-        // share's own success opens it through here too, after its answer was taken.
+        // A share that answers late is not opened over the place the user goes to now. Its own
+        // success comes through here too, after its answer was taken.
         if self.folder.is_mounting() {
             self.folder.mounting_rx = Receiving::none();
             self.notice.clear();
@@ -945,7 +842,7 @@ impl crate::App {
         });
     }
 
-    /// Opens what a look-up found, when it has come. It waits for it up to `wait`.
+    /// Waits for the answer up to `wait`.
     pub(crate) fn receive_looked_up(&mut self, ctx: &egui::Context, wait: std::time::Duration) {
         let (opening, found) = match self.folder.looking_up.wait(wait) {
             Took::Answer(answer) => answer,
@@ -963,8 +860,7 @@ impl crate::App {
         {
             match opening.if_gone {
                 IfGone::OpenItsFolder => {}
-                // The path is gone since it was named (deleted, or a stick taken out), so it
-                // leaves Open Recent too.
+                // The path is gone since it was named, so it leaves Open Recent too.
                 IfGone::Tell(gone) => {
                     self.notice.give_error(gone(path));
                     return self.forget_recent(path);
@@ -972,8 +868,7 @@ impl crate::App {
                 IfGone::OpenCurrentFolder => return self.open(ctx, ".".into()),
             }
         }
-        // A collection that could not be read opens nothing, so it is told and the history
-        // stays as it is. Stepped, Back went to the place still shown and Forward was lost.
+        // It is told and opens nothing, so the history stays as it is.
         if let Found::Collection {
             file,
             entries: Err(e),
@@ -1002,15 +897,13 @@ impl crate::App {
         }
     }
 
-    /// Tells once that the place being looked up has not answered after `STILL_OPENING_AFTER`,
-    /// as on a share that stopped answering, and how to stop waiting for it. Before, only the
-    /// busy pointer showed it.
+    /// Tells once that the place being looked up has not answered after `STILL_OPENING_AFTER`, and
+    /// how to stop waiting for it.
     fn tell_still_opening(&mut self, ctx: &egui::Context) {
         let Some((since, path)) = &self.folder.looking_up_since else {
             return;
         };
-        // Each frame forgets the repaint asked for before it, so a frame that came between
-        // (the pointer moved, a thumbnail came) asks again here for the notice to come in time.
+        // Each frame forgets the repaint asked for before it, so it is asked for again.
         if let Some(left) = STILL_OPENING_AFTER.checked_sub(since.elapsed()) {
             return ctx.request_repaint_after(left);
         }
@@ -1023,8 +916,6 @@ impl crate::App {
         self.notice.give(text);
     }
 
-    /// Takes away the notice that a place is still opening while it is shown, and forgets when
-    /// its look-up started.
     fn clear_still_opening(&mut self) {
         self.folder.looking_up_since = None;
         let Some(told) = self.folder.still_opening_notice.take() else {
@@ -1037,8 +928,7 @@ impl crate::App {
         }
     }
 
-    /// Changes Go → Back and Forward's history as `step` says, when the place it opens has been
-    /// looked up.
+    /// When the place it opens has been looked up.
     fn step_history(&mut self, step: HistoryStep) {
         let here = self.back_step();
         let folder = &mut self.folder;
@@ -1046,8 +936,7 @@ impl crate::App {
             HistoryStep::None => {}
             HistoryStep::New => {
                 folder.back.push(here);
-                // The history does not grow without end, because a slideshow of folders, or a
-                // script's --remote open, visits many.
+                // A slideshow of folders, or a script's --remote open, visits many.
                 if folder.back.len() > 200 {
                     folder.back.remove(0);
                 }
@@ -1059,8 +948,7 @@ impl crate::App {
         }
     }
 
-    /// Opens the folder `dir`, by its real path, with `file`, of the type `file_type`, shown
-    /// when there is one.
+    /// By its real path, with `file` shown when there is one.
     fn open_folder_found(
         &mut self,
         ctx: &egui::Context,
@@ -1068,26 +956,24 @@ impl crate::App {
         file: Option<PathBuf>,
         file_type: Types,
     ) {
-        // A file of the folder shown is only gone to. The folder is not read again, and its
-        // thumbnails and EXIF index stay, which matters in a folder of 500,000 images.
+        // A file of the folder shown is only gone to. The folder is not read again, which matters
+        // with 500,000 images.
         if let Some(i) = (file.as_deref()).and_then(|f| self.listed_here(&dir, f)) {
             return self.show_file(ctx, i);
         }
         self.leave_image(ctx);
         self.folder.collection = None;
         self.folder.folders.clear();
-        // A given file is shown at once. The folder is listed in the background, and the list
-        // is merged in afterwards.
+        // A given file is shown at once, and the list is merged in afterwards.
         let shown = file
             .as_deref()
             .and_then(Path::file_name)
             .map(OsString::from);
         self.forget_old_list(ctx);
-        // A file of a type the menu does not list (a RAW with RAW off) is listed with the
-        // folder it opens. A folder or several folders opened later go by the menu again.
+        // A file of a type the menu does not list (a RAW with RAW off) is listed with the folder it
+        // opens. A folder opened later goes by the menu again.
         self.folder.opened_type = file_type;
-        // In another folder, a file of the same name is another image. It opens as one, not at
-        // the zoom and place of the image before.
+        // In another folder, a file of the same name is another image, and opens as one.
         if dir != self.folder.dir {
             self.list.forget_files();
         }
@@ -1096,7 +982,7 @@ impl crate::App {
         self.remember_recent(&dir);
         let files = shown.iter().map(|name| (name.clone(), None)).collect();
         self.replace_list(ctx, Rows::unsorted(files), shown.clone(), Carry::Opened);
-        // The file's row has no identity until the listing comes, as its disk is not known yet.
+        // The row has no identity until the listing comes, as its disk is not known yet.
         if let Some(name) = shown {
             self.list.note_shown_before_its_listing(name);
         }
@@ -1106,8 +992,8 @@ impl crate::App {
         self.update_window_title(ctx);
     }
 
-    /// Puts `path` first in File → Open Recent, also in the file the other windows read when
-    /// they start. The change is merged with what they wrote meanwhile.
+    /// Also in the file the other windows read when they start, merged with what they wrote
+    /// meanwhile.
     pub(crate) fn remember_recent(&mut self, path: &Path) {
         if !self.config.keep_recent || self.folder.recent.first().is_some_and(|p| p == path) {
             return;
@@ -1117,9 +1003,8 @@ impl crate::App {
         edit_recent(move |all| config::add_recent(&all, &path));
     }
 
-    /// Takes `path` out of Open Recent, in its file too, so other windows and the next start
-    /// do not list it either. It is taken out also when Open Recent is not kept, because an
-    /// entry from before that setting would otherwise stay in the file.
+    /// In its file too. It is taken out also when Open Recent is not kept, because an entry from
+    /// before that setting would otherwise stay in the file.
     pub(crate) fn forget_recent(&mut self, path: &Path) {
         self.folder.recent.retain(|p| p != path);
         let path = path.to_path_buf();
@@ -1129,7 +1014,7 @@ impl crate::App {
         });
     }
 
-    /// Open Recent emptied, in its file too.
+    /// In its file too.
     pub(crate) fn clear_recent(&mut self) {
         self.folder.recent.clear();
         if let Some(file) = config::recent_path() {
@@ -1137,7 +1022,6 @@ impl crate::App {
         }
     }
 
-    /// File → Open Recent, with the folders and collections opened last, and Clear Recent.
     pub(crate) fn recent_menu(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         scroll_menu(
@@ -1160,8 +1044,7 @@ impl crate::App {
                 if crate::ui::menus::button(ui, tr("Clear Recent")).clicked() {
                     self.clear_recent();
                 }
-                // When the path is gone since (deleted, or a stick taken out), a notice says so,
-                // and it leaves the list.
+                // A path gone since is told, and leaves the list.
                 if let Some(path) = chosen {
                     let gone =
                         |p: &Path| Failure::from(tf!("{name} is gone", name = escaped_name(p)));
@@ -1171,11 +1054,9 @@ impl crate::App {
         );
     }
 
-    /// What belongs to the list shown before, which a new folder, collection or set of folders
-    /// starts without.
+    /// Lets go of what belongs to the list shown before.
     pub(crate) fn forget_old_list(&mut self, ctx: &egui::Context) {
-        // A check still running would find names of the old list, so it is stopped and its
-        // window closed.
+        // A check still running would find names of the old list.
         if let Some(Some(check)) = self.check_images.take() {
             check.stop();
         }
@@ -1183,7 +1064,7 @@ impl crate::App {
             window.stop();
         }
         self.folder.opened_type = Types::NONE;
-        // The old folder's watcher ends. A folder opened next starts its own (watch()).
+        // A folder opened next starts its own watcher.
         self.folder
             .watcher_generation
             .fetch_add(1, Ordering::Relaxed);
@@ -1192,8 +1073,7 @@ impl crate::App {
         self.folder.told_left_out.clear();
         self.file_operations.forget_deleting();
         self.slideshow.forget_names();
-        // A sort asked of the old list's listing is not asked of the new one. A sort carried
-        // over would put another collection in order and rewrite its file.
+        // A sort carried over would put another collection in order and rewrite its file.
         self.folder.sort_collection = false;
         self.folder.resorted_rx.clear();
         self.thumbs.forget_all();
@@ -1205,22 +1085,20 @@ impl crate::App {
         if let Some(pan) = &mut self.pan_view {
             pan.forget_dates();
         }
-        // A list's entries not yet checked are the old list's. A folder opened now is listed
-        // whole, and open_collection marks its own entries again. An edit that waits for the
-        // old list to be checked is ended now: written when the panel read its file, else told.
-        // Sent once the new list is checked, it went by the new list's names and could write
-        // over a newer edit of the same file.
+        // The unchecked entries are the old list's, and `open_collection` marks its own again. An
+        // edit that waits for the old list to be checked ends now: sent once the new list is
+        // checked, it would go by the new list's names and could write over a newer edit of the
+        // same file.
         self.end_sidecar_writes_waiting_for_the_list(ctx);
         self.list.set_unchecked_entries(false);
     }
 
-    /// Shows the collection in `file` as the list, with the entries `files` that `look_up` read
-    /// from it.
+    /// With the entries `files` that `look_up` read from it.
     fn open_collection(&mut self, ctx: &egui::Context, file: PathBuf, files: Vec<OsString>) {
         self.leave_image(ctx);
         let root = Path::new("/");
-        // When the same collection is read again (F5), a delete still running keeps its names,
-        // so a failed delete brings its images back.
+        // When the same collection is read again, a delete still running keeps its names, so a
+        // failed delete brings its images back.
         let deleting = if self.folder.collection.as_ref() == Some(&file) {
             self.file_operations.take_deleting()
         } else {
@@ -1243,9 +1121,8 @@ impl crate::App {
         self.update_window_title(ctx);
     }
 
-    /// Shows the images of several folders as one list, for a slideshow across them, once they
-    /// are looked up in the background. One folder is opened as usual. A file stands for its
-    /// folder.
+    /// Shows the images of several folders as one list, once they are looked up. One folder is
+    /// opened as usual, and a file stands for its folder.
     pub(crate) fn open_folders(&mut self, ctx: &egui::Context, paths: Vec<PathBuf>) {
         if paths.is_empty() {
             return;
@@ -1258,13 +1135,12 @@ impl crate::App {
         self.look_up(ctx, opening);
     }
 
-    /// Shows the images of `folders`, each by its real path, as one list.
+    /// Each by its real path.
     fn open_folders_found(&mut self, ctx: &egui::Context, folders: Vec<PathBuf>) {
         self.folder.place_before = self.folder.place_to_remember().map(Path::to_path_buf);
         self.leave_image(ctx);
         self.folder.collection = None;
-        // As when a folder is opened, the subfolders come with it when the menu says so,
-        // whatever was shown.
+        // As when a folder is opened, whatever was shown.
         self.folder.recursive = self.folder.subfolders_this_session;
         self.forget_old_list(ctx);
         self.folder.dir = PathBuf::from("/");
@@ -1275,8 +1151,7 @@ impl crate::App {
         self.update_window_title(ctx);
     }
 
-    /// Where Back comes back to. It is the collection shown, and otherwise the file shown or
-    /// the folder.
+    /// The collection shown, and otherwise the file shown or the folder.
     pub(crate) fn back_step(&self) -> PathBuf {
         self.folder
             .collection
@@ -1284,9 +1159,9 @@ impl crate::App {
             .unwrap_or_else(|| self.location())
     }
 
-    /// Opens `path` as a new step in the Back/Forward history.
+    /// As a new step in the Back/Forward history.
     pub(crate) fn visit(&mut self, ctx: &egui::Context, path: PathBuf) {
-        // A message about the folder before (a share that could not be mounted) goes with it.
+        // A message about the folder before goes with it.
         self.notice.clear();
         let opening = Opening {
             paths: vec![path],
@@ -1296,8 +1171,7 @@ impl crate::App {
         self.look_up(ctx, opening);
     }
 
-    /// Opens `path` as `visit` does when it is there. When it is not, the notice `gone` makes
-    /// says so, and the path leaves Open Recent.
+    /// When `path` is not there, the notice `gone` makes says so, and it leaves Open Recent.
     pub(crate) fn visit_if_there(
         &mut self,
         ctx: &egui::Context,
@@ -1321,10 +1195,10 @@ impl crate::App {
         }
     }
 
-    /// Open a network location such as smb://server/share/folder, mounting it in the background.
+    /// Opens a network location such as smb://server/share/folder, mounting it in the background.
     pub(crate) fn mount(&mut self, ctx: &egui::Context, uri: String) {
-        // A password typed into the address is gio's answer to its question, not a part of its
-        // command line, which other users can read.
+        // A password typed into the address is given as gio's answer, not on its command line,
+        // which other users can read.
         let (uri, password) = external::without_password(&uri);
         let answer = password.is_some();
         let login = Login {
@@ -1335,9 +1209,9 @@ impl crate::App {
         self.mount_as(ctx, login, answer);
     }
 
-    /// Mount `login.uri`, answering gio's questions from `login` if `answer`.
+    /// Answers gio's questions from `login` if `answer`.
     pub(crate) fn mount_as(&mut self, ctx: &egui::Context, login: Login, answer: bool) {
-        // This says which address is tried, and replaces what an attempt before left.
+        // It replaces what an attempt before left.
         self.notice
             .give(tf!("Connecting to {uri}…", uri = escaped_name(&login.uri)));
         let (tx, rx) = mpsc::channel();
@@ -1351,14 +1225,13 @@ impl crate::App {
         self.folder.mounting_rx = Receiving::of(rx);
     }
 
-    /// Reads the folder (and then the sizes) in the background, and `receive_listing` merges it
-    /// in. A collection is checked for files that are gone instead.
+    /// Reads the folder (and then the sizes) in the background, and `receive_listing` merges it in.
+    /// A collection is checked for files that are gone instead.
     pub(crate) fn start_listing(&mut self, ctx: &egui::Context) {
         self.start_listing_of(ctx, ListingReads::Whole);
     }
 
-    /// Starts a listing that reads what `reads` says of the place shown. Only `relist_changes`
-    /// asks for some folders of the tree.
+    /// Only `relist_changes` asks for some folders of the tree.
     fn start_listing_of(&mut self, ctx: &egui::Context, reads: ListingReads) {
         let (tx, rx) = mpsc::channel();
         let (size_tx, size_rx) = mpsc::channel();
@@ -1384,16 +1257,15 @@ impl crate::App {
             .collection
             .is_some()
             .then(|| self.list.files().to_vec());
-        // Every move writes a collection's file at once, so reading it again gives what moved
-        // after the list was copied. A plain list is never written, and is read with this
-        // window's own changes laid over it (`collections::load_with_window_changes`). The
-        // window's changes to a list it showed before go.
+        // Every move writes a collection's file at once, so reading it again gives what moved after
+        // the list was copied. A plain list is never written, and is read with this window's own
+        // changes laid over it (`collections::load_with_window_changes`).
         let saved = self.folder.collection.clone();
         collections::keep_window_list_of(self.folder.number, saved.as_deref());
         // A collection keeps its own order unless the Sort menu was used.
         let sort = collection.is_none() || self.folder.sort_collection;
         let folders = self.folder.folders.clone();
-        // The listing before stops, if it is still reading a tree; the ticket holds the new stop.
+        // The listing before stops, and the ticket holds the new stop.
         self.folder.listing_stop.store(true, Ordering::Relaxed);
         self.folder.listing_stop = Arc::default();
         let stop = self.folder.listing_stop.clone();
@@ -1403,29 +1275,20 @@ impl crate::App {
         let before = self.list_to_compare(some_folders);
         let (subdirs_tx, subdirs_rx) = mpsc::channel();
         self.folder.subdirs_rx = Receiving::of(subdirs_rx);
-        // The channel has room for one part. A window that is not drawn (minimized, or on
-        // another workspace) takes none, and a copy of the whole list so far each time would
-        // pile up.
+        // Room for one part. A window that is not drawn takes none, and the parts would pile up.
         let (part_tx, part_rx) = mpsc::sync_channel(1);
         self.folder.part_rx = Receiving::of(part_rx);
         self.folder.part_taken_in = Arc::default();
-        // Every listing of a tree sends parts, of one folder or of several, whatever started
-        // it: a folder opened, the slideshow, which plays the images as they are found, a
-        // refresh, the watcher, a rename, a change of the Types or of the order. Each part holds
-        // only the images new to the list, and the names gone from the folders it read, so a
-        // list read again does not shrink and grow. The parts go into the list in the listing's
-        // order (`take_listing`). After another order is chosen, the first part brings the
-        // list's own rows put in the new order in the listing's thread (`PartsFrom`), so the
-        // list is in the new order from the first part on and grows in it. Before, a listing
-        // after another order was chosen and one of several folders sent no parts, and the list
-        // stood still until the whole tree was read, which on a share is minutes.
+        // Every listing of a tree sends parts, whatever started it. Each holds only the images new
+        // to the list, and the names gone from the folders it read, so a list read again does not
+        // shrink and grow. After another order is chosen, the first part brings the list's own rows
+        // in it (`PartsFrom`), so the list grows in the new order from the start.
         self.folder.lists_tree_in_parts = false;
         self.folder.listing_sends_parts = recursive && collection.is_none();
         let parts = self.parts_from((by, ascending, case), stop.clone());
         self.folder.first_part_shown = None;
         self.folder.list_is_a_part = false;
-        // A new counter for each listing, so the counts shown are this listing's alone, while
-        // the listing before, told to stop, may still count into its own.
+        // The listing before, told to stop, may still count into its own.
         let (counted, progress) = ListingCounter::new();
         self.folder.listing_progress = collection.is_none().then_some(progress);
         let listing = Listing {
@@ -1463,15 +1326,12 @@ impl crate::App {
         self.folder.listing_starts();
     }
 
-    /// Returns the list that the listing that starts compares with what it reads, or `None` when it
-    /// compares none: the whole folder, or only `some_folders` of its tree.
-    ///
-    /// A folder read again in EXIF date order (mostly after Glimt's own sidecar writes) keeps the
+    /// The list that the listing compares with what it reads, `None` when it compares none. A
+    /// folder read again in EXIF date order (mostly after Glimt's own sidecar writes) keeps the
     /// order shown when no name is new, instead of reading every file's EXIF again. Some folders
     /// read again are compared in each order that looks at the files (`PartsSent::keys_again`).
     /// shortcut: the list is copied in the UI thread, which takes 7-9 ms for 500,000 names, once
-    /// for each such read; share it with the thread (an Arc in List) if folders grow far past
-    /// that.
+    /// for each such read; share it with the thread (an Arc in List) if folders grow far past that.
     fn list_to_compare(&self, some_folders: bool) -> Option<Vec<ListedName>> {
         let (f, by) = (&self.folder, self.config.sort);
         let exif = matches!(
@@ -1486,14 +1346,10 @@ impl crate::App {
         (is_compared && is_same).then(|| self.list.listed_names())
     }
 
-    /// Puts the list in the order the Sort menu now holds. While a listing runs, it is
-    /// started again in the new order, so its answer is in that order. A sort that runs is
-    /// replaced by a new one, whose answer drops the old. Otherwise the list's own
-    /// rows are sorted in a thread, with no read of the folder (#396): an order by the names
-    /// looks at no file, nor does Ascending or Case in an order that looks at the files, which
-    /// keeps each row's key, and another such order looks at the files listed for their keys,
-    /// through the gate as a collection's listing does. A whole folder's list is then saved in
-    /// the new order (`saved_list`). Before, every change read the whole folder again.
+    /// Puts the list in the order the Sort menu now holds. A listing or sort that runs is started
+    /// again in it. Otherwise the list's own rows are sorted in a thread, with no read of the
+    /// folder (#396), and only an order whose keys the rows lack looks at the files. A whole
+    /// folder's list is then saved in the new order.
     pub(crate) fn sort_changed(&mut self, ctx: &egui::Context) {
         // Not `is_listing`, which counts a sort that runs, as that would read the folder.
         if self.folder.listing_rx.is_some() || self.folder.looking_up.is_some() {
@@ -1503,8 +1359,8 @@ impl crate::App {
         let c = &self.config;
         let order = (c.sort, c.sort_ascending, c.sort_case_sensitive);
         // shortcut: the list's rows are copied in the UI thread, which takes about 10 ms for
-        // 500,000 names, once for each change of the order; share them with the thread (an Arc
-        // in List) if folders grow far past that.
+        // 500,000 names, once for each change of the order; share them with the thread (an Arc in
+        // List) if folders grow far past that.
         let rows = self.list.rows().clone();
         self.folder.listing_stop.store(true, Ordering::Relaxed);
         self.folder.listing_stop = Arc::default();
@@ -1547,9 +1403,7 @@ impl crate::App {
         self.folder.resorted_rx = Receiving::of(rx);
     }
 
-    /// Takes the list's rows put in another order (`sort_changed`), keeping what the list was
-    /// read as in the new order. A list changed meanwhile is sorted again as it is now, and a
-    /// listing started meanwhile takes the sort's place.
+    /// A list changed meanwhile is sorted again as it is now.
     fn receive_resorted(&mut self, ctx: &egui::Context) {
         // A listing started since is in the new order, and its answer takes the sort's place.
         if self.folder.listing_rx.is_some() {
@@ -1573,17 +1427,14 @@ impl crate::App {
         self.folder.listed_as = listed_as;
     }
 
-    /// The ticket of the listing or sort that starts now, under the listing stop just made:
-    /// stopped, it saves no list (a resort stopped by another listing saved its keys not looked
-    /// at, #399's stop).
+    /// Under the listing stop just made: stopped, it saves no list, whose keys may not all be
+    /// looked at (#399).
     fn save_ticket(&self) -> SaveTicket {
         SaveTicket::now(&self.folder.saves_stopped, &self.folder.listing_stop)
     }
 
-    /// Returns what the listing that starts does with the saved list of its place.
-    /// A saved list is kept of one folder or tree (no collection and no several folders), with the
-    /// setting on, and shown when the folder was just opened and the list is empty (no file of it
-    /// given to show).
+    /// A saved list is kept of one folder or tree, with the setting on, and shown when the folder
+    /// was just opened and the list is empty.
     fn saved_list_use(&self) -> SavedListUse {
         let f = &self.folder;
         let whole_place = f.collection.is_none() && f.folders.is_empty();
@@ -1595,18 +1446,15 @@ impl crate::App {
         }
     }
 
-    /// Reads the folder again after the folder watcher saw it change: only the folders of the tree
-    /// that changed, each alone, with the folders in it that are new or no longer as they were
-    /// read, when that is enough (`Folder::reads_for_changes`), and the whole folder or tree
-    /// otherwise. Before, changes in two subfolders read the whole tree again (#418), and so did a
-    /// change in the open folder itself (#423), which on a share takes minutes.
+    /// Reads the folder again after the watcher saw it change: only the folders of the tree that
+    /// changed, when that is enough (`Folder::reads_for_changes`), as the whole tree takes minutes
+    /// on a share.
     pub(crate) fn relist_changes(&mut self, ctx: &egui::Context) {
         let reads = self.folder.reads_for_changes(&self.tree_listed_as());
         self.start_listing_of(ctx, reads);
     }
 
-    /// Returns what a whole listing of the open folder's tree is read and sorted as now
-    /// (`ListedAs`), with the types shown and the order chosen.
+    /// What a whole listing of the open folder's tree is read and sorted as now.
     pub(crate) fn tree_listed_as(&self) -> ListedAs {
         let c = &self.config;
         let (dir, types) = (self.folder.dir.clone(), self.shown_types());
@@ -1620,29 +1468,24 @@ impl crate::App {
         )
     }
 
-    /// Returns whether the list is the whole tree of the open folder as `tree_listed_as` gives
-    /// it now, read whole by a listing that is done, and nothing asked for it to be read whole
-    /// again. A slideshow of the subfolders then plays it without reading the tree again. A
-    /// change that the watcher saw is read afterwards as it is otherwise (`relist_changes`).
+    /// Whether the list is the whole tree of the open folder as it would be listed now, so that a
+    /// slideshow of the subfolders plays it without reading the tree again. A change that the
+    /// watcher saw is read afterwards.
     pub(crate) fn lists_the_tree_whole(&self) -> bool {
         let f = &self.folder;
         let listed = f.listed_as() == Some(&self.tree_listed_as());
         f.recursive && !f.is_listing() && !f.relist_whole && listed
     }
 
-    /// Returns what the parts of the listing that starts, in `order`, are made from, with its
-    /// stop flag `stop`. A listing that sends parts gets the hashes of the list's names, which
-    /// its parts leave out, and when the list is in another order than `order`, the list's
-    /// names to put in it in the listing's thread: a list made in another way than by a
-    /// listing (the one image opened while its folder is read, or a slideshow of the
-    /// subfolders started before the folder was read), or one listed in another order before
-    /// another was chosen. Before, the parts of such a list went in by the order before, or by
-    /// keys the list lacked or had of another order, and landed in the wrong places.
+    /// What the parts of the listing that starts are made from. They leave out the names the list
+    /// has, by their hashes. A list in another order than `order` also gives its names, to put in
+    /// it in the thread: the parts would otherwise go in by keys the list lacks or has of another
+    /// order.
     fn parts_from(&self, order: (listing::Sort, bool, bool), stop: Arc<AtomicBool>) -> PartsFrom {
         let sends_parts = self.folder.listing_sends_parts;
-        // shortcut: the list's names are hashed in the UI thread, which takes about 10 ms and
-        // 4 MB for 500,000 names, once for each listing of a tree that sends parts; share the
-        // names with the thread (an Arc in List) if folders grow far past that.
+        // shortcut: the list's names are hashed in the UI thread, which takes about 10 ms and 4 MB
+        // for 500,000 names, once for each listing of a tree that sends parts; share the names with
+        // the thread (an Arc in List) if folders grow far past that.
         let listed_before = match sends_parts {
             true => NameHashes::of(self.list.files()),
             false => NameHashes::default(),
@@ -1671,34 +1514,29 @@ impl crate::App {
         }
     }
 
-    /// Polls the folder's modification time once a second in the background (one `stat`, no
-    /// repaint unless it changed). Adding, removing or renaming a file changes it. For a
-    /// collection, its file is watched instead, so a move that another window follows in it
-    /// is read here too, and for folders shown together, each of them. Each listing of a folder
-    /// then watches the folders it read (`watch_folders_read`), with a tree's subfolders. The
-    /// thread ends when another folder is opened.
+    /// Looks at the open folders' modification times once a second in the background, as adding,
+    /// removing or renaming a file changes them. For a collection it is its file, so a move that
+    /// another window follows in it is read here too. Each listing then watches the folders it read
+    /// (`watch_folders_read`).
     pub(crate) fn start_watching(&mut self, ctx: &egui::Context) {
         let watched: Vec<PathBuf> = match (&self.folder.collection, &self.folder.folders) {
             (Some(file), _) => vec![file.clone()],
             (None, folders) if !folders.is_empty() => folders.clone(),
             (None, _) => vec![self.folder.dir.clone()],
         };
-        // Their times are taken in the watcher's thread, as a share that stopped answering
-        // would hold the window.
+        // Their times are taken in the watcher's thread, as a share that stopped answering would
+        // hold the window.
         let read = (watched.into_iter())
             .map(|path| (path, FolderState::default()))
             .collect();
         self.watch_folders_read(ctx, read, true);
     }
 
-    /// Watches the folders `read` in a thread of its own in place of the watcher before, from
-    /// the times they had when they were read, or from their times now when `times_unknown`.
-    /// Every second the open folders (or the collection's file) are looked at, and of a tree's
-    /// subfolders the next `SUBFOLDERS_A_SECOND`, or on a share as many as fit in
-    /// `SHARE_LOOKS_A_SECOND`, each through the gate (`listing::ReadsFirst`). The folders that
-    /// changed in a second go in one message. A change in subfolders of a tree reads only those
-    /// folders again (`relist_changes`), and that listing waits for the
-    /// images awaited as every walk does. The folders read are kept (`Folder`'s `watched`).
+    /// Watches the folders `read` in place of the watcher before, from the times they had when they
+    /// were read, or from their times now when `times_unknown`. Every second the open folders are
+    /// looked at, and of a tree's subfolders the next `SUBFOLDERS_A_SECOND`, or on a share as many
+    /// as fit in `SHARE_LOOKS_A_SECOND`, each through the gate. The folders that changed in a
+    /// second go in one message.
     fn watch_folders_read(
         &mut self,
         ctx: &egui::Context,
@@ -1716,8 +1554,8 @@ impl crate::App {
         let mut open_paths = self.folder.folders.clone();
         open_paths.extend(self.folder.collection.clone());
         open_paths.push(self.folder.dir.clone());
-        // The share is asked about for the places the list shows, never for the "/" of several
-        // folders shown together, whose mounts below are every mount on the system.
+        // Never for the "/" of several folders shown together, whose mounts below are every mount
+        // on the system.
         let mut places = self.folder.places();
         places.extend(self.folder.collection.clone());
         let with_subfolders = self.folder.walks_subfolders();
@@ -1728,16 +1566,16 @@ impl crate::App {
             self.decoding.images_awaited().clone(),
         );
         threads::spawn(Busy::NoPointer(Unwaited::LastsWithTheWindow), move || {
-            // Whether the places are on a share is asked through a gate for files anywhere, as
-            // each later look goes through the gate made from its answer (#294).
+            // Whether the places are on a share is asked through a gate too, as each later look
+            // goes through the gate made from its answer (#294).
             let mut asks_first = listing::ReadsFirst::for_files_anywhere(&awaited);
             let on_a_share = (places.iter()).any(|place| {
                 asks_first.before_a_look(place);
                 listing::is_on_a_share(place, with_subfolders)
             });
             let mut gate = listing::ReadsFirst::new(Arc::default(), awaited, on_a_share);
-            // The first modification times go through the gate too, as every look after them
-            // does, so that on a share the image the window waits for goes first (#294).
+            // Through the gate as every look after them, so that on a share the image the window
+            // waits for goes first (#294).
             if times_unknown {
                 let is_wanted = || watcher_generation.load(Ordering::Relaxed) == generation;
                 for (path, state) in read.iter_mut() {
@@ -1747,8 +1585,7 @@ impl crate::App {
                     *state = FolderState::of(path, look_through);
                 }
             }
-            // The open folders come first, and the tree's subfolders after them. A tree of many
-            // folders is put in this order here rather than in the window's thread.
+            // The open folders first. The sort is made here rather than in the window's thread.
             let is_open = |p: &Path| open_paths.iter().any(|o| o == p);
             read.sort_by_key(|(p, _)| !is_open(p));
             let open = read.iter().take_while(|(p, _)| is_open(p)).count();
@@ -1779,7 +1616,6 @@ impl crate::App {
         });
     }
 
-    /// Takes every part of a tree that came, each of the images found since the part before.
     fn receive_parts(&mut self, ctx: &egui::Context) {
         let began = Instant::now();
         let mut took_parts = false;
@@ -1794,20 +1630,17 @@ impl crate::App {
         }
     }
 
-    /// Take the folder listing if it is ready, waiting up to `wait`.
+    /// Waits for the listing up to `wait`.
     pub(crate) fn receive_listing(&mut self, ctx: &egui::Context, wait: std::time::Duration) {
         // The place to open comes first, as its listing starts when it is opened.
         self.receive_looked_up(ctx, wait);
-        // While Rename Many renames files of the folder shown, a listing (the watcher saw a
-        // rename) waits in its channel, untaken. It may hold a name in the middle of the
-        // rename, such as the new name of the shown image, or a name between two steps of a
-        // swap, and the shown image would then move to another file, which the next key would
-        // act on. The rename's report reads the folder again, and that listing takes this one's
-        // place.
+        // While Rename Many renames files of the folder shown, a listing waits in its channel. It
+        // may hold a name between two steps of a swap, and the shown image would then move to
+        // another file, which the next key would act on. The rename's report reads the folder
+        // again.
         if self.file_operations.renames_files_in(&self.folder.dir) {
             return;
         }
-        // A thread that broke leaves no folders, and nothing waiting for it.
         if let Took::Answer(dirs) = self.folder.subdirs_rx.take() {
             self.folder.subdirs = dirs;
         }
@@ -1816,8 +1649,8 @@ impl crate::App {
         self.receive_parts(ctx);
         let listed = match self.folder.listing_rx.wait(wait) {
             Took::Answer(listed) => listed,
-            // When the listing thread broke, a notice says so once, and nothing (the busy
-            // pointer, a parked --remote select, auto refresh) waits for it any more.
+            // When the listing thread broke, a notice says so once, and nothing waits for it any
+            // more.
             Took::Gone => {
                 self.folder.subdirs_rx.clear();
                 self.folder.part_rx.clear();
@@ -1829,24 +1662,19 @@ impl crate::App {
             }
             Took::Nothing => return,
         };
-        // A collection's listing works from the list (or its file) as it was when it started.
-        // An image moved or taken out of the list since would be put back by it, so the list
-        // as it is now is read instead. This holds for every edit, because each one changes
-        // the list's version.
+        // A collection's listing works from the list as it was when it started. An image moved or
+        // taken out since would be put back by it, so the list is read as it is now instead.
         if self.folder.collection.is_some() && self.list.version() != self.folder.listing_version {
             return self.start_listing(ctx);
         }
-        // A part sent after the parts were taken above and before this answer is taken too, as
-        // only the parts bring the new names of what is read again (`ListedRows::InParts`).
-        // Before, the last part was then dropped, and its images were not in the list until the
-        // folder was read again.
+        // A part sent after the parts were taken above and before this answer is taken too, as only
+        // the parts bring the new names of what is read again.
         if matches!(listed.files, Ok(ListedRows::InParts(_))) {
             self.receive_parts(ctx);
         }
         self.folder.subdirs_rx.clear();
         self.folder.part_rx.clear();
-        // The saved list was sent before this answer, and is not shown after it: the window's
-        // short wait at the start may take a small folder's list before it.
+        // It was sent before this answer, and is not shown after it.
         self.folder.saved_rx.clear();
         let Listed {
             dirs,
@@ -1858,19 +1686,11 @@ impl crate::App {
         } = listed;
         // The rest after the listing counts all that the window makes of it.
         let listed_from = threads::now();
-        // A folder that could not be read is told, and the list shown stays with its selection.
-        // Taken as empty, a share that failed for a moment emptied the list, and the files came
-        // back unselected with the next listing. A part left out (a folder of a tree or of
-        // several, an entry of a collection) keeps the files of it that the list shows, with
-        // their selection, and the rest is listed anew. Holding the whole listing for it froze
-        // the list for good while the part stayed unreadable (a folder locked after its files
-        // were shown).
-        // A whole list that kept the list's order takes what each name is sorted by from the
-        // list's own rows. A name of it that left the list after the listing began (a delete or
-        // a move) has none there, and then the list stays as it is and the folder is read
-        // again, as a delete reads it again anyway. Before, the list took such a whole list
-        // without its keys. A part left out keeps its files in that order too, each put in
-        // by its own key. Before, they went from the list in EXIF date order.
+        // A folder that could not be read is told, and the list shown stays with its selection: a
+        // share that failed for a moment must not empty it. A part left out keeps the files of it
+        // that the list shows, and the rest is listed anew, as the part may stay unreadable. A
+        // whole list that kept the list's order takes its keys from the list's own rows. When a
+        // name of it has left the list since, the list stays as it is and the folder is read again.
         let (rows, dirs, tree_read) = match files {
             Ok(ListedRows::Rows(rows)) => {
                 let rows = self.with_shown_files_of_parts(rows, &left_out);
@@ -1881,9 +1701,8 @@ impl crate::App {
                     .map(|rows| self.with_shown_files_of_parts(rows, &left_out));
                 (rows, dirs, ListRead::Whole)
             }
-            // Folders read again end as a whole listing does (`rows_with_folders_read_again`).
-            // They leave the rest of the tree as it was read, so the tree is read whole only
-            // when it was before, and the open folder's own folders too unless it was read.
+            // Folders read again end as a whole listing does. They leave the rest of the tree as it
+            // was read, so the tree counts as read whole only when it was before.
             Ok(ListedRows::InParts(again)) => {
                 let dirs = match again.folders.read.contains(Path::new("")) {
                     true => dirs,
@@ -1900,8 +1719,8 @@ impl crate::App {
         };
         self.folder.left_out = left_out.iter().map(|(path, _)| path.clone()).collect();
         self.folder.tree_names = tree_names;
-        // Several folders shown together are listed as "/" with no subfolders, which are not
-        // the tree's.
+        // Several folders shown together are listed as "/" with no subfolders, which are not the
+        // tree's.
         if self.folder.collection.is_none() && self.folder.folders.is_empty() {
             self.tree
                 .add_subfolders(self.folder.dir.clone(), dirs.clone());
@@ -1914,10 +1733,8 @@ impl crate::App {
         self.end_listing(ctx, (rows, tree_read), left_out, (read_in, listed_from));
     }
 
-    /// Saves `rows`, the whole list of a tree after some of its folders were read again, as
-    /// `saved_as` says. A listing of the whole tree saves its list itself, and only the window has
-    /// the whole list here. Before, the list saved stayed the one of the last whole listing, and
-    /// the tree opened with it the next time.
+    /// Saves the whole list of a tree after some of its folders were read again, as only the window
+    /// has it here.
     /// shortcut: the rows are copied in the UI thread, which takes about 10 ms for 500,000 names,
     /// with the setting on; share them with the thread (an Arc in List) if folders grow far past
     /// that.
@@ -1928,10 +1745,9 @@ impl crate::App {
         }
     }
 
-    /// Takes the whole list's `rows`, or has the folder read again without them, and notes how
-    /// the list was read: whole when the listing gave `tree_read` so and no part was `left_out`.
-    /// The rest before the next listing goes by the time that the thread took, `read_in`, and the
-    /// window since `listed_from`.
+    /// Takes the whole list's `rows`, or has the folder read again without them. The rest before
+    /// the next listing goes by the time that the thread took, `read_in`, and the window since
+    /// `listed_from`.
     fn end_listing(
         &mut self,
         ctx: &egui::Context,
@@ -1959,9 +1775,8 @@ impl crate::App {
         self.tell_left_out(left_out);
     }
 
-    /// Notes that the list's entries are checked, after a whole listing: a collection's entries
-    /// or a saved list's rows. An exif: search that waited for them is searched again. The marks
-    /// are read again, because a mark set on an unchecked entry was shown but refused by the
+    /// After a whole listing. An exif: search that waited for the entries is searched again. The
+    /// marks are read again, because a mark set on an unchecked entry was shown but refused by the
     /// marks file's writer (`ListedFile::check`).
     fn note_list_checked(&mut self, ctx: &egui::Context) {
         if self.list.has_unchecked_entries() {
@@ -1972,9 +1787,7 @@ impl crate::App {
         }
     }
 
-    /// Notes what the list shown was read and sorted as (`ListedAs`), and whether it was `read`
-    /// whole, after a whole listing of a folder or tree, and none for a collection or several
-    /// folders.
+    /// None for a collection or several folders.
     fn note_listed_as(&mut self, read: ListRead) {
         self.folder.could_not_be_read = false;
         let types = self.shown_types();
@@ -1995,28 +1808,18 @@ impl crate::App {
             });
     }
 
-    /// Shows the saved list of the folder just opened, which its listing sent before any part
-    /// (`take_saved_list`), when it has come.
     fn receive_saved_list(&mut self, ctx: &egui::Context) {
         if let Took::Answer(rows) = self.folder.saved_rx.take() {
             self.take_saved_list(ctx, rows);
         }
     }
 
-    /// Returns the list's rows, whose parts brought the names new in the folders read `again`,
-    /// with the identities that their listing found given to the names that stayed. A name of
-    /// those folders that the listing did not find leaves, unless it lies in a part `left_out`:
-    /// the parts leave the images of a folder that a link of its name took the place of. The
-    /// other names stay as they are. This is the whole list of the tree as it is now, each row
-    /// with what it is sorted by (`Rows::in_step`, which gives `None` only for names out of step),
-    /// and a file written since goes to its new place (`Rows::with_new_keys`). It is saved too
-    /// (`save_list_read_again`).
-    /// Folders read again then end as a whole listing does, so that what the last step of a whole
-    /// listing does is done for them too: a name that another file has taken keeps nothing of the
-    /// file it held, the sizes and dates are read again, the preload is refilled and the list is
-    /// noted as listed whole. Before, their end kept the identities of the names that stayed, and
-    /// the decodes of a file saved over under its own name were dropped as another file's until
-    /// F5.
+    /// The list's rows, whose parts brought the new names of the folders read `again`, with the
+    /// identities found given to the names that stayed. A name of those folders that the listing
+    /// did not find leaves, unless it lies in a part `left_out`: the parts leave the images of a
+    /// folder that a link of its name took the place of. A file written since goes to its new
+    /// place. What it returns is the whole list of the tree as it is now, so these reads end as a
+    /// whole listing does.
     fn rows_with_folders_read_again(
         &self,
         again: FoldersReadAgain,
@@ -2064,11 +1867,9 @@ impl crate::App {
         Some(rows)
     }
 
-    /// Tells that the folder could not be read, `unread`, and keeps the list shown. No folder
-    /// is watched until F5 or opening it again lists it, because the time of a folder that
-    /// cannot be read tells nothing that can be read. Before, it stayed watched, and on cifs,
-    /// where a folder without access answers a new time at each look, it was read and told
-    /// again every few seconds (#382).
+    /// Tells it, and keeps the list shown. No folder is watched until F5 or opening it again lists
+    /// it: on cifs a folder without access answers a new time at each look, and it would be read
+    /// and told again every few seconds (#382).
     fn listing_failed(&mut self, unread: Unread) {
         self.folder.could_not_be_read = true;
         let (path, e) = unread;
@@ -2078,14 +1879,10 @@ impl crate::App {
         self.folder.stop_watching();
     }
 
-    /// Adds to a listing's `files` the files of the list shown that lie in a part `left_out`
-    /// of the listing: in a folder left out, or an entry of a collection left out. Each one
-    /// keeps its identity, so an action on it still checks that it is the file listed, and what
-    /// it is sorted by in the list shown. Each goes into its place by its own key and name, or,
-    /// in a collection's own order, after the file it followed (`Rows::with_kept_rows`), so the
-    /// rows are in the order they claim for the parts of the next listing. Returns `rows` as
-    /// they are when the list shows none of them, or holds only a collection's entries that no
-    /// listing has checked yet.
+    /// Adds to a listing's `rows` the files shown that lie in a part `left_out`. Each keeps its
+    /// identity, so an action on it still checks that it is the file listed, and what it is sorted
+    /// by. It goes into its place by its own key and name, or, in a collection's own order, after
+    /// the file it followed.
     fn with_shown_files_of_parts(&self, rows: Rows, left_out: &[Unread]) -> Rows {
         if left_out.is_empty() || self.list.has_unchecked_entries() {
             return rows;
@@ -2096,8 +1893,8 @@ impl crate::App {
                 Some(part.as_os_str().as_encoded_bytes())
             })
             .collect();
-        // Each name is looked up whole, and up to each "/" in it, as a hash lookup each. That
-        // is a few lookups per file once per listing that left a part out, and no system call.
+        // Each name is looked up whole, and up to each "/" in it: a few hash lookups per file, once
+        // per listing that left a part out.
         let is_in_a_part = |name: &OsString| {
             let name = name.as_encoded_bytes();
             let slashes = (name.iter().enumerate()).filter(|(_, b)| **b == b'/');
@@ -2107,8 +1904,8 @@ impl crate::App {
         let place: HashMap<&OsString, usize> = (rows.files().iter().enumerate())
             .map(|(i, f)| (f, i))
             .collect();
-        // The places of the files kept in the list shown, and for each the number of the
-        // listing's files before it, which places it only in a collection's own order.
+        // The places of the files kept, and for each the number of the listing's files before it,
+        // which places it only in a collection's own order.
         let (mut kept, mut listed_before) = (HashSet::new(), Vec::new());
         let mut before = 0;
         for (i, name) in self.list.files().iter().enumerate() {
@@ -2125,9 +1922,8 @@ impl crate::App {
         rows.with_kept_rows(kept, &listed_before)
     }
 
-    /// Tells the parts `left_out` of a listing that could not be read, each the first time it
-    /// is left out since the place was opened or F5 read it again, so a folder watched does not
-    /// tell a locked subfolder at every change.
+    /// Each the first time it is left out since the place was opened or F5 read it again, so a
+    /// folder watched does not tell a locked subfolder at every change.
     fn tell_left_out(&mut self, left_out: Vec<Unread>) {
         let told = &mut self.folder.told_left_out;
         let new: Vec<Unread> = (left_out.into_iter())
@@ -2145,9 +1941,8 @@ impl crate::App {
         self.notice.give_error(Failure::because(heading, cause));
     }
 
-    /// Takes the images of the folder read in the background as the list, as `take_listing`
-    /// does, from a listing that read no folder whole and looked at no file, as the tests give
-    /// them, in the order of the settings, an order by the names.
+    /// As `take_listing`, from a listing that read no folder whole and looked at no file, as the
+    /// tests give them.
     #[cfg(test)]
     pub(crate) fn take_listed_files(
         &mut self,
@@ -2162,12 +1957,10 @@ impl crate::App {
         self.take_listing(ctx, rows, whole, (&ReadWhole::default(), None));
     }
 
-    /// Shows `rows`, the saved list of the folder just opened (`saved_list`), until its
-    /// listing's own list comes and takes its place by name (`take_listing`). The rows are
-    /// entries that no listing has checked, so every file operation waits for that list
-    /// (`is_list_checked`), and so do the thumbnails, the EXIF index and the Pan view's days.
-    /// Glimt goes to the first image by itself, as for a tree's first part. Nothing is shown when
-    /// the list holds files already.
+    /// Shows the saved list of the folder just opened until its listing's own list takes its place
+    /// by name. The rows are entries that no listing has checked, so every file operation waits for
+    /// that list (`is_list_checked`), and so do the thumbnails, the EXIF index and the Pan view's
+    /// days. Nothing is shown when the list holds files already.
     pub(crate) fn take_saved_list(&mut self, ctx: &egui::Context, rows: Rows) {
         if !self.list.files().is_empty() {
             return;
@@ -2178,15 +1971,11 @@ impl crate::App {
         self.folder.first_part_shown = first;
     }
 
-    /// Takes the images of the folder read in the background as the list: all of them when
-    /// `whole`, and otherwise a part of a tree, the images new to the list, which go into it in
-    /// its order and leave out the names that the folders it `read` whole no longer hold. In an
-    /// order that looks at the files, each row comes with what it is sorted by, and a part goes
-    /// in by them, among the keys of the list's rows, with no look at a file. The first part of a
-    /// listing that began while the list was in another order brings the list's rows put in
-    /// the listing's order (`list_sorted_anew`), which the list takes first. The shown image and
-    /// the selection stay. The list keeps the order the listing gives it, also while a
-    /// slideshow runs, which keeps its own state by the names (`Slideshow`).
+    /// Takes the images read in the background as the list: all of them when `whole`, and otherwise
+    /// a part of a tree, the images new to the list, which leave out the names that the folders it
+    /// `read` whole no longer hold. A part goes in by the keys the rows carry, with no look at a
+    /// file. The first part of a listing that began in another order brings the list's rows put in
+    /// the listing's order (`list_sorted_anew`), which the list takes first.
     fn take_listing(
         &mut self,
         ctx: &egui::Context,
@@ -2194,18 +1983,16 @@ impl crate::App {
         whole: bool,
         (read, list_sorted_anew): (&ReadWhole, Option<Rows>),
     ) {
-        // A whole list gives every row of the list the identity the listing found, also the
-        // file given at open that was shown before it.
+        // Also to the file given at open that was shown before it.
         if whole {
             self.list.note_listed_whole();
         }
         let shown_before = self.list.shown();
-        // Where the names of the list went, for a part merged into it, which carries what is
-        // held by place through it with no look at a name.
+        // For a part merged into the list, which carries what is held by place with no look at a
+        // name.
         let mut moved = None;
-        // A part goes into the list in the list's order, so that the tree's images are shown
-        // while the tree is read, which on a share can take minutes (#256), and the whole list
-        // is taken as it came, in the listing's order.
+        // The tree's images are shown while the tree is read, which on a share can take minutes
+        // (#256).
         let mut rows = match whole {
             true => rows,
             false => match self.merged_with_part(rows, read, list_sorted_anew) {
@@ -2213,9 +2000,8 @@ impl crate::App {
                     moved = places;
                     rows
                 }
-                // A part that cannot go into the list in the list's order waits for another
-                // listing, which puts the list in the listing's order first. Before, such a part
-                // was left out in silence, and so was every later part of the walk.
+                // Another listing puts the list in the listing's order first. Left out in silence,
+                // so would every later part of the walk be.
                 None => return self.folder.relist_later(),
             },
         };
@@ -2225,10 +2011,9 @@ impl crate::App {
         if rows.len() != listed {
             moved = None;
         }
-        // The sizes and dates of the rows go from one part of the tree to the next, and to the
-        // whole list after it, as the files are the same ones, read by the same walk. Before,
-        // each part read them again, and an answer still on its way was dropped and asked
-        // again, which on a slow share kept the list busy until the tree was read.
+        // The same walk read the parts and the whole list after them, so the sizes and dates go
+        // from one to the next. Read again at each part, they would keep a slow share busy until
+        // the tree was read.
         let after_a_part = std::mem::replace(&mut self.folder.list_is_a_part, !whole);
         // Another program may have given the files other stars, in sidecars the list does not show.
         #[cfg(feature = "marks")]
@@ -2236,33 +2021,28 @@ impl crate::App {
             self.marks.held_by_files().forget_all();
             self.read_stars_of_search_again(ctx);
         }
-        // When nothing changed (most refreshes, after Glimt's own writes beside the files), the
-        // list, the selection and the search stay as they are, and the list takes the rows'
-        // order. A name that another file has taken since is a change, as what was read of the
-        // file it held is that file's.
+        // When nothing changed (most refreshes), the list, the selection and the search stay. A
+        // name that another file has taken since is a change.
         if !self.folder.sort_collection {
             match self.list.take_order_of(rows) {
                 Ok(()) => {
-                    // A file may have been saved over under its own name (an editor writes and
-                    // renames), so its size and date are read again, for the rows on screen
-                    // only. A tree's whole list that is its last part keeps them, as the same
-                    // walk read them.
+                    // A file may have been saved over under its own name, so its size and date are
+                    // read again, but not after a part, which the same walk read.
                     if !after_a_part {
                         self.list.forget_sizes_and_dates();
                     }
-                    // A rename keeps the list as it is but forgot the file's decoded image,
-                    // which is asked for again here.
+                    // A rename keeps the list as it is but forgot the file's decoded image.
                     self.refill_preload();
                     return;
                 }
                 Err(other) => rows = other,
             }
         }
-        // Glimt went to an image by itself, the first of a tree's first images. The whole list
-        // starts at its first image instead, unless the user chose another one meanwhile.
+        // Glimt went to the first of a tree's first images by itself. The whole list starts at its
+        // own first image, unless the user chose another meanwhile.
         let mut shown = self.list.files().get(self.list.shown()).cloned();
         let plays = self.slideshow.is_running();
-        // When that first image is the whole list's first too, it stays shown as it is.
+        // When that is the same image, it stays as it is.
         if whole
             && shown.is_some()
             && std::mem::take(&mut self.folder.first_part_shown) == shown
@@ -2270,15 +2050,14 @@ impl crate::App {
         {
             shown = rows.files().first().cloned();
         }
-        // An image shown in a slideshow that is gone gives its place to the next one of the
-        // list that stays, and not to the first image.
+        // In a slideshow, an image that is gone gives its place to the next one that stays, not to
+        // the first.
         if plays {
             shown = shown.map(|name| self.next_name_that_stays(name, shown_before, &rows));
         }
         let first = self.list.files().is_empty() && !whole;
         let read = after_a_part.then(|| self.list.take_sizes_and_dates());
-        // A refresh keeps the selection, so Delete or Move after it still acts on what was
-        // picked. The selected files that the search hides stay selected too.
+        // The selected files that the search hides stay selected too.
         let carry = match &moved {
             Some(moved) => Carry::Moved(moved),
             None => Carry::ByName,
@@ -2295,13 +2074,10 @@ impl crate::App {
         }
     }
 
-    /// Returns the list with the part `rows` of a tree merged into it, in the list's order, and
-    /// where the list's rows went when they stayed in their order. The first part of a listing
-    /// that began while the list was in another order than the listing's brings the list's rows
-    /// as the listing began, put in the listing's order (`list_sorted_anew`). Those of them that
-    /// the list still holds then take the list's place, and the part goes into them. Returns
-    /// `None` when the part is in another order than the list, or when the list holds a name
-    /// that the rows put in order lack.
+    /// The list with the part merged into it, and where the list's rows went when they stayed in
+    /// their order. Rows put in the listing's order (`list_sorted_anew`) take the list's place
+    /// first, without the names the list no longer holds. `None` when the part is in another order
+    /// than the list, or when the list holds a name that those rows lack.
     fn merged_with_part(
         &self,
         rows: Rows,
@@ -2312,8 +2088,8 @@ impl crate::App {
             let (merged, places) = self.list.rows().merged(rows, read).ok()?;
             return Some((merged, Some(places)));
         };
-        // The list changed since the listing began (a delete or a move took a name out), so
-        // the rows put in order keep only the names that it still holds.
+        // The list changed since the listing began, so the rows keep only the names that it still
+        // holds.
         if self.list.version() != self.folder.listing_version {
             let holds: HashSet<&OsString> = self.list.files().iter().collect();
             anew.retain(|name| holds.contains(name));
@@ -2324,10 +2100,8 @@ impl crate::App {
         Some((anew.merged_into(rows, read).ok()?, None))
     }
 
-    /// Returns `shown`, the name of the image shown at place `at`, when `rows`, the list merged
-    /// from a listing, still holds it. Returns otherwise the first name after it in the list
-    /// shown that `rows` holds, or the last one before it, or `shown` when `rows` holds none of
-    /// them. The names are looked up in a set only when the shown one is gone.
+    /// `shown`, or when `rows` lacks it, the first name after it in the list that `rows` holds, or
+    /// the last one before it, or `shown` when there is none.
     fn next_name_that_stays(&self, shown: OsString, at: usize, rows: &Rows) -> OsString {
         if rows.files().contains(&shown) {
             return shown;
@@ -2344,13 +2118,10 @@ impl crate::App {
         following.or_else(preceding).cloned().unwrap_or(shown)
     }
 
-    /// Gives files in the list new names, for a file moved or renamed. A file whose new name
-    /// keeps its place in the list's order keeps its place. Otherwise the list is put in its
-    /// order again by the rows' own comparison (`Rows::rename`), with no look at a file, and the
-    /// image shown, the selection and what else is held by place follow the files by name. The
-    /// list's version goes up and the search runs again, so the matches follow the new names.
-    /// The listing that follows finds the same names and would change nothing. A renamed file's
-    /// decode on the way is asked for again under its new name.
+    /// Gives files in the list new names. A file whose new name keeps its place in the order stays
+    /// there. Otherwise the list is put in its order again by the rows' own comparison, with no
+    /// look at a file, and what is held by place follows the files. A renamed file's decode on the
+    /// way is asked for again.
     pub(crate) fn rename_in_list(&mut self, ctx: &egui::Context, names: Vec<(usize, OsString)>) {
         if names.is_empty() {
             return;
@@ -2363,8 +2134,8 @@ impl crate::App {
         self.slideshow.follow_renames(&renames);
         if let Some(rows) = in_order {
             let shown = self.list.files().get(self.list.shown()).cloned();
-            // The list is still the one listed, in its sort order, so a listing that follows
-            // may keep that order as before.
+            // The list is still the one listed, in its sort order, so a listing that follows may
+            // keep that order.
             let listed_as = self.folder.listed_as.take();
             self.replace_list(ctx, rows, shown, Carry::ByName);
             self.folder.listed_as = listed_as;
@@ -2375,10 +2146,8 @@ impl crate::App {
         self.refill_preload();
     }
 
-    /// Returns the place of `file` in the list when its folder, `dir` by its real path, is the
-    /// folder shown, and the list is that folder's as it is listed now: not a collection or
-    /// several folders, read whole, with subfolders as this session says. Returns `None`
-    /// otherwise.
+    /// The place of `file` when `dir`, by its real path, is the folder shown, and the list is that
+    /// folder's, read whole, as it is listed now.
     fn listed_here(&self, dir: &Path, file: &Path) -> Option<usize> {
         let folder = &self.folder;
         let as_listed = folder.collection.is_none()
@@ -2392,13 +2161,10 @@ impl crate::App {
         self.list.files().iter().position(|f| f == name)
     }
 
-    /// Replaces the file list with the same files, read again or put in another order, and goes
-    /// to `shown` (otherwise the first image). Textures are kept for the files they were made
-    /// from, at their new places, by name and identity, and so are the decodes still being made
-    /// and the selection (`List::replacing`). All other state based on places is reset. When the
-    /// same file is still shown (a refresh, or the list put in another order), it keeps its
-    /// zoom, turn and place. A name that another file has taken since (another window's Rename
-    /// Many swapped two names) keeps nothing of the file it held.
+    /// Replaces the file list with the same files, read again or put in another order, and goes to
+    /// `shown` (otherwise the first image). What was made from a file follows it by name and
+    /// identity. When the same file is still shown, it keeps its zoom, turn and place. A name that
+    /// another file has taken since keeps nothing of the file it held.
     pub(in crate::model) fn replace_files(
         &mut self,
         ctx: &egui::Context,
@@ -2408,10 +2174,7 @@ impl crate::App {
         self.replace_list(ctx, Rows::unsorted(files), shown, Carry::ByName);
     }
 
-    /// Replaces the file list with `rows` as `replace_files` does, carrying what is held by
-    /// place as `carry` says: by name, through where a part of a tree moved the names
-    /// (`Rows::merged`) with no look at a name, or without the selection for a folder or
-    /// collection opened.
+    /// As `replace_files`, carrying what is held by place as `carry` says.
     fn replace_list(
         &mut self,
         ctx: &egui::Context,
@@ -2424,9 +2187,8 @@ impl crate::App {
         self.folder.listed_as = None;
         let (old_shown, later_page) = (self.list.shown(), self.viewing.page() > 0);
         let shown_stays = shown.is_some() && self.list.files().get(old_shown) == shown.as_ref();
-        // The file counts as found when it is shown now and is in the new list too. It does not
-        // when another program removed or renamed it, because its turn not saved would
-        // otherwise go to the image shown in its place.
+        // The file must be shown now and be in the new list. When another program removed or
+        // renamed it, its turn not saved would otherwise go to the image shown in its place.
         let new = rows.files();
         let found = match shown_stays {
             true => self.list.places_by_name_in(&rows, &[old_shown], &carry)[0],
@@ -2435,21 +2197,18 @@ impl crate::App {
         let still = shown_stays
             && found
                 .is_some_and(|k| !is_another_file(rows.identity(k), self.list.identity(old_shown)));
-        // The decodes still being made are kept, as the decoded images below, so no file is
-        // decoded twice while the parts of a tree come in. The shown file's decodes of a later
-        // page are not kept, because the file is shown again from its first page.
+        // No file is decoded twice while the parts of a tree come in. The shown file's decodes of a
+        // later page are not kept, because it is shown again from its first page.
         let mut decodes: Vec<_> = (self.list.take_decodes().into_iter())
             .filter(|((i, _), _)| !later_page || *i != old_shown)
             .collect();
         if !still {
             self.leave_image(ctx);
         }
-        // The decoded images are kept too, so the neighbours read ahead stay, after a refresh as
-        // after a delete.
+        // The neighbours read ahead stay.
         let loaded_images: Vec<(usize, LoadedImage)> =
             self.list.take_loaded_images().into_iter().collect();
-        // A name that another file has taken since keeps nothing that was read of the file it
-        // held: its thumbnail, size and date, its part of the exif: index and its Pan view date.
+        // A name that another file has taken since keeps nothing that was read of the file it held.
         let taken = match carry {
             Carry::Moved(_) => Vec::new(),
             Carry::ByName | Carry::Opened => self.list.names_another_file_took(&rows),
@@ -2459,18 +2218,15 @@ impl crate::App {
             let old = self.list.files();
             decodes.retain(|((i, _), _)| old.get(*i).is_none_or(|name| !taken.contains(name)));
         }
-        // Where each of them goes in the new list, in this order: the decodes and the decoded
-        // images.
+        // The places in the new list of the decodes and then the decoded images.
         let old_places: Vec<usize> = (decodes.iter().map(|((i, _), _)| *i))
             .chain(loaded_images.iter().map(|(i, _)| *i))
             .collect();
         let new_places = self.list.places_by_name_in(&rows, &old_places, &carry);
         let mut new_places = new_places.into_iter();
-        // A new List means every place held in the old one goes with it, whatever field holds
-        // it. Only what is carried over comes back: the selection, the panes and the image a
-        // slideshow of one pane at a time showed last go to their files' new places there. The
-        // shown file is set there before anything refills the list, because with Compare on a
-        // `refill_preload` at place 0 would drop the decode of the image shown.
+        // A new List means every place held in the old one goes with it, and only what is carried
+        // over comes back. The shown file is set there before anything refills the list, because
+        // with Compare on a `refill_preload` at place 0 would drop the decode of the image shown.
         let shown = found.unwrap_or(0);
         self.list = List::replacing(&self.list, rows, shown, carry);
         if !taken.is_empty() {
@@ -2493,12 +2249,11 @@ impl crate::App {
                 self.list.ask_decode((i, full), job);
             }
         }
-        // The search runs first, after the decoded images are carried over, because with Compare on
-        // the selection refills, and the compared image and the neighbours are counted among the
-        // matches, not in the whole folder.
+        // First, because with Compare on the selection refills, and the compared image and the
+        // neighbours are counted among the matches, not in the whole folder.
         self.update_search(ctx);
         self.selection_changed(ctx);
-        // The slideshow finds its images again in the new list, before they are read ahead.
+        // Before its images are read ahead.
         self.follow_list_in_slideshow();
         if still {
             self.refill_preload();
@@ -2512,22 +2267,18 @@ impl crate::App {
         self.notice.put_back(notice);
     }
 
-    /// Takes the files at the sorted places `removed` out of the list in one pass, and moves
-    /// what the others hold by place with them (`List::remove`). Neighbours' textures are kept,
-    /// so the next image shows without decoding again, and so is the rest of the selection.
+    /// Takes the files at the sorted places `removed` out of the list, and moves what the others
+    /// hold by place with them (`List::remove`).
     pub(crate) fn remove_indices(&mut self, ctx: &egui::Context, removed: &[usize]) {
         let gone = removed.binary_search(&self.list.shown()).is_ok();
         if gone {
-            // The shown image is gone, and all that belonged to it.
             self.viewing = Viewing::default();
         }
         let version = self.list.version();
-        // The list shows the next remaining file after the shown one, or the last, before
-        // anything reads it, because with Compare on `refill_preload` at the old place would drop
-        // the decode of the image shown.
+        // Before anything reads the list, because with Compare on `refill_preload` at the old place
+        // would drop the decode of the image shown.
         self.list.remove(removed);
-        // The search runs first, because with Compare on the selection refills, and the compared
-        // image and the neighbours are counted among the matches, not in the whole folder.
+        // First, as in `replace_list`.
         self.update_search(ctx);
         self.selection_changed(ctx);
         self.follow_list_in_slideshow();
@@ -2537,19 +2288,17 @@ impl crate::App {
         if gone && !self.list.files().is_empty() {
             self.show_file_anew(ctx, self.list.shown());
         } else {
-            // The shown image stays, so it keeps its zoom, turn and page, as in replace_files.
+            // The shown image stays, so it keeps its zoom, turn and page.
             self.refill_preload();
             self.update_window_title(ctx);
         }
     }
 
-    /// Sums the folder's size once more in the background when that is owed and due
-    /// (`FolderSize::is_sum_due`). Of several folders or a collection, the files of the list are
-    /// summed. The sum waits for a listing that runs, whose end draws a frame: a
-    /// file written after the sum passed its folder and before the listing read it is in the list
-    /// and is told by no watcher, so a sum beside the listing could miss it for good. Listings for
-    /// changes rest after each other, which leaves the sum room to start. It waits too while a
-    /// delete, a move or a rename takes files out of the folder, whose end also draws a frame.
+    /// Sums the folder's size once more when that is owed and due (`FolderSize::is_sum_due`). It
+    /// waits for a listing that runs: a file written after the sum passed its folder and before the
+    /// listing read it is told by no watcher, so a sum beside the listing could miss it for good.
+    /// It waits too while a delete, a move or a rename takes files out of the folder. Both end with
+    /// a frame.
     pub(crate) fn sum_folder_when_owed(&mut self, ctx: &egui::Context) {
         if !self.status_bar.folder_size().is_sum_due(ctx)
             || self.folder.listing_rx.is_some()
@@ -2576,8 +2325,8 @@ impl crate::App {
 
     pub(crate) fn receive_sizes(&mut self) {
         // Asked before the sums are taken, as a sum of a small folder may begin and end between two
-        // frames. The bytes of a delete are subtracted at its start, so a sum that ran beside it
-        // is not right.
+        // frames. The bytes of a delete are subtracted at its start, so a sum that ran beside it is
+        // not right.
         if self.status_bar.folder_size().is_summed() && self.a_job_may_change_the_size() {
             self.status_bar.folder_size().owe_a_sum();
         }
@@ -2587,9 +2336,8 @@ impl crate::App {
         self.list.set_match_size(size);
     }
 
-    /// Go → Back and Forward. They go to the folder opened before or after this one. The
-    /// history changes once the place is looked up (`step_history`), so Back pressed twice
-    /// before the answer goes back one step, and a place opened meanwhile leaves it as it is.
+    /// The history changes once the place is looked up (`step_history`), so Back pressed twice
+    /// before the answer goes back one step.
     pub(crate) fn back_or_forward(&mut self, ctx: &egui::Context, action: Action) {
         let (from, history) = if action == Action::Back {
             (&self.folder.back, HistoryStep::Back)
@@ -2607,24 +2355,18 @@ impl crate::App {
         }
     }
 
-    /// View → Show Hidden Files. The list and the tree are read again, scrolled back to the open
-    /// folder. Turned off, the hidden images leave the list at once.
+    /// Turned off, the hidden images leave the list at once.
     pub(crate) fn toggle_hidden_files(&mut self, ctx: &egui::Context) {
         self.config.show_hidden = !self.config.show_hidden;
         self.config.save();
-        // Read again, and scrolled back to the open folder.
         self.tree.read_again_and_reopen();
         self.leave_out_names_not_shown(ctx);
         self.start_listing(ctx);
     }
 
-    /// Takes out of the list at once, by their names, the images that the types shown no
-    /// longer list: those of a type that the Types menu leaves out, and while hidden files are
-    /// not shown, a hidden image, and in a folder's list one in a hidden folder below it. The
-    /// listing that follows brings back those that the walk of a tree reaches through a link,
-    /// as their names are new to it then. Before, they stayed until the whole list came, which
-    /// for a tree on a share was minutes, and a slideshow went on showing the images just
-    /// hidden. It is one pass over the names and no look at a file.
+    /// Takes out of the list at once the images that the types shown no longer list, as the whole
+    /// list of a tree on a share takes minutes. It goes by the names alone, so the listing that
+    /// follows brings back those that the walk reaches through a link.
     pub(crate) fn leave_out_names_not_shown(&mut self, ctx: &egui::Context) {
         let types = self.shown_types();
         // The names of several folders and of a collection start at "/", where a hidden folder
@@ -2636,8 +2378,8 @@ impl crate::App {
                 .into_iter()
                 .any(|step| step.as_os_str().as_encoded_bytes().starts_with(b"."))
         };
-        // The type by the name's ending alone: a RAW, a video, or else an image, also of an
-        // added format, which is not looked up here, as that reads the formats' files.
+        // By the name's ending alone. An added format counts as an image, as looking it up reads
+        // the formats' files.
         let listed_type = |name: &Path| {
             let raw = listing::has_ext(name, crate::images::raw::EXTS);
             let video = crate::files::external::is_video(name);
@@ -2657,28 +2399,23 @@ impl crate::App {
         }
     }
 
-    /// F5. The folder is read and sorted anew (also in an EXIF date order whose names stayed),
-    /// and the shown image, the thumbnails and the size of a file edited elsewhere are made
-    /// again.
+    /// F5. Also the image shown, the thumbnails and the sizes are made again.
     pub(crate) fn refresh(&mut self, ctx: &egui::Context) {
-        // It was asked for, so the list is sorted anew, also in an EXIF date order whose names
-        // stayed.
+        // The list is sorted anew, also in an EXIF date order whose names stayed.
         self.folder.listed_as = None;
         // A part that still cannot be read is told again.
         self.folder.told_left_out.clear();
         self.tree.read_again();
 
         self.list.forget_loaded_images();
-        // The image is decoded again now, because a folder read again unchanged keeps its list
-        // as it is and asks for nothing. The thumbnails and the size of a file edited elsewhere
-        // are made again too.
+        // A folder read again unchanged keeps its list and asks for no decode.
         self.refill_preload();
         self.thumbs_changed();
         self.list.forget_sizes_and_dates();
-        // So are the stars that the files hold, which another program may have set.
+        // Another program may have set the stars that the files hold.
         #[cfg(feature = "marks")]
         self.marks.held_by_files().forget_all();
-        // The Pan view reads every date again too, as a file edited elsewhere may have a new one.
+        // A file edited elsewhere may have a new date.
         if let Some(pan) = &mut self.pan_view {
             pan.forget_dates();
         }
@@ -2686,21 +2423,20 @@ impl crate::App {
     }
 }
 
-/// Looks up on disk what `paths` are, for `open`: a collection, a folder, a file in its folder,
-/// or several folders. It runs in a thread of its own, because each look-up waits for the disk,
-/// which on a share that stopped answering is for ever.
+/// Looks up on disk what `paths` are, in a thread of its own, because on a share that stopped
+/// answering that is for ever.
 fn look_up(paths: &[PathBuf]) -> Found {
     let mut folders: Vec<PathBuf> = Vec::new();
     let mut first_there = None;
     for p in paths.iter().filter(|_| paths.len() > 1) {
-        // A path that is not there is left out. Taken for a file, it stood for its parent
-        // folder, whose images the user never asked for.
+        // Taken for a file, a path that is not there would stand for its parent folder, whose
+        // images the user never asked for.
         let Some(is_dir) = is_dir_if_there(p) else {
             continue;
         };
         first_there.get_or_insert(p);
-        // Each folder by its real path, as one folder opened alone, so the list names a file as
-        // it does then: marks and stars are kept by that name. A file stands for its folder.
+        // By its real path, as one folder opened alone, because marks and stars are kept by that
+        // name. A file stands for its folder.
         let dir = match is_dir {
             true => listing::real_dir(p),
             false => {
@@ -2715,16 +2451,14 @@ fn look_up(paths: &[PathBuf]) -> Found {
     if folders.len() > 1 {
         return Found::Folders(folders);
     }
-    // One folder (several of its files, from a file manager) opens at the first file that is
-    // there.
+    // One folder (several of its files, from a file manager) opens at the first file that is there.
     let path = first_there.or(paths.first()).cloned().unwrap_or_default();
     if collections::is_collection(&path) {
-        // The path is absolute from here on, because it is kept in Open Recent and as the last
-        // folder. A relative name was another file, or none, for a window started elsewhere.
+        // Absolute, because it is kept in Open Recent and as the last folder, which a window
+        // started elsewhere reads.
         let file = std::path::absolute(&path).unwrap_or(path);
-        // Each entry is named by its real path from the start, as the listing names it. Named as
-        // written until then, an entry through a link was another name to the listing: the
-        // image gone to and the selection were lost, and the view went back to the first image.
+        // By its real path, as the listing names it, so that the image gone to and the selection
+        // are found again.
         let entries = collections::load(&file).map(|paths| {
             let real: Vec<PathBuf> = (collections::by_real_path(&paths).into_iter())
                 .map(|(p, _)| p)
@@ -2747,8 +2481,8 @@ fn look_up(paths: &[PathBuf]) -> Found {
             Some(path),
         ),
     };
-    // The real path once here, so ⬆ .. and "remember folder" need no system calls later, and
-    // marks, stars and `--remote select` find the files whichever way the folder was named.
+    // The real path once here, so ⬆ .. and "remember folder" need no system calls later, and marks,
+    // stars and `--remote select` find the files whichever way the folder was named.
     Found::Folder {
         dir: listing::real_dir(&dir),
         file_type: file.as_deref().map_or(Types::NONE, Types::of),
@@ -2757,10 +2491,9 @@ fn look_up(paths: &[PathBuf]) -> Found {
     }
 }
 
-/// Changes the recent file, which every window reads when it starts, in the writer thread:
-/// `change` gets its paths as they are now and gives back the new ones. This works as for
-/// every file the windows share. Two windows that change it at once keep both changes, and a
-/// file that cannot be read is not written over.
+/// `change` gets the recent file's paths as they are now, in the writer thread, and gives back the
+/// new ones. Two windows that change it at once keep both changes, and a file that cannot be read
+/// is not written over.
 fn edit_recent(change: impl FnOnce(Vec<PathBuf>) -> Vec<PathBuf> + Send + 'static) {
     crate::files::file_io::write_later(move || {
         let Some(file) = config::recent_path() else {
@@ -2777,10 +2510,9 @@ fn edit_recent(change: impl FnOnce(Vec<PathBuf>) -> Vec<PathBuf> + Send + 'stati
     });
 }
 
-/// Returns whether `path` is a folder, through a link, and `None` when it is surely not there.
-/// A path that could not be looked at (a share that dropped for a moment) counts as a folder
-/// that is there. Opened, its failure to be read is told. Counted as gone, it was taken out of
-/// Open Recent, and taken for a file, its parent folder was opened in its place.
+/// Whether `path` is a folder, through a link, and `None` only when it is surely not there. A path
+/// that could not be looked at (a share that dropped for a moment) counts as a folder, whose
+/// failure to be read is told when it opens.
 pub(super) fn is_dir_if_there(path: &Path) -> Option<bool> {
     match look_through(path) {
         Look::There(meta, _) => Some(meta.is_dir()),
@@ -2789,12 +2521,11 @@ pub(super) fn is_dir_if_there(path: &Path) -> Option<bool> {
     }
 }
 
-/// Returns the size of the file at `path`, through a link, or `None` when it cannot be read.
+/// Through a link.
 pub(super) fn file_size(path: &Path) -> Option<u64> {
     Some(look_through(path).metadata().ok()?.len())
 }
 
-/// Returns the modification time of `path`, or `None` when it cannot be read.
 pub(super) fn modified(path: &Path) -> Option<std::time::SystemTime> {
     look_through(path)
         .metadata()
@@ -2802,22 +2533,19 @@ pub(super) fn modified(path: &Path) -> Option<std::time::SystemTime> {
         .ok()
 }
 
-/// Returns the places in the watched list to look at in a second: the `open` folders first in
-/// it, and `SUBFOLDERS_A_SECOND` of the subfolders after them, from the `next`th on and round
-/// to the first again.
+/// The places in the watched list to look at in a second: the `open` folders first in it, and
+/// `SUBFOLDERS_A_SECOND` after them, from the `next`th on and round.
 fn folders_this_second(open: usize, all: usize, next: usize) -> impl Iterator<Item = usize> {
     let subfolders = all - open;
     let turn = subfolders.min(SUBFOLDERS_A_SECOND);
     (0..open).chain((0..turn).map(move |k| open + (next + k) % subfolders))
 }
 
-/// Looks at the folders of `read` that the watcher looks at in a second, from the `next`th
-/// subfolder on, after the `open` folders first in it (`folders_this_second`), each with `look`
-/// and through `gate` while `is_wanted` says the watcher still runs, and keeps the times it
-/// found. `look` gives a folder's time and how long the look took. On a share it looks at the
-/// subfolders only while the looks of this second have taken less than `SHARE_LOOKS_A_SECOND`,
-/// the time waited at the gate not counted. Returns the folders whose times changed, and how
-/// many subfolders it looked at.
+/// Looks at the folders of this second (`folders_this_second`), each through `gate` while
+/// `is_wanted`, and keeps the times found. `look` gives a folder's time and how long the look took.
+/// On a share the subfolders are looked at only while their looks have taken less than
+/// `SHARE_LOOKS_A_SECOND`, the wait at the gate not counted. Returns the folders whose times
+/// changed, and how many subfolders it looked at.
 fn look_this_second(
     read: &mut FoldersRead,
     (open, next): (usize, usize),
@@ -2838,9 +2566,8 @@ fn look_this_second(
             break;
         };
         let (now, took) = look(&read[i].0);
-        // Only the subfolders' looks count, as the open folders are looked at every second.
-        // Before, the open folders' looks took the subfolders' time, and on a share the watcher
-        // came round to a subfolder only every few seconds.
+        // Only the subfolders' looks count. The open folders are looked at every second, and slow
+        // ones would take all the subfolders' time.
         if i >= open {
             spent += took;
         }
@@ -2852,10 +2579,9 @@ fn look_this_second(
     (changed, looked)
 }
 
-/// Reads the folder `dir`, with its tree when `recursive`, once more and sends the sizes of its
-/// images, summed from the directory entries in chunks, so the status bar fills in gradually
-/// without a copy of the whole list in memory. A tree is read a folder at a time, unsorted. On a
-/// share they are not summed, as that is a look at each file and the tree read again.
+/// Reads the folder once more and sends the sizes of its images in chunks, so the status bar fills
+/// in gradually without a copy of the whole list in memory. On a share they are not summed, as that
+/// is a look at each file and the tree read again.
 pub(super) fn send_folder_sizes(
     (dir, recursive): (&Path, bool),
     types: Types,
@@ -2875,13 +2601,13 @@ pub(super) fn send_folder_sizes(
         .flatten()
         .flatten()
         .filter(|e| listing::kind(e).0 && is_listed(&e.path(), types));
-    // Through a link, the size of the file it points to, as the list shows that.
+    // Through a link, as the list shows that.
     let sizes = images.filter_map(|e| file_size(&e.path()));
     send_sizes_unless_on_a_share(&places, false, sizes, size_tx, ctx);
 }
 
-/// Sends sizes as partial sums of 10,000 files, so the status bar fills in gradually. It stops
-/// when the receiver is gone. The closed channel tells the window that the sum is complete.
+/// Sends partial sums of 10,000 files. It stops when the receiver is gone, and the closed channel
+/// tells the window that the sum is complete.
 pub(crate) fn send_sizes(
     sizes: impl Iterator<Item = u64>,
     tx: mpsc::Sender<u64>,
@@ -2898,11 +2624,9 @@ pub(crate) fn send_sizes(
     ctx.request_repaint();
 }
 
-/// Sends the sizes that `sizes` looks up a file at a time, as `send_sizes` does, unless a folder
-/// of `places` is on a share, or with `with_subfolders` has one mounted below it
-/// (`listing::is_on_a_share`). Then it sends `NOT_COUNTED_ON_A_SHARE` alone and looks at no file,
-/// because each look is a round trip over the network, which a program the user started on the
-/// share, such as a video player, would wait behind.
+/// As `send_sizes`, unless a folder of `places` is on a share, or with `with_subfolders` has one
+/// mounted below it. Then it sends `NOT_COUNTED_ON_A_SHARE` and looks at no file, because a program
+/// the user started on the share, such as a video player, would wait behind each look.
 pub(crate) fn send_sizes_unless_on_a_share(
     places: &[PathBuf],
     with_subfolders: bool,
@@ -2916,11 +2640,8 @@ pub(crate) fn send_sizes_unless_on_a_share(
     }
 }
 
-/// Returns the sum of the sizes of `paths`, as `total_size` does, or `NOT_COUNTED_ON_A_SHARE`
-/// without a look at any file when a folder of `places` is on a share, or with
-/// `with_subfolders` has one mounted below it. Each look goes through the gate
-/// (`gate_for_sizes`), which waits for the images `awaited`, and is made only while
-/// `is_wanted` says that the sum is still waited for.
+/// The sum of the sizes of `paths`, or `NOT_COUNTED_ON_A_SHARE` as `send_sizes_unless_on_a_share`.
+/// Each look goes through the gate and is made only while `is_wanted`.
 pub(crate) fn total_size_unless_on_a_share(
     places: &[PathBuf],
     with_subfolders: bool,
@@ -2936,12 +2657,9 @@ pub(crate) fn total_size_unless_on_a_share(
         .sum()
 }
 
-/// Returns the gate for the looks at the sizes of the files of a list shown from `places`
-/// (`Folder::places`), which waits for the images `awaited`. A collection's list is under "/",
-/// so each of its files is asked about on its own, and one on a share waits at the gate.
-/// Elsewhere `places` were asked about, and a list on a share has no size summed. Before, the
-/// files of a collection on a share were looked at without the gate, before the slideshow's
-/// next image.
+/// The gate for the looks at the sizes of a list shown from `places`. A collection's list is under
+/// "/", so each of its files is asked about on its own, and one on a share waits for the images
+/// `awaited`. Elsewhere `places` were asked about, and a list on a share has no size summed.
 pub(crate) fn gate_for_sizes(
     places: &[PathBuf],
     awaited: &listing::ImagesAwaited,
@@ -2952,11 +2670,9 @@ pub(crate) fn gate_for_sizes(
     }
 }
 
-/// Returns the size of the file at `path`, looked at through `gate` while `is_wanted` says that
-/// the sum is still waited for. Returns `None` when it cannot be looked at, or is not wanted.
-/// Before, every size was looked at, also those of a sum that a new selection or search had
-/// replaced, and on a share each took the turn ahead of the thumbnails and the images read
-/// ahead.
+/// The size of the file at `path`, looked at through `gate`. `None` when it cannot be looked at, or
+/// is not wanted any more: on a share each look takes the turn ahead of the thumbnails and the
+/// images read ahead.
 pub(crate) fn size_through(
     gate: &mut listing::ReadsFirst,
     path: &Path,
@@ -2966,15 +2682,13 @@ pub(crate) fn size_through(
     file_size(path)
 }
 
-/// Returns whether a folder of `places` is on a share, or with `with_subfolders` has one mounted
-/// below it, where the status bar sums no sizes. A collection's list is under "/", so its files
-/// are summed, each through the gate (`gate_for_sizes`).
+/// A collection's list is under "/", so its files are summed, each through the gate
+/// (`gate_for_sizes`).
 fn is_any_on_a_share(places: &[PathBuf], with_subfolders: bool) -> bool {
     (places.iter()).any(|place| listing::is_on_a_share(place, with_subfolders))
 }
 
-/// Adds the partial sums from `send_sizes` that have arrived. `rx` becomes `None` when the sum
-/// is done.
+/// `rx` becomes `None` when the sum is done.
 pub(crate) fn add_sent_sizes(rx: &mut Receiving<u64>, total: &mut u64) {
     while let Took::Answer(sum) = rx.next() {
         // A sum not counted on a share stays as it is.
@@ -2982,10 +2696,9 @@ pub(crate) fn add_sent_sizes(rx: &mut Receiving<u64>, total: &mut u64) {
     }
 }
 
-/// Tells the status bar through `freed_tx` how many bytes a delete or a move of `paths` is about
-/// to free. It looks at no file when `places` are on a share, where no size is counted: each look
-/// would hold back the first file to go. The places are asked about here, in the job's thread,
-/// because a folder still being read has no total that says so yet.
+/// Tells the status bar how many bytes a delete or a move of `paths` is about to free. On a share
+/// it looks at no file, as each look would hold back the first file to go. The places are asked
+/// about here, because a folder still being read has no total that says so yet.
 pub(crate) fn send_bytes_to_free(
     freed_tx: &KeptAnswerSender<u64>,
     (places, with_subfolders): (&[PathBuf], bool),
@@ -2996,8 +2709,7 @@ pub(crate) fn send_bytes_to_free(
     }
 }
 
-/// The sum of the file sizes, with one stat for each file. Files that cannot be read are not
-/// counted.
+/// Files that cannot be read are not counted.
 fn total_size(paths: &[PathBuf]) -> u64 {
     paths
         .iter()
@@ -3005,9 +2717,9 @@ fn total_size(paths: &[PathBuf]) -> u64 {
         .map(|m| m.len())
         .sum()
 }
-/// Returns File → Open Recent's places as the recent file has them. When no list is kept, one
-/// from before goes too, also when the setting was changed in the file. It waits for the disk,
-/// so `main` calls it before the window opens.
+/// File → Open Recent's places. When no list is kept, one from before goes too, also when the
+/// setting was changed in the file. It waits for the disk, so `main` calls it before the window
+/// opens.
 pub(crate) fn read_recent(config: &Config) -> Vec<PathBuf> {
     match config::recent_path() {
         Some(file) if !config.keep_recent => {
@@ -3021,8 +2733,7 @@ pub(crate) fn read_recent(config: &Config) -> Vec<PathBuf> {
     }
 }
 
-/// Returns the Sort Manager's folders as their file has them. It waits for the disk, so `main`
-/// calls it before the window opens.
+/// It waits for the disk, so `main` calls it before the window opens.
 pub(crate) fn read_sort_folders() -> Vec<PathBuf> {
     // Parsed by `sort_folders_from`, which config's survives_broken_files feeds broken input.
     (sort_folders_path().and_then(|p| crate::images::decode::read_limited(p).ok()))
@@ -3033,10 +2744,8 @@ pub(crate) fn read_sort_folders() -> Vec<PathBuf> {
 mod tests {
     use crate::support::test_support::{app_on, contract_folder, run_background_until};
 
-    /// A listing that finds another file under a name the list showed (another window's Rename
-    /// Many swapped two names) reads that name's EXIF text again, and forgets what else was read
-    /// of the file it held. Before, the name kept the old photo's `exif:` entry, so a search
-    /// found the other photo, until another folder was opened.
+    /// Risk: after another window's Rename Many swapped two names, a name keeps the old photo's
+    /// `exif:` entry, and a search finds the other photo.
     #[test]
     fn a_name_another_file_took_is_read_again() {
         let dir = crate::support::test_support::temp_dir();
@@ -3063,10 +2772,8 @@ mod tests {
         assert!(!app.search.reads_exif_again("b.png"));
     }
 
-    /// A refresh selects again the files that were selected, but not a name that another file
-    /// has taken since. Before, it selected the name, and a Delete after it trashed the photo
-    /// that another window's Rename Many had given that name, which the user never picked.
-    /// The selected files that the search hides go the same way.
+    /// Risk: a refresh selects a name that another file has taken since, and a Delete trashes a
+    /// photo the user never picked.
     #[test]
     fn a_name_another_file_took_is_not_selected_again() {
         let dir = crate::support::test_support::temp_dir();
@@ -3101,11 +2808,8 @@ mod tests {
         assert_eq!(selected, ["b.png"]);
     }
 
-    /// The decodes still being made when the list is read again (a tree's next part, which moves
-    /// the files) go with their files to their new places, and are neither sent again nor
-    /// dropped. Before, only the shown file's went: each neighbour was asked for again at every
-    /// part, and its job before was decoded and thrown away, which on a slow share queued the
-    /// next image behind them all. Before that, the workers judged a job by its old place.
+    /// Risk: each part of a tree has the neighbours decoded again, which on a slow share queues the
+    /// next image behind them all.
     #[test]
     fn decodes_being_made_follow_their_files_to_a_new_list() {
         let dir = crate::support::test_support::temp_dir();
@@ -3146,8 +2850,6 @@ mod tests {
         assert!(run_background_until(&mut app, &ctx, decoded));
     }
 
-    /// A tree's whole list that is the same as its last part keeps the sizes and dates read for
-    /// the part, as the same walk read both. Before, the rows on screen read them again.
     #[test]
     fn a_whole_list_like_its_last_part_keeps_the_sizes_read() {
         let dir = crate::support::test_support::temp_dir();
@@ -3174,9 +2876,6 @@ mod tests {
         assert_eq!(app.list.sizes_and_dates(), &read);
     }
 
-    /// The folder shown last is looked up in the background at start, as any path, and when it
-    /// is gone the current folder opens instead. Before, the window's thread looked at it before
-    /// the window opened, which a share that stopped answering held for ever.
     #[test]
     fn a_last_folder_that_is_gone_opens_the_current_one() {
         let dir = contract_folder();
@@ -3193,9 +2892,7 @@ mod tests {
         assert_eq!(app.folder.dir(), dir.join("sub").canonicalize().unwrap());
     }
 
-    /// A collection open in this window follows a move that another window wrote into the
-    /// collection's file, because the window watches that file as it watches a folder. Before,
-    /// it kept the old names until it was opened again.
+    /// Risk: the window keeps the old names of files that another window moved.
     #[test]
     fn a_collection_follows_its_file_changed_by_another_window() {
         let dir = contract_folder();
@@ -3223,8 +2920,7 @@ mod tests {
         assert!(run_background_until(&mut app, &ctx, has_c));
     }
 
-    /// Folders shown together are watched, each of them, so an image added to one is listed.
-    /// A change in a folder that is not shown lists nothing. Before, no watcher ran for them.
+    /// A change in a folder that is not shown lists nothing.
     #[test]
     fn folders_shown_together_are_watched() {
         let dir = crate::support::test_support::temp_dir();
@@ -3253,10 +2949,7 @@ mod tests {
         assert_eq!(app.folder.last_listed(), listings_before);
     }
 
-    /// Files put in a folder join the list of folders shown together only in one of them, or
-    /// below one with Subfolders on, and never in a collection's "/". Before, files put in any
-    /// folder counted with Subfolders on, and files put in one of the folders shown with it off
-    /// did not.
+    /// Risk: files put anywhere have the folders shown read again, as their `dir` is "/".
     #[test]
     fn files_join_the_list_only_in_the_places_shown() {
         let dir = crate::support::test_support::temp_dir();
@@ -3286,8 +2979,7 @@ mod tests {
         assert!(!app.folder.takes_files_put_in(&z));
     }
 
-    /// A path that is not there, among several, is left out. Before, it was taken for a file
-    /// and stood for its parent folder, which was shown with the others.
+    /// Risk: it is taken for a file and stands for its parent folder.
     #[test]
     fn a_missing_path_among_several_is_left_out() {
         let dir = crate::support::test_support::temp_dir();
@@ -3306,9 +2998,7 @@ mod tests {
         );
     }
 
-    /// A path that could not be looked at (here one below a link that loops) is no path that is
-    /// gone: it stays in Open Recent and opens as a folder, whose failure to be read is told.
-    /// Before, it counted as gone, and Open Recent forgot it.
+    /// Risk: Open Recent forgets a path on a share that failed for a moment.
     #[test]
     fn a_path_that_cannot_be_looked_at_is_not_gone() {
         let dir = crate::support::test_support::temp_dir();
@@ -3330,10 +3020,7 @@ mod tests {
         assert!(matches!(found, super::Found::Folders(f) if f.len() == 2));
     }
 
-    /// A folder that cannot be read is told, and a listing that fails leaves the list shown and
-    /// its selection as they were, and watches the folder no more. Before, the folder was listed
-    /// as empty without a word, and a refresh on a share that failed for a moment emptied the
-    /// list, so the files came back unselected with the next listing.
+    /// Risk: a share that fails for a moment empties the list, and the files come back unselected.
     #[test]
     fn a_folder_that_cannot_be_read_is_told_and_the_list_stays() {
         let dir = crate::support::test_support::temp_dir();
@@ -3383,9 +3070,7 @@ mod tests {
         assert!(generation.load(std::sync::atomic::Ordering::Relaxed) > watcher);
     }
 
-    /// An edit that waits for a collection's listing is dropped and told as a failed write
-    /// when the listing fails, so that a `--remote … --wait` answers "not done". Before, it
-    /// waited for F5 with nothing told, and the `--wait` answered done.
+    /// Risk: `--remote … --wait` answers done for an edit that was never written.
     #[test]
     fn a_failed_listing_tells_the_edits_that_waited_for_it() {
         let dir = contract_folder();
@@ -3412,8 +3097,7 @@ mod tests {
         assert_eq!(app.window.failed_writes_told(), 1);
     }
 
-    /// A folder whose first listing failed gets its new sidecars once F5 has read it. Before, it
-    /// counted as looked in, so none were made until it was opened again (#437).
+    /// (#437)
     #[test]
     fn a_folder_that_failed_to_open_gets_new_sidecars_after_f5() {
         let dir = crate::support::test_support::temp_dir();
@@ -3443,9 +3127,7 @@ mod tests {
             .exists()));
     }
 
-    /// A folder among several, or an entry of a collection, that cannot be read is left out
-    /// and told, once until F5, and the rest is listed. Before, it failed the whole listing at
-    /// every listing: no image of the other folders was shown, and a collection held every
+    /// Risk: one part that cannot be read fails the whole listing, and a collection holds every
     /// file operation back for good.
     #[test]
     fn a_part_that_cannot_be_read_is_left_out_and_told_once() {
@@ -3479,8 +3161,8 @@ mod tests {
         app.refresh(&ctx);
         listed(&mut app);
         assert!(app.notice.text().unwrap_or_default().starts_with(&start));
-        // An entry of a collection that names a path through a file is left out as gone,
-        // without a word, as no file can be there, and the collection's files can be worked on.
+        // An entry that names a path through a file is left out as gone, without a word, and the
+        // collection's files can be worked on.
         let list = dir.join("show.m3u");
         std::fs::write(&list, "a/1.png\na/1.png/x.png\n").unwrap();
         app.notice.clear();
@@ -3491,9 +3173,8 @@ mod tests {
         assert_eq!(app.notice.text(), None);
     }
 
-    /// Risk: a subfolder that cannot be read again has the whole tree read again, and stays
-    /// watched, so on cifs, whose locked folder answers a new time at each look, the tree is
-    /// read from the start for ever (#382), or one that is gone is told as an error.
+    /// Risk: a locked subfolder has the whole tree read again for ever, as on cifs it answers a new
+    /// time at each look (#382), or one that is gone is told as an error.
     #[test]
     fn a_subfolder_that_cannot_be_read_again_keeps_the_tree_as_listed() {
         let dir = crate::support::test_support::temp_dir();
@@ -3516,8 +3197,8 @@ mod tests {
                 .iter()
                 .any(|(p, _)| p == &dir.join("sub"))
         );
-        // The watcher saw sub change, which is gone by now: the folder above it, here the whole
-        // tree, is read, with no notice, and the gone name is no longer watched.
+        // The watcher saw sub change, which is gone by now: the folder above it is read, with no
+        // notice, and the gone name is no longer watched.
         silence_the_watcher(&app);
         std::fs::rename(dir.join("sub"), dir.join("sub2")).unwrap();
         read_changes(&mut app, &ctx, vec![dir.join("sub")]);
@@ -3568,11 +3249,8 @@ mod tests {
         assert_eq!(watched, std::slice::from_ref(&dir));
     }
 
-    /// A part left out of a listing keeps the files of it that the list shows, with their
-    /// selection, because a share that failed for a moment would take them away unselected.
-    /// The rest of the list is listed anew, and the part is told once. Before, such a part held
-    /// the whole listing for as long as it stayed unreadable: new files never came, and the
-    /// part was told at every listing.
+    /// Risk: a share that failed for a moment takes the files of the part away unselected, or holds
+    /// the whole listing back.
     #[test]
     fn a_part_left_out_keeps_its_shown_files_and_the_rest_is_listed() {
         let dir = crate::support::test_support::temp_dir();
@@ -3622,9 +3300,8 @@ mod tests {
         send(&mut app, "sub");
         assert_eq!(app.list.files(), ["a.png", "sub/b.png", "c.png"]);
         assert_eq!(app.notice.text(), None);
-        // A listing in a sort order, as a folder's always is, takes the files kept into their
-        // places in it, and the list is in the order it claims. Before, sub/b.png went after
-        // a.png, where the list showed it, and took a.png's key (#285).
+        // In a sort order the files kept go into their places, and the list is in the order it
+        // claims (#285).
         let is_in_its_order = |app: &crate::App| {
             let (rows, none) = (app.list.rows(), super::SortKey::Name);
             let order = rows.order().unwrap();
@@ -3637,8 +3314,7 @@ mod tests {
         send_rows(&mut app, "sub", rows);
         assert_eq!(app.list.files(), ["a.png", "c.png", "sub/b.png"]);
         assert!(is_in_its_order(&app));
-        // By size, the file kept keeps what it is sorted by in the list shown, and goes after
-        // c.png, which is larger than a.png and smaller than it.
+        // By size, the file kept keeps its own size, and goes between a.png and c.png.
         app.config.sort = crate::model::listing::Sort::Size;
         app.start_listing(&ctx);
         assert!(run_background_until(&mut app, &ctx, |a| !a
@@ -3655,8 +3331,8 @@ mod tests {
         assert_eq!(app.list.files(), ["a.png", "c.png", "sub/b.png"]);
         assert_eq!(app.list.rows().key(2).cloned(), b_key);
         assert!(is_in_its_order(&app));
-        // In EXIF date order a listing with no new name keeps the order shown, and the file
-        // kept is in it too. Before, sub/b.png went from the list (B-1 of 0.105.0's audit).
+        // In EXIF date order a listing with no new name keeps the order shown, and the file kept is
+        // in it too.
         app.config.sort = crate::model::listing::Sort::ExifOriginal;
         app.start_listing(&ctx);
         assert!(run_background_until(&mut app, &ctx, |a| !a
@@ -3674,14 +3350,8 @@ mod tests {
         assert_eq!(app.list.files(), ["a.png", "c.png"]);
     }
 
-    /// A folder opened again with a saved list shows that list at once, as entries no listing
-    /// has checked: a file gone since is shown, and a Delete of it waits with the notice of
-    /// work still running. The listing's own list then takes its place, with the gone file left
-    /// out and a new one in. At the start, a small folder's list taken in the window's short
-    /// wait before the first frame is not replaced by the saved list that came before it.
-    /// Turned off, the saved lists are removed, and a save of a listing that began before is
-    /// not written. The risks: an action on a file that is no longer there, a saved list shown
-    /// in place of the folder read, and a saved list left after the user turned the setting off.
+    /// The risks: an action on a file that is no longer there, a saved list shown in place of the
+    /// folder read, and a saved list left after the user turned the setting off.
     #[test]
     fn a_saved_list_shows_at_once_and_the_listing_puts_it_right() {
         use std::os::unix::fs::PermissionsExt;
@@ -3737,8 +3407,8 @@ mod tests {
         assert_eq!(app.list.files(), ["b.png", "c.png"]);
         assert!(!app.list.has_unchecked_entries());
         assert!(saved_as(&["b.png", "c.png"]));
-        // At the start, the folder emptied since: whatever the short wait before the first
-        // frame took, the list ends as the folder is, and checked.
+        // At the start, the folder emptied since: whatever the short wait before the first frame
+        // took, the list ends as the folder is, and checked.
         std::fs::remove_file(dir.join("b.png")).unwrap();
         std::fs::remove_file(dir.join("c.png")).unwrap();
         let config = crate::files::config::Config {
@@ -3758,9 +3428,8 @@ mod tests {
             started.list.files()
         );
         assert!(!started.list.has_unchecked_entries());
-        // Turned off, the lists go, and a listing that began before saves none.
-        // A ticket is under the stop of the listing or sort that takes it, so the next listing
-        // ends it and a sort it stopped saves no list with keys not looked at (#399).
+        // Turned off, the lists go, and a listing that began before saves none. The next listing
+        // ends a ticket too, so a sort it stopped saves no list with keys not looked at (#399).
         let ticket = app.save_ticket();
         assert!(!ticket.listing_was_stopped());
         app.start_listing(&ctx);
@@ -3783,10 +3452,8 @@ mod tests {
         assert!(crate::files::file_io::is_surely_gone(&file));
     }
 
-    /// Remember Last Folder keeps a place that opened. Before the first look-up answers, it
-    /// is the place remembered at the start, and while folders are shown together, the place
-    /// shown before them. Before, it kept "" (the remembered folder lost) or "/" (the next start
-    /// listed the whole disk).
+    /// Risk: "" is kept, and the remembered folder is lost, or "/", and the next start lists the
+    /// whole disk.
     #[test]
     fn the_place_remembered_is_one_that_opened() {
         let dir = crate::support::test_support::temp_dir();
@@ -3808,9 +3475,7 @@ mod tests {
         assert_eq!(app.folder.place_to_remember(), Some(x.as_path()));
     }
 
-    /// With Include Subfolders on, the tree's subfolders are watched too, so an image added to
-    /// one is listed. A change in a folder outside the tree reads nothing again. Before, only
-    /// the top folder was watched, and the image stayed out of the list.
+    /// A change in a folder outside the tree reads nothing again.
     #[test]
     fn subfolders_of_a_tree_are_watched() {
         let base = crate::support::test_support::temp_dir();
@@ -3841,9 +3506,7 @@ mod tests {
         assert_eq!(app.folder.last_listed(), listings_before);
     }
 
-    /// A burst of changes, as a sync client writes, lists a folder whose last listing took long
-    /// once, after the window has rested from that listing. Before, each change that the
-    /// watcher saw listed it again at once, and a large tree was read about once a second.
+    /// Risk: a sync client has a large tree read about once a second.
     #[test]
     fn a_burst_of_changes_is_listed_once_after_a_rest() {
         let dir = crate::support::test_support::temp_dir();
@@ -3869,11 +3532,7 @@ mod tests {
         assert_eq!(app.folder.last_listed(), before + 1);
     }
 
-    /// A change that the watcher saw in one subfolder of a tree reads that subfolder again, and
-    /// not the whole tree: its rows are what it holds now, also with a folder below it added and
-    /// one removed, and the rows of the other subfolders stay as they were. A change in the open
-    /// folder itself reads that folder, and those in it that are no longer as they were read.
-    /// Before, any change read the whole tree again, which on a share takes minutes.
+    /// Risk: any change reads the whole tree again, which on a share takes minutes.
     #[test]
     fn a_change_in_one_subfolder_reads_only_that_subfolder_again() {
         let dir = crate::support::test_support::temp_dir();
@@ -3897,9 +3556,8 @@ mod tests {
             names(&app),
             ["a.png", "s1/b.png", "s2/c.png", "s2/deep/d.png"]
         );
-        // The test sends the change itself, so the real watcher is silenced. Seen by it, the
-        // change of s1 read the whole tree, when the watcher looked between these changes and
-        // the change sent.
+        // The test sends the change itself. The real watcher, seeing the change of s1 between these
+        // changes, would have it read otherwise.
         (app.folder.watcher_generation).fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         // s1 loses its image unseen: only a walk of the whole tree would take it out.
         std::fs::remove_file(dir.join("s1/b.png")).unwrap();
@@ -3933,18 +3591,17 @@ mod tests {
         assert_eq!(names(&app), ["a.png", "s2/e.png", "s2/new/f.png"]);
     }
 
-    /// Stops the folder watcher of `app`, in a test that tells the changes itself.
+    /// For a test that tells the changes itself.
     fn silence_the_watcher(app: &crate::App) {
         (app.folder.watcher_generation).fetch_add(1, super::Ordering::Relaxed);
     }
 
-    /// Tells the window that the folders `changed` changed, as the watcher does, and waits until
-    /// what they ask for is listed. Returns whether the whole tree was read for them.
-    ///
-    /// Told again when nothing has changed since, they never read some folders first and then the
-    /// whole tree: the walk of the whole tree has noted what it was needed for. Without that, a
-    /// link or a mount that stays had a share's tree read twice at every change. The list stays as
-    /// it was too, so that a second read cannot hide a wrong list that the first one gave.
+    /// Tells that the folders `changed` changed, as the watcher does, and waits until what they ask
+    /// for is listed. Returns whether the whole tree was read for them.
+    /// Told again when nothing has changed since, they must not read some folders first and then
+    /// the whole tree, or a link or a mount that stays has a share's tree read twice at every
+    /// change. The list must stay as it was too, so that a second read cannot hide a wrong list
+    /// that the first one gave.
     fn read_changes(
         app: &mut crate::App,
         ctx: &eframe::egui::Context,
@@ -3966,7 +3623,6 @@ mod tests {
         read != WasRead::Some
     }
 
-    /// What was read for the changes that a test told.
     #[derive(Clone, Copy, Debug, PartialEq)]
     enum WasRead {
         Some,
@@ -3974,7 +3630,6 @@ mod tests {
         SomeThenWhole,
     }
 
-    /// Does what `read_changes` says once.
     fn read_changes_once(
         app: &mut crate::App,
         ctx: &eframe::egui::Context,
@@ -4037,10 +3692,7 @@ mod tests {
         (dir, app, ctx)
     }
 
-    /// Changes in two subfolders read those two again and not the rest of the tree, which on a
-    /// share takes minutes: an image gone unseen from a third stays in the list. A folder that is
-    /// gone is read as the nearest one above it that is there. Before, the deepest folder that
-    /// held both was read, which was the whole tree (#418).
+    /// A folder that is gone is read as the nearest one above it that is there (#418).
     #[test]
     fn changes_in_two_subfolders_read_only_those_two_again() {
         let files = [
@@ -4076,9 +3728,8 @@ mod tests {
         assert_list_holds_the_tree(&app, "the open folder read again");
     }
 
-    /// A photo in a subfolder that was written in place, which changes no folder, goes to its new
-    /// place in an order by size or date once it is decoded, by its folder read alone. Decoded
-    /// again it asks for nothing more. Before, it kept its old place until F5 (#432).
+    /// A photo written in place changes no folder. Risk: it keeps its old place in an order by size
+    /// or date until F5 (#432).
     #[test]
     fn a_photo_written_in_place_in_a_subfolder_goes_to_its_new_place() {
         use crate::model::{listing::Sort, listing_thread::ListingReads};
@@ -4124,9 +3775,8 @@ mod tests {
         }
     }
 
-    /// A folder told late that is not in the tree any more is read as the nearest one above it
-    /// that is, though it is still there. Read on its own, a hidden folder that no link leads to
-    /// any more brought its images into the list.
+    /// Risk: a hidden folder that no link leads to any more, read on its own, brings its images
+    /// into the list.
     #[test]
     fn a_folder_told_late_that_left_the_tree_stays_out_of_the_list() {
         let files = ["s1/a.png", "s2/b.png", "s2/.hidden/c.png"];
@@ -4139,9 +3789,7 @@ mod tests {
         assert_eq!(app.list.files(), ["s1/a.png", "s2/b.png", "s2/d.png"]);
     }
 
-    /// The folder's size is summed anew when some of its subfolders are read again, whether the
-    /// watcher told them or an operation asked, as when the whole tree is read. An Undo of a
-    /// delete in one subfolder left the size without the photo it put back.
+    /// Risk: an Undo of a delete in one subfolder leaves the size without the photo it put back.
     #[test]
     fn subfolders_read_again_sum_the_folder_anew() {
         let (dir, mut app, ctx) = tree_shown(&["s1/a.png", "s2/b.png"], &[]);
@@ -4164,10 +3812,8 @@ mod tests {
         assert!(run_background_until(&mut app, &ctx, |a| total(a) == Some(sum)));
     }
 
-    /// Changes that come faster than the folder's size is summed do not start the sum anew. It
-    /// ends, one more is owed, which rests after it as long as a listing would, and the size known
-    /// stays meanwhile. Before, a photo written every second into one subfolder of a large tree
-    /// left the size unknown for good, and its files were looked at all the time.
+    /// Risk: a photo written every second into a large tree leaves the size unknown for good, and
+    /// its files looked at all the time.
     #[test]
     fn changes_faster_than_a_sum_leave_it_to_end() {
         let clock = crate::support::threads::TestClock::on_this_thread();
@@ -4211,10 +3857,8 @@ mod tests {
         }));
     }
 
-    /// A sum of the folder's size that is due starts only when the read of some folders that runs
-    /// is taken, and in that same frame. A sum under way when the read starts, and done before it,
-    /// is followed by one more. Before, the sum ran beside the read, and missed a file written
-    /// after the sum passed its folder and before the read came to it.
+    /// Risk: a sum beside the read misses a file written after the sum passed its folder and before
+    /// the read came to it.
     #[test]
     fn a_sum_owed_starts_after_the_read_that_runs() {
         // The time stands still, so no sum rests, and only the read holds it back.
@@ -4256,11 +3900,8 @@ mod tests {
         }
     }
 
-    /// The folder's size is right in the end when a delete, or its Undo, runs beside a sum, which
-    /// may have counted the files or not: the folder is summed once more, after the work. A sum
-    /// that a whole read starts beside a delete is followed by another too, also one that is done
-    /// before a frame sees it. Before, no other followed that one, and the size kept the files
-    /// that then went.
+    /// Risk: the size keeps files that went while it was summed, also when the sum is done before a
+    /// frame sees it.
     #[test]
     fn a_delete_and_its_undo_beside_a_sum_end_with_the_right_size() {
         use crate::files::jobs::JobWrites;
@@ -4335,10 +3976,7 @@ mod tests {
         ends(&mut app, one);
     }
 
-    /// The folder's size is right after a move of a subfolder's file out of the tree, and in
-    /// several folders and a collection after a delete that a whole read (F5) ran beside, with
-    /// Auto refresh off. Before, all three kept the bytes of the files gone. Bytes that a delete
-    /// in the folder before tells late are not taken off the list opened since.
+    /// Bytes that a delete in the folder before tells late are not taken off the list opened since.
     #[test]
     fn files_gone_leave_the_size_of_every_kind_of_list() {
         use crate::files::jobs::JobWrites;
@@ -4398,8 +4036,6 @@ mod tests {
         }
     }
 
-    /// The list saved for the next time the tree opens follows when some of its folders are read
-    /// again, as when the whole tree is read.
     #[test]
     fn subfolders_read_again_are_in_the_saved_list() {
         let _lists = crate::support::test_support::saved_lists_held();
@@ -4423,10 +4059,7 @@ mod tests {
         crate::files::file_io::wait_for_queued_writes();
     }
 
-    /// A folder read again looks at each image once for what it is sorted by, new or not, but in
-    /// an EXIF date order and on a share only at the new ones and at a name that another file has
-    /// taken. A look reads a part of the file there, or is a round trip over the network: a
-    /// subfolder of 100,000 photos on a share had each of them looked at for every new one. A
+    /// Risk: each new photo in a subfolder of 100,000 on a share has every one of them looked at. A
     /// share that keeps no identities, as cifs, has every image looked at in an order by time or
     /// size.
     #[test]
@@ -4445,7 +4078,7 @@ mod tests {
             names.iter().map(|(name, _)| (name.clone(), None)).collect()
         };
         let without = (unknown(&now), unknown(&before));
-        // The looks on a local disk, on a share, and on a share without identities.
+        // On a local disk, on a share, and on a share without identities.
         let looks_in = [
             (Sort::Name, [0, 0, 0]),
             (Sort::Modified, [4, 2, 4]),
@@ -4485,8 +4118,6 @@ mod tests {
         }
     }
 
-    /// In an EXIF date order a photo that another file has taken the name of goes to its new place
-    /// when its subfolder is read again.
     #[test]
     fn a_photo_replaced_in_a_subfolder_moves_in_an_exif_order() {
         let files = ["s1/a.jpg", "s1/b.jpg", "s2/c.jpg"];
@@ -4510,8 +4141,7 @@ mod tests {
         assert_eq!(app.list.files(), ["s1/b.jpg", "s1/a.jpg", "s2/c.jpg"]);
     }
 
-    /// A listing of some folders whose thread broke is followed by one of the whole tree, as what
-    /// it was to read is forgotten.
+    /// What it was to read is forgotten.
     #[test]
     fn a_listing_of_some_folders_that_broke_has_the_whole_tree_read() {
         let (dir, mut app, ctx) = tree_shown(&["s1/a.png", "s2/b.png"], &[]);
@@ -4525,9 +4155,8 @@ mod tests {
         assert_list_holds_the_tree(&app, "read whole");
     }
 
-    /// A folder that only a link reaches, as a hidden one, is listed and leaves with its link,
-    /// though the link and the folder lie in different subfolders. A read of the link's folder
-    /// alone does not walk the folder it leads to, so the whole tree is read.
+    /// The link and the folder lie in different subfolders, and a read of the link's folder alone
+    /// does not walk the folder it leads to.
     #[test]
     fn a_folder_reached_by_a_link_alone_has_the_whole_tree_read() {
         let files = ["s1/a.png", "s2/.hidden/b.png", "s3/c.png"];
@@ -4548,9 +4177,8 @@ mod tests {
         assert!(!read_changes(&mut app, &ctx, changed()));
     }
 
-    /// A mount made below the tree since it was read has the whole tree read, as it may give a
-    /// folder a second name, whose images would be listed twice. One that goes, and comes back as
-    /// an automount does, has it read no more. Before, each coming and going had it read again.
+    /// It may give a folder a second name, whose images would be listed twice. An automount that
+    /// goes and comes back has the tree read no more.
     #[test]
     fn a_mount_made_below_the_tree_has_it_read_whole_once() {
         let (dir, mut app, ctx) = tree_shown(&["s1/a.png", "s2/b.png"], &[]);
@@ -4563,8 +4191,8 @@ mod tests {
             read("s2", None),
             read("s2", Some("nfs")),
         ];
-        // Another one is new, though it is of the same type and the first is gone, which is
-        // still known when it comes back.
+        // Another one is new, though it is of the same type and the first is gone, which is still
+        // known when it comes back.
         let two = [
             read("s2", None),
             read("s1", Some("nfs")),
@@ -4575,8 +4203,6 @@ mod tests {
         assert_eq!((one, two), ([true, false, false], [false, true, false]));
     }
 
-    /// The rest after a listing of the whole tree counts also the reading of some folders that
-    /// found that it was needed. Before, the pair rested for the second one alone.
     #[test]
     fn the_rest_counts_the_read_that_found_the_whole_tree_needed() {
         use std::time::Duration;
@@ -4603,12 +4229,9 @@ mod tests {
         assert!(rest(&app) < Duration::from_secs(35), "{:?}", rest(&app));
     }
 
-    /// Whatever changes in the folders of a tree, once the folders that changed are told the list
-    /// holds what a walk of the whole tree finds, each image once: images and folders made, moved
-    /// between subfolders and removed, and links to other folders, hidden ones too. A change is
-    /// told as the watcher tells it, by the folders whose time changed or that are gone. In an
-    /// order that looks at the files, a photo written anew goes to its new place too, and every
-    /// image carries what it is sorted by now.
+    /// Whatever changes in the folders of a tree, the list then holds what a walk of the whole tree
+    /// finds, each image once, in its place and with what it is sorted by now. A change is told as
+    /// the watcher tells it, by the folders whose time changed or that are gone.
     #[test]
     fn the_changed_folders_read_again_give_the_list_of_the_whole_tree() {
         use crate::model::listing::Sort;
@@ -4660,7 +4283,7 @@ mod tests {
         }
     }
 
-    /// Asserts that the list is in `order`, with what each image is sorted by as its file is now.
+    /// With what each image is sorted by as its file is now.
     fn assert_keys_of_now(
         app: &crate::App,
         order: (crate::model::listing::Sort, bool, bool),
@@ -4679,10 +4302,8 @@ mod tests {
         }
     }
 
-    /// A folder whose old name is now a link to it is read as the folder that holds the link, so
-    /// its images are not listed at both names. And what a link leads to in the open folder is
-    /// found as it is now, though the folder that holds the link did not change: a hidden folder
-    /// made there, also when only the folder it was renamed from is told, and a photo gone.
+    /// Risk: images are listed at both names of a folder renamed and linked to, or what a link
+    /// leads to is missed because the folder that holds the link did not change.
     #[test]
     fn a_link_in_a_folders_place_and_one_that_led_nowhere_give_the_whole_list() {
         use std::os::unix::fs::symlink;
@@ -4729,9 +4350,9 @@ mod tests {
         assert_eq!(app.list.files(), ["s1/.h/f.png", "s1/d/c.png"]);
     }
 
-    /// Makes one random change in the tree at `dir`, the open folder itself included, with names
-    /// made of the numbers `at`, and returns the folders to tell as changed: those whose time it
-    /// changed, and those that it removed. Only with `links` does it make any.
+    /// Makes one random change in the tree at `dir`, with names made of the numbers `at`, and
+    /// returns the folders to tell as changed: those whose time it changed, and those that it
+    /// removed.
     fn change_the_tree(
         dir: &std::path::Path,
         random: &mut crate::support::test_support::Seeded,
@@ -4755,7 +4376,6 @@ mod tests {
         // The open folder itself stays.
         let is_kept = |f: &PathBuf| f == dir;
         let above = |f: &PathBuf| f.parent().unwrap().to_path_buf();
-        // The files and links of the folder, by name.
         let mut names: Vec<PathBuf> = (std::fs::read_dir(&folder).unwrap().flatten())
             .filter(|e| !e.file_type().unwrap().is_dir())
             .map(|e| e.path())
@@ -4815,8 +4435,8 @@ mod tests {
                 std::os::unix::fs::symlink(&to, &folder).unwrap();
                 vec![above(&folder), other]
             }
-            // An image of the folder is saved over, by another file that takes its name or in
-            // place, where the folder is told for another change in it.
+            // An image is saved over, by another file that takes its name or in place, where the
+            // folder is told for another change in it.
             how @ (6 | 7) => {
                 let Some(image) = names.iter().rfind(|n| n.is_file()) else {
                     return Vec::new();
@@ -4832,7 +4452,6 @@ mod tests {
                 std::fs::rename(&written, image).unwrap();
                 vec![folder]
             }
-            // The first file or link of the folder goes.
             _ => {
                 let Some(first) = names.first() else {
                     return Vec::new();
@@ -4843,11 +4462,8 @@ mod tests {
         }
     }
 
-    /// A subfolder read again gives a name that another file has taken the new file's identity,
-    /// as a whole listing does, so the name keeps nothing of the file it held: the image decoded
-    /// of it is dropped and the new file's image comes. Before, the names that stayed kept the
-    /// identities of the files they held, and every decode of the new file was dropped as
-    /// another file's, until F5.
+    /// Risk: the name keeps the identity of the file it held, and every decode of the new file is
+    /// dropped as another file's until F5.
     #[test]
     fn a_subfolder_read_again_gives_a_name_its_new_file() {
         let dir = crate::support::test_support::temp_dir();
@@ -4864,7 +4480,6 @@ mod tests {
         let last_listed = |app: &crate::App| app.folder.last_listed();
         let before = last_listed(&app);
         assert!(run_background_until(&mut app, &ctx, |a| last_listed(a) > before));
-        // The test sends the change itself, so the real watcher is silenced.
         (app.folder.watcher_generation).fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         assert_eq!(app.list.files(), ["s2/a.png", "s2/b.png"]);
         let identity = app.list.identity(0);
@@ -4888,9 +4503,6 @@ mod tests {
         assert!(run_background_until(&mut app, &ctx, |a| size(a) == Some([6, 6])));
     }
 
-    /// The last part of a subfolder read again is taken also when it is sent while the window
-    /// already waits for the end of the listing. Before, it was dropped with its channel when the
-    /// listing ended, and the new image was not in the list.
     /// Risk: a new image in a subfolder never comes into the list.
     #[test]
     fn a_part_sent_while_the_window_waits_for_the_listing_is_taken() {
@@ -4905,7 +4517,6 @@ mod tests {
         assert!(run_background_until(&mut app, &ctx, |a| !a
             .folder
             .is_listing()));
-        // The test sends the change itself, so the real watcher is silenced.
         (app.folder.watcher_generation).fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         image::RgbImage::new(2, 2)
             .save(dir.join("s/b.png"))
@@ -4919,9 +4530,6 @@ mod tests {
         assert_eq!(app.list.files(), ["s/a.png", "s/b.png"]);
     }
 
-    /// A write refused because another file has taken a name makes only the window whose list
-    /// showed the name read its folder again. Before, the flag was the whole process's, so one
-    /// test's refusal had another test's window list during its rest.
     #[test]
     fn a_name_taken_in_one_window_has_only_that_window_read_its_folder() {
         let base = crate::support::test_support::temp_dir();
@@ -4933,8 +4541,7 @@ mod tests {
         let (mut first, ctx) = app_on(&one);
         let (mut second, other_ctx) = app_on(&other);
         let listed = first.listed_file(0);
-        // Another file takes a.png's name, made before the old one goes, so it has another
-        // inode.
+        // Made before the old one goes, so it has another inode.
         std::fs::write(one.join("new"), "new").unwrap();
         std::fs::rename(one.join("new"), one.join("a.png")).unwrap();
         assert!(listed.check().is_err());
@@ -4947,11 +4554,9 @@ mod tests {
         assert!(first.folder.is_listing());
     }
 
-    /// A window that is not drawn (minimized, or on another workspace) takes the list late.
-    /// That wait is no listing, so the rest after it is measured from the time the thread took,
-    /// not from the start to the frame that took the list. Before, a relist that a window on
-    /// another workspace took an hour later rested four hours. The clock stands still but for
-    /// that wait, so the time the work itself takes on a loaded machine is no part of it (#387).
+    /// The rest is measured from the time the thread took, not from the start to the frame that
+    /// took the list. Risk: a window on another workspace that takes a list an hour late rests four
+    /// hours. The clock stands still but for that wait (#387).
     #[test]
     fn the_rest_after_a_listing_does_not_count_the_time_the_window_was_not_drawn() {
         let dir = crate::support::test_support::temp_dir();
@@ -4976,10 +4581,8 @@ mod tests {
         assert_eq!(rest, Duration::ZERO);
     }
 
-    /// The changes that the watcher sees between listings keep each folder of the tree once,
-    /// however often they come, and at most `MOST_FOLDERS_READ_AGAIN` of them, after which the
-    /// whole tree is read. Before, each folder seen was kept, every time again, and a tree that a
-    /// sync client wrote into grew the list during a long rest (#291).
+    /// Risk: a sync client that writes into a tree grows the list of changes during a long rest
+    /// (#291).
     #[test]
     fn changes_seen_between_listings_keep_each_folder_once() {
         use crate::model::listing_thread::{ListingReads, MOST_FOLDERS_READ_AGAIN};
@@ -5013,10 +4616,7 @@ mod tests {
         assert_eq!(app.folder.changes_seen.reads, ListingReads::Whole);
     }
 
-    /// The changes that the watcher sees are taken by `receive_answers`, which a minimized
-    /// window runs without a frame, and told once by the next `changed_on_disk`. Before, only a
-    /// drawn frame took them, and they piled up while the window was minimized (#188).
-    /// Risk: a minimized window piles up the watcher's changes in its channel.
+    /// Risk: a minimized window piles up the watcher's changes in its channel (#188).
     #[test]
     fn the_watchers_changes_are_taken_without_a_frame() {
         let dir = contract_folder();
@@ -5032,10 +4632,6 @@ mod tests {
         assert!(!app.folder.changed_on_disk());
     }
 
-    /// A change taken before a listing starts is read by that listing, so `changed_on_disk` no
-    /// longer tells it. Before, it still told it after the listing had forgotten which folder
-    /// changed, and the whole tree was read again, as when a minimized window took a change and
-    /// a `--remote` command then started a listing.
     /// Risk: a change already read starts a listing of the whole tree again.
     #[test]
     fn a_listing_reads_the_changes_taken_before_it() {
@@ -5051,8 +4647,6 @@ mod tests {
         );
     }
 
-    /// The watcher looks at the open folders every second, and at the tree's subfolders a
-    /// thousand at a time, so in a few seconds it has looked at every one of them.
     #[test]
     fn the_watcher_looks_through_every_subfolder_in_turn() {
         let (open, all) = (2, 2 + 2_500);
@@ -5069,10 +4663,7 @@ mod tests {
         assert_eq!(super::folders_this_second(1, 1, 0).collect::<Vec<_>>(), [0]);
     }
 
-    /// On a share the watcher's looks at the subfolders take at most `SHARE_LOOKS_A_SECOND`
-    /// of each second, however many there are, and the open folders are always looked at.
-    /// Elsewhere it looks at `SUBFOLDERS_A_SECOND` of them. Before, it looked at a thousand
-    /// subfolders a second on a share too, which filled a share that serves one call at a time.
+    /// Risk: the looks fill a share that serves one call at a time.
     #[test]
     fn the_watcher_takes_a_small_share_of_a_shares_time() {
         use std::time::Duration;
@@ -5126,10 +4717,7 @@ mod tests {
         assert_eq!(looked, super::SUBFOLDERS_A_SECOND);
     }
 
-    /// Another program, or another window's Rename Many, that swaps two names leaves the same
-    /// names in the folder. The image decoded for a name is dropped when the folder is read
-    /// again, as the name holds the other photo now. It stayed, and the window showed the
-    /// photo that had left the name.
+    /// Risk: after two names are swapped, the window shows the photo that has left the name.
     #[test]
     fn a_name_another_file_has_taken_keeps_nothing_of_the_file_before() {
         let dir = crate::support::test_support::temp_dir();
@@ -5150,8 +4738,6 @@ mod tests {
         assert!(run_background_until(&mut app, &ctx, |a| size(a) == Some([6, 6])));
     }
 
-    /// A slideshow of one pane at a time goes on from the image it showed last after the list
-    /// is read again or put in another order. It started from the top after every change.
     #[test]
     fn a_new_list_keeps_the_last_slide() {
         let dir = crate::support::test_support::temp_dir();
@@ -5178,8 +4764,6 @@ mod tests {
         assert_eq!(last, "d.png");
     }
 
-    /// A folder read again selects again by name the selected files a search hides, so they come
-    /// back when the search is cleared, as they do without the new list.
     #[test]
     fn a_new_list_keeps_the_selected_files_a_search_hides() {
         let dir = crate::support::test_support::temp_dir();
@@ -5205,9 +4789,8 @@ mod tests {
         assert_eq!(app.list.selected(), &[1, 2].into());
     }
 
-    /// The sizes and dates read for the rows go from one part of a tree to the next, and to
-    /// the whole list after the parts, so a slow share is not asked again for each part. A
-    /// whole list read again after a whole one reads them anew.
+    /// Risk: a slow share is asked for the sizes again at each part. A whole list read again after
+    /// a whole one reads them anew.
     #[test]
     fn the_parts_of_a_tree_keep_the_sizes_read() {
         let dir = crate::support::test_support::temp_dir();
@@ -5232,10 +4815,8 @@ mod tests {
         assert_eq!(known(&app), None);
     }
 
-    /// The next part of a tree waits for four times as long as the window took to take the
-    /// part before, when that is longer than the thread's own copy of it, and the window notes
-    /// that time. Before, only the thread's time counted, and in random order the window took
-    /// four times as long as that for each part of a tree of 500,000 images (#256).
+    /// The wait is four times as long as the window took, when that is longer than the thread's own
+    /// copy (#256).
     #[test]
     fn the_parts_of_a_tree_wait_for_the_window() {
         use crate::model::listing_thread::next_part_after;
@@ -5258,12 +4839,8 @@ mod tests {
         assert!(app.folder.part_taken_in.load(super::Ordering::Relaxed) > 0);
     }
 
-    /// A random slideshow of a tree gets the tree's images while the tree is read, and the list
-    /// keeps its sort order: a part puts its images into it in that order, and the whole list
-    /// after the parts keeps the image shown. Before, no part of the tree came in random order,
-    /// so a slideshow of a folder with few images of its own and many in its subfolders stood
-    /// still until the whole tree on a share was read (#256), and then the parts were shuffled
-    /// into the list itself.
+    /// Risk: a random slideshow of a folder with few images of its own stands still until the whole
+    /// tree on a share is read (#256).
     #[test]
     fn a_random_slideshow_takes_its_tree_in_parts() {
         let dir = crate::support::test_support::temp_dir();
@@ -5305,12 +4882,8 @@ mod tests {
         assert!(app.slideshow.is_running());
     }
 
-    /// A part of a tree that comes while a slideshow runs keeps the image that the slideshow
-    /// planned next, decoded already, as its next slide, so that the slide needs no new decode,
-    /// and Left and Right still go through the images shown. The part's images go into the list
-    /// in its order, also before the images planned. Before, a part shuffled the images not
-    /// shown in with the new ones, and took the next image's decode away, so that on a share the
-    /// slide waited for a new one (#256).
+    /// Risk: a part takes the next image's decode away, and on a share the slide waits for a new
+    /// one (#256).
     #[test]
     fn a_part_keeps_the_next_slide_and_the_images_shown() {
         let dir = crate::support::test_support::temp_dir();
@@ -5321,7 +4894,7 @@ mod tests {
                     .unwrap();
             }
         };
-        // A part of a tree, as the walk sends it: the images new to the list, in name order.
+        // As the walk sends it: the images new to the list, in name order.
         let part = |app: &crate::App| -> Vec<super::ListedName> {
             let mut names: Vec<super::ListedName> = (std::fs::read_dir(&dir).unwrap())
                 .map(|e| (e.unwrap().file_name(), None))
@@ -5379,10 +4952,8 @@ mod tests {
         assert_eq!(shown(&app), name, "the next slide");
     }
 
-    /// The parts of a slideshow's own listing of its tree hold only the images found since the
-    /// part before that the list does not hold, and the window puts each into the list in its
-    /// order, every image once. Before, each part was the whole tree so far, and the window
-    /// looked at every name of it in random order, 0.65 s for each part of 500,000 names (#256).
+    /// Risk: each part is the whole tree so far, and the window looks at every name of it, 0.65 s
+    /// for 500,000 names (#256).
     #[test]
     fn the_parts_of_a_slideshows_tree_hold_only_the_new_images() {
         let dir = crate::support::test_support::temp_dir();
@@ -5400,9 +4971,9 @@ mod tests {
         app.config.slideshow_random = false;
         app.config.slideshow_delay = 3600;
         app.start_slideshow(&ctx);
-        // The parts are taken as they come, and merged after, so that no image the window
-        // asks for meanwhile changes the images awaited. The top folder's image is in the list
-        // already, so its folder sends no part.
+        // The parts are merged after they are taken, so that no image the window asks for meanwhile
+        // changes the images awaited. The top folder's image is in the list already, so its folder
+        // sends no part.
         let mut parts = Vec::new();
         while parts.len() < 2
             && let Some(part) = app.folder.wait_for_part()
@@ -5429,8 +5000,7 @@ mod tests {
         assert_eq!(app.list.files(), all);
     }
 
-    /// Other files taken out of the list leave the shown image as it was. Its turn not saved
-    /// yet and its zoom stay, also when it moves up to another place.
+    /// Its turn not saved yet and its zoom stay, also when it moves up to another place.
     #[test]
     fn removing_other_files_keeps_the_shown_image_as_it_is() {
         let dir = crate::support::test_support::temp_dir();
@@ -5454,9 +5024,8 @@ mod tests {
         assert_eq!((app.list.shown(), app.viewing.turn()), (0, (0, false)));
     }
 
-    /// With Compare on and a search, a delete of other files or a refresh keeps the decodes of
-    /// the shown image and of the compared match. The list was refilled before the shown file's
-    /// new place was set and before its search ran, and each dropped one of them.
+    /// Risk: the list is refilled before the shown file's new place is set or before its search
+    /// runs, and drops the decode of the shown image or of the compared match.
     #[test]
     fn a_delete_in_compare_keeps_the_shown_decode() {
         let dir = crate::support::test_support::temp_dir();
@@ -5490,8 +5059,7 @@ mod tests {
         assert!(both(&app, 5, 9));
     }
 
-    /// A file renamed in a collection leaves the search's matches it no longer fits. The list's
-    /// names changed in place, and the listing that followed found nothing new.
+    /// The list's names change in place, and the listing that follows finds nothing new.
     #[test]
     fn a_rename_in_a_collection_runs_the_search_again() {
         let dir = crate::support::test_support::temp_dir();
@@ -5515,7 +5083,6 @@ mod tests {
         crate::files::file_io::wait_for_queued_writes();
     }
 
-    /// A file of the folder shown is gone to without reading the folder again.
     #[test]
     fn opening_a_file_of_the_folder_shown_keeps_the_list() {
         let dir = crate::support::test_support::temp_dir();
@@ -5532,9 +5099,8 @@ mod tests {
         assert!(!app.folder.is_listing());
     }
 
-    /// An image moved or taken out of a collection while it is read stays so when the listing
-    /// comes. Before, the listing put back the list it had copied when it started, and in a
-    /// plain list a removal was lost for good.
+    /// Risk: the listing puts back the list it copied when it started, and in a plain list a
+    /// removal is lost for good.
     #[test]
     fn a_collection_edited_while_it_is_read_keeps_the_edit() {
         let d = contract_folder();
@@ -5573,9 +5139,7 @@ mod tests {
         assert_eq!(names(&app), ["b.png"]);
     }
 
-    /// Several folders opened, one of them through a link, list its files by their real path,
-    /// as when that folder is opened alone: marks and stars are kept by that name, and
-    /// `--remote select`, whose client follows the links, finds them.
+    /// Marks and stars are kept by the real path, and `--remote select` finds the files by it.
     #[test]
     fn several_folders_through_a_link_are_listed_by_their_real_paths() {
         let dir = crate::support::test_support::temp_dir();
@@ -5608,11 +5172,7 @@ mod tests {
         assert!(app.folder.folders.is_empty() && app.folder.dir == real.join("a"));
     }
 
-    /// Several folders given out of name order, with and without their subfolders, are one
-    /// list in the order their parts go in by: byte order in the default order by name with
-    /// Case, and the sort order otherwise. So the rows never move when the whole list comes after
-    /// the parts. Before, each folder's images came in name order one folder after the other,
-    /// in the order the folders were given, while the parts went in by byte order across them.
+    /// Risk: the rows move when the whole list comes after the parts.
     #[test]
     fn several_folders_are_one_list_in_the_order_of_their_parts() {
         let dir = crate::support::test_support::temp_dir();
@@ -5653,8 +5213,7 @@ mod tests {
         }
     }
 
-    /// A refresh of a collection that started before a rename landed (auto refresh saw the
-    /// folder change first) loses neither the image in the list nor its entry in the file.
+    /// Risk: the image is lost from the list, or its entry from the file.
     #[test]
     fn a_collection_refreshed_before_a_rename_landed_keeps_it() {
         let d = contract_folder();
@@ -5680,8 +5239,7 @@ mod tests {
         assert!(std::fs::read_to_string(&gqv).unwrap().contains("c.png"));
     }
 
-    /// A folder in EXIF date order that is read again keeps its order, but Refresh sorts it
-    /// anew, so a date changed by another program under the same name takes its place.
+    /// A date may have been changed by another program under the same name.
     #[test]
     fn refresh_sorts_an_exif_date_order_anew() {
         let dir = crate::support::test_support::temp_dir();
@@ -5700,8 +5258,7 @@ mod tests {
         assert!(app.folder.listed_as.is_none());
     }
 
-    /// Refresh in a folder that has not changed decodes the image shown again, because an editor
-    /// may have saved it under its own name. It asked for nothing, and the busy pointer stayed.
+    /// An editor may have saved it under its own name.
     #[test]
     fn refresh_decodes_the_shown_image_again() {
         let dir = crate::support::test_support::temp_dir();
@@ -5724,9 +5281,7 @@ mod tests {
         assert!(asked(&app), "the image shown decoded again");
     }
 
-    /// Another order by the names puts the list's own names in it, with no read of the folder,
-    /// and the shown image, the selection and the saved list follow. It read the whole folder
-    /// again (#396).
+    /// (#396)
     #[test]
     fn a_name_order_sorts_the_list_without_reading_the_folder() {
         let _lists = crate::support::test_support::saved_lists_held();
@@ -5767,9 +5322,7 @@ mod tests {
         crate::files::file_io::wait_for_queued_writes();
     }
 
-    /// An order that looks at the files takes the keys of the files listed in a thread, with
-    /// no look on the window's thread and no read of the folder. It read the whole folder again
-    /// (#396).
+    /// (#396)
     #[test]
     fn an_order_that_looks_at_files_takes_its_keys_on_a_thread() {
         use crate::model::listing::{FILES_LOOKED_AT, Sort, SortKey};
@@ -5801,8 +5354,6 @@ mod tests {
         assert!((0..rows.len()).all(|i| matches!(rows.key(i), Some(SortKey::Size(Some(_))))));
     }
 
-    /// A second change of order while the first is still sorted sorts the list again, with no
-    /// read of the folder. It read the whole folder again.
     #[test]
     fn a_second_order_during_a_sort_does_not_read_the_folder() {
         let dir = crate::support::test_support::temp_dir();
@@ -5829,8 +5380,7 @@ mod tests {
         assert_eq!(app.folder.last_listed(), whole);
     }
 
-    /// A tree read with a folder left out is not saved as its whole list by a change of order,
-    /// as its listing does not save it. The sort saved it, without that folder's images.
+    /// Risk: the sort saves the list without the images of the folder left out.
     #[test]
     fn a_sort_saves_no_list_of_a_tree_with_a_folder_left_out() {
         use super::ListRead;
@@ -5870,13 +5420,13 @@ mod tests {
             .folder
             .is_listing()));
         assert_eq!(app.list.files(), ["sub/b.png", "a.png"]);
-        // The sort's thread saves after its answer and cannot be waited for, so what the save
-        // is decided from is checked: the list as read, kept through the sort.
+        // The sort's thread saves after its answer and cannot be waited for, so what the save is
+        // decided from is checked.
         assert_eq!(read(&app), Some(ListRead::PartsLeftOut));
     }
 
-    /// A subfolder read again leaves a tree read with another folder left out as not read
-    /// whole. It was noted whole, and the next change of order saved it without that folder.
+    /// Risk: the tree is noted as read whole, and the next change of order saves it without the
+    /// folder left out.
     #[test]
     fn a_subfolder_read_again_keeps_a_folder_left_out() {
         use super::ListRead;
@@ -5931,8 +5481,7 @@ mod tests {
         assert_eq!(read(&app), Some(ListRead::PartsLeftOut));
     }
 
-    /// A file Glimt wrote while the list is sorted again keeps its identity forgotten. The sort's
-    /// answer gave it back its old identity, and its next edit was refused.
+    /// Risk: the sort's answer gives the file its old identity back, and its next edit is refused.
     #[test]
     fn a_file_written_during_a_sort_stays_forgotten() {
         use crate::model::list::IdentityInTheList;
@@ -5955,8 +5504,6 @@ mod tests {
         assert!(matches!(forgotten, IdentityInTheList::ForgottenUntilListed));
     }
 
-    /// Sort by name with Case on (the default) puts a collection in name order. It kept the
-    /// collection's own order.
     #[test]
     fn sort_by_name_orders_a_collection() {
         let dir = crate::support::test_support::temp_dir();
@@ -5990,8 +5537,7 @@ mod tests {
         crate::files::file_io::wait_for_queued_writes();
     }
 
-    /// A sort asked of one collection whose listing is still on its way is not carried to the
-    /// next collection opened. It sorted that one and rewrote its file in the new order.
+    /// Risk: the next collection is sorted, and its file rewritten in the new order.
     #[test]
     fn a_sort_asked_of_one_collection_does_not_reach_the_next() {
         let dir = crate::support::test_support::temp_dir();
@@ -6022,8 +5568,7 @@ mod tests {
         assert_eq!(names, ["d.png", "b.png"]);
     }
 
-    /// A list opened by a relative name is the collection by its absolute path, as Open Recent
-    /// and the last folder keep it. A window started elsewhere opened another list, or none.
+    /// Risk: a window started elsewhere opens another list from Open Recent, or none.
     #[test]
     fn a_list_opened_by_a_relative_name_is_kept_absolute() {
         let dir = std::path::PathBuf::from(format!("glimt-test-app-list-{}", std::process::id()));
@@ -6037,8 +5582,7 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// A list that names a folder, its own folder, `..` or `/` lists only the files in it, so
-    /// no folder can be deleted as an entry of the list.
+    /// Risk: a folder, `..` or `/` named in the list is deleted as an entry of it.
     #[test]
     fn a_list_keeps_only_files() {
         let dir = crate::support::test_support::temp_dir();
@@ -6052,8 +5596,7 @@ mod tests {
         assert_eq!(files, [dir.join("a.png").strip_prefix("/").unwrap()]);
     }
 
-    /// A plain list lists only the files a folder would: a `.m3u` or a downloaded list that names
-    /// a document or a dot file shows neither, for Select All and Delete to act on.
+    /// Risk: a downloaded list names a document or a dot file for Select All and Delete to act on.
     #[test]
     fn a_list_shows_only_the_files_a_folder_would() {
         let dir = crate::support::test_support::temp_dir();
@@ -6068,9 +5611,7 @@ mod tests {
         assert_eq!(app.path(0), real);
     }
 
-    /// A collection's or a plain list's entry named through a link to a folder is listed by its
-    /// real path, the name its marks and stars are kept by and `--remote select`'s client gives.
-    /// Listed as written, the entry showed none of them and the select missed it.
+    /// Marks and stars are kept by the real path, and `--remote select`'s client gives it.
     #[test]
     fn collection_entries_through_a_link_are_listed_by_their_real_paths() {
         let dir = crate::support::test_support::temp_dir();
@@ -6096,9 +5637,8 @@ mod tests {
         }
     }
 
-    /// A collection's entries through a link are named by their real paths as soon as it opens,
-    /// so the image gone to before the listing comes stays shown. Named as written until then,
-    /// the listing's real names were other files, and the view went back to the first image.
+    /// Risk: the listing's real names are other files than those named as written, and the view
+    /// goes back to the first image.
     #[test]
     fn a_collection_through_a_link_keeps_the_image_gone_to_when_listed() {
         let dir = crate::support::test_support::temp_dir();
@@ -6130,9 +5670,7 @@ mod tests {
         assert_eq!(app.path(1), real);
     }
 
-    /// A folder is looked up (whether it is one, and its real path) in the background, and
-    /// nothing in the window changes until the answer comes. Before, the window's thread waited
-    /// for the disk there, which a share that stopped answering held for ever.
+    /// Risk: a share that stopped answering holds the window for ever.
     #[test]
     fn opening_waits_for_its_look_up_in_the_background() {
         let dir = crate::support::test_support::temp_dir();
@@ -6148,9 +5686,7 @@ mod tests {
         assert!(run_background_until(&mut app, &ctx, |app| app.folder.dir() == b));
     }
 
-    /// A look-up that takes long, as on a share that stopped answering, tells that the place is
-    /// still opening and how to stop waiting. Opening another place takes the notice away.
-    /// Before, only the busy pointer showed that something was waited for.
+    /// Opening another place takes the notice away.
     #[test]
     fn a_look_up_that_takes_long_is_told() {
         let dir = crate::support::test_support::temp_dir();
@@ -6161,9 +5697,7 @@ mod tests {
         let _held = app.folder.hold_look_up();
         app.receive_looked_up(&ctx, std::time::Duration::ZERO);
         assert!(app.notice.text().is_none(), "told at once");
-        // A frame between the open and the notice forgets the repaint that the open asked for,
-        // so the look in that frame asks for it again. Before, the notice came only at the
-        // next input after three seconds.
+        // A frame between the open and the notice forgets the repaint that the open asked for.
         for _ in 0..3 {
             ctx.begin_pass(Default::default());
             let _ = ctx.end_pass();
@@ -6183,7 +5717,6 @@ mod tests {
         app.open(&ctx, dir.clone());
         assert!(app.notice.text().is_none());
         // A warning kept under the notice leaves only itself shown when the place opens.
-        // Before, the notice that the place is still opening stayed up with it.
         app.open(&ctx, share.clone());
         app.folder.looking_up_since.as_mut().unwrap().0 = long_ago.unwrap();
         app.receive_looked_up(&ctx, std::time::Duration::ZERO);
@@ -6192,9 +5725,8 @@ mod tests {
         assert_eq!(app.notice.text(), Some("a warning"));
     }
 
-    /// Back pressed twice before the look-up of the place answers goes back one step, and puts
-    /// the place it left onto Forward once. Back followed by a click on another folder leaves
-    /// the history as that click makes it. Before, the history changed at each request.
+    /// Back pressed twice before the look-up of the place answers goes back one step, and Back
+    /// followed by a click on another folder leaves the history as that click makes it.
     #[test]
     fn back_changes_the_history_at_the_answer() {
         let dir = crate::support::test_support::temp_dir();
@@ -6223,10 +5755,7 @@ mod tests {
         assert!(app.folder.forward.is_empty());
     }
 
-    /// A path chosen from Open Recent or typed in the path field that is gone is told, and
-    /// leaves Open Recent, without opening anything. It is looked at in the background too.
-    /// It leaves the recent file as well, which other windows and the next start read. Before,
-    /// it left only this window's menu, and came back after a restart.
+    /// It leaves the recent file too, or it comes back after a restart.
     #[test]
     fn a_path_gone_is_told_and_leaves_open_recent() {
         use crate::files::config;
@@ -6269,14 +5798,11 @@ mod tests {
         .unwrap();
     }
 
-    /// A collection that cannot be read is told, opens nothing, and leaves Go → Back and
-    /// Forward as they were. Before, the place shown went onto Back and Forward was emptied, so
-    /// Back went to the place still shown.
     #[test]
     fn a_collection_that_cannot_be_read_leaves_the_history() {
         let dir = crate::support::test_support::temp_dir();
-        // A collection larger than any file Glimt reads cannot be read, also by root, who
-        // reads a file of mode 000. It is sparse, so it takes no room on the disk.
+        // Larger than any file Glimt reads, so that root cannot read it either. It is sparse, so it
+        // takes no room on the disk.
         let unreadable = dir.join("bad.gqv");
         std::fs::create_dir_all(&dir).unwrap();
         (std::fs::File::create(&unreadable).unwrap())
@@ -6297,9 +5823,8 @@ mod tests {
         assert!(app.folder.collection().is_none());
     }
 
-    /// A share mounted after the user opened another folder is not opened over it. Before, a
-    /// mount that stalled for half a minute took the window back to the share, and the files
-    /// selected meanwhile were gone.
+    /// Risk: a mount that stalled for half a minute takes the window back to the share, and the
+    /// files selected meanwhile are gone.
     #[test]
     fn a_late_mount_leaves_the_folder_opened_since() {
         let dir = crate::support::test_support::temp_dir();
@@ -6318,9 +5843,8 @@ mod tests {
         assert_eq!(app.folder.dir(), here.canonicalize().unwrap());
     }
 
-    /// A file of the same name opened in another folder is another image, so it opens fitted,
-    /// not at the zoom of the one before. The same file opened again keeps its zoom. Both are
-    /// decided when the look-up's answer is applied, not when the open is asked for.
+    /// The same file opened again keeps its zoom. Both are decided when the look-up's answer is
+    /// applied.
     #[test]
     fn the_same_name_in_another_folder_opens_fitted() {
         let dir = crate::support::test_support::temp_dir();
@@ -6345,10 +5869,7 @@ mod tests {
         assert!(app.zoom.is_fitted(), "another folder's x.png opens fitted");
     }
 
-    /// On a share the status bar sums no sizes, of the folder, its tree, the selection or the
-    /// search's matches, and looks at no file for them. Each sum was a look at every file over
-    /// the network, and a tree's was the tree read again after every listing, so a video player
-    /// started on the share waited behind 500,000 round trips that nobody waited for.
+    /// Risk: a video player started on the share waits behind 500,000 looks that nobody waits for.
     #[test]
     fn sizes_on_a_share_are_not_summed() {
         use crate::files::new_names::test_mount;
@@ -6409,10 +5930,7 @@ mod tests {
         );
     }
 
-    /// A share mounted in a folder of a tree on a disk of its own, such as a NAS at
-    /// ~/Pictures/nas, has its tree's sizes not summed either, while the folder alone, without
-    /// its subfolders, is summed. Before, only the top folder was looked at, and the sum read
-    /// the whole share again after each listing.
+    /// Such as a NAS at ~/Pictures/nas. The folder alone, without its subfolders, is summed.
     #[test]
     fn a_share_mounted_inside_the_tree_is_not_summed() {
         use crate::files::new_names::test_mount;
@@ -6452,10 +5970,8 @@ mod tests {
         test_mount(&dir.join("nas"), None);
     }
 
-    /// A collection's list is under "/", which no walk reads as a tree, also with View →
-    /// Subfolders on. So a share mounted anywhere, such as GNOME's gvfs folder, leaves the sums
-    /// of its selection and matches alone. Before, "/" was asked about every mount below it, and
-    /// the sizes of local files were said to be on a network folder.
+    /// Risk: a share mounted anywhere, such as GNOME's gvfs folder, has the sizes of local files
+    /// said to be on a network folder.
     #[test]
     fn a_collection_with_subfolders_on_is_not_taken_for_a_tree() {
         use crate::files::new_names::test_mount;
@@ -6486,12 +6002,8 @@ mod tests {
         test_mount(&dir.join("nas"), None);
     }
 
-    /// A tree opened with View → Subfolders gets each part into the list in the order chosen,
-    /// as its whole list comes, also by date and descending, where each image goes in by what
-    /// the listing thread looked at of it, among what the list keeps of its own images, and by
-    /// name without Case and by number. Before, a
-    /// part was merged by its bytes in every order, so in an order by date the tree's images
-    /// were in the wrong places until the whole tree was read.
+    /// Risk: a part merged by its bytes puts the tree's images in the wrong places in an order by
+    /// date until the whole tree is read.
     #[test]
     fn the_parts_of_a_tree_go_into_the_list_in_its_order() {
         use crate::model::listing::Sort;
@@ -6542,20 +6054,15 @@ mod tests {
         }
     }
 
-    /// In an order by date, the listing of a tree looks at each image once: a part looks at its
-    /// new images, a part that could not be sent keeps what it looked at for the next one, and
-    /// the whole list is sorted by what the parts looked at, so there only the images that the
-    /// list held before are looked at. The window puts each part into the list by what the list
-    /// keeps of its own images, with no look at a file, here into a list already in that order.
-    /// Before, the listing thread looked at each new image three times, when its part was sorted,
-    /// when it was placed among a copy of the list's names and when the whole list was sorted,
-    /// and once more after a part could not be sent.
+    /// A part looks at its new images, a part that could not be sent keeps its looks for the next
+    /// one, and for the whole list only the images that the list held before are looked at. The
+    /// window looks at none.
     #[test]
     fn a_tree_in_date_order_looks_at_each_image_once() {
         use crate::model::listing::{FILES_LOOKED_AT, Sort};
         let dir = crate::support::test_support::temp_dir();
-        // The dates go the other way to the names, so a part put in by its names would be in
-        // the wrong place.
+        // The dates go the other way to the names, so a part put in by its names would be in the
+        // wrong place.
         let names: Vec<String> = (["x.png", "y.png"].map(String::from).into_iter())
             .chain((0..12).map(|k| format!("d{}/{k:02}.png", k % 3)))
             .collect();
@@ -6589,8 +6096,8 @@ mod tests {
             FILES_LOOKED_AT.set(looks);
             parts += 1;
             if parts == 2 {
-                // A part that could not be sent, as the window had not taken the one before:
-                // its images and the folder it read go with the next one.
+                // A part that could not be sent, as the window had not taken the one before: its
+                // images and the folder it read go with the next one.
                 let Some(Ok((rel, _, files, _))) = fed.walk.next() else {
                     panic!("no folder left to read");
                 };
@@ -6616,11 +6123,7 @@ mod tests {
         );
     }
 
-    /// Show Hidden Files turned off takes the hidden images out of the list at once, also those
-    /// in a hidden folder of a tree, before the tree is read again, and the Types menu takes out
-    /// the images of a type it no longer lists. Before, they stayed until the whole list came,
-    /// minutes later for a tree on a share, and a slideshow went on showing the images just
-    /// hidden.
+    /// Risk: a slideshow of a tree on a share goes on showing for minutes the images just hidden.
     #[test]
     fn images_no_longer_shown_leave_the_list_at_once() {
         let dir = crate::support::test_support::temp_dir();
@@ -6655,12 +6158,9 @@ mod tests {
             .is_listing()));
     }
 
-    /// On a share, in an order that looks at the files, a part's looks at its images wait for
-    /// the image that the window waits for, before each look and not only before the folder,
-    /// and a hundred looks wait for it at most `WALK_WAITS_FOR_IMAGES_AT_MOST` in all, so the
-    /// walk never stops for good. On a disk of its own they never wait. Before, a part looked at
-    /// the new images of every folder since the part before in a row, 600 to 900 EXIF reads
-    /// after one wait, and the image awaited queued behind them (#256).
+    /// A hundred looks wait at most `WALK_WAITS_FOR_IMAGES_AT_MOST` in all, so the walk never stops
+    /// for good. Risk: a part looks at 600 to 900 images in a row, and the image awaited queues
+    /// behind them (#256).
     #[test]
     fn a_parts_looks_wait_for_the_image_awaited() {
         use std::time::{Duration, Instant};
@@ -6711,8 +6211,7 @@ mod tests {
             took >= Duration::from_millis(350),
             "the looks waited: {took:?}"
         );
-        // An image awaited all along holds a part's 40 looks for a second in all, not for each,
-        // as they are fewer than the hundred looks that share one budget.
+        // An image awaited all along holds a part's 40 looks for a second in all, not for each.
         app.start_listing(&ctx);
         let mut fed = feed(&mut app);
         awaited.set(vec![dir.join("a.png")]);
@@ -6725,13 +6224,9 @@ mod tests {
         awaited.set(Vec::new());
     }
 
-    /// On a share, in an order that looks at the files, the looks that put the list's rows in
-    /// another order after a sort change, and the looks of the sort of the whole list, wait for
-    /// the image that the window waits for, as a part's looks do: up to a second in every
-    /// hundred looks, so that a long run of them pauses again and again and never stops for
-    /// good. Before, the list put in another order shared one second with the part's own looks,
-    /// and the sort of the whole list never waited, so on a share minutes of EXIF reads went
-    /// before the slideshow's next image.
+    /// The looks that put the list in another order and those of the sort of the whole list wait
+    /// too, up to a second in every hundred looks. Risk: minutes of EXIF reads on a share go before
+    /// the slideshow's next image.
     #[test]
     fn every_look_of_a_walk_waits_for_the_image_awaited() {
         use std::time::{Duration, Instant};
@@ -6782,10 +6277,8 @@ mod tests {
         awaited.set(Vec::new());
     }
 
-    /// A rename of the shown image while its decode is on the way asks for it again under its
-    /// new name. Before, a rename that kept the list's order left the decode waited for under
-    /// the old name, so the listing after it asked for nothing, the late answer was dropped as
-    /// another file's, and the image stayed blank and the window busy.
+    /// Risk: the late answer is dropped as another file's, and the image stays blank and the window
+    /// busy.
     #[test]
     fn a_rename_asks_again_for_a_decode_on_the_way() {
         let dir = crate::support::test_support::temp_dir();
@@ -6793,8 +6286,7 @@ mod tests {
         let (mut app, ctx) = app_on(&dir);
         app.config.auto_refresh = false;
         assert!(run_background_until(&mut app, &ctx, |a| !a.working()));
-        // A decode is on its way and its answer has not come (none is sent here), as on a slow
-        // share or a busy computer.
+        // A decode is on its way and its answer has not come (none is sent here).
         app.list.forget_loaded_image(0);
         let job = (u64::MAX, dir.join("b.png"), [2, 2]);
         app.list.ask_decode((0, false), job);
@@ -6807,11 +6299,7 @@ mod tests {
         assert_eq!(loaded, Some(dir.join("c.png")));
     }
 
-    /// A rename moves the renamed row to its place in the list's order, by name in Name order
-    /// and in an EXIF order among images with no EXIF date, so that the parts of a tree read
-    /// after it go in at their places, and the image shown and the selection stay on the renamed
-    /// file. Before, the row kept its place under its new name, and a later part was placed by a
-    /// binary search over rows out of order.
+    /// Risk: a later part of the tree is placed by a binary search over rows out of order.
     #[test]
     fn a_rename_keeps_the_rows_in_their_order() {
         use crate::model::listing::Sort;
@@ -6856,19 +6344,15 @@ mod tests {
     }
 
     /// The listing that `start_listing` started, read by the test a folder at a time in place of
-    /// its thread, so that its parts and its whole list come between the other events in an
-    /// order that the test chooses.
+    /// its thread, so that the test chooses the order of its parts and the other events.
     struct FedListing {
         listing: std::sync::mpsc::Sender<super::Listed>,
         parts: std::sync::mpsc::SyncSender<super::TreePart>,
-        /// What its parts sent, with the names that the list held when the listing started,
-        /// as the listing thread holds it.
+        /// As the listing thread holds it.
         sent: crate::model::listing_thread::PartsSent,
-        /// The images that the walk found so far.
         so_far: Vec<super::ListedName>,
-        /// The walk of the tree, the listing thread's own (`walk_of`), a folder at each part.
         walk: Walk,
-        /// The listing's stop flag, which another listing replaces.
+        /// Another listing replaces it.
         stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     }
 
@@ -6876,14 +6360,13 @@ mod tests {
     use std::ffi::OsString;
     use std::path::PathBuf;
 
-    /// A walk of a tree, a folder at a time.
+    /// A folder at a time.
     type Walk =
         Box<dyn Iterator<Item = Result<crate::model::listing::WalkedFolder, super::Unread>>>;
 
-    /// The walk of the folder shown as the listing thread walks it (`listing::walk`), with its
-    /// links followed inside the tree, each folder read once by its disk identity and the hidden
-    /// ones left out, except that a folder named `locked` cannot be read, as one without
-    /// permission on a share (the tests run as root, which reads every folder).
+    /// The walk of the folder shown as the listing thread makes it, except that a folder named
+    /// `locked` cannot be read, as one without permission on a share (the tests run as root, which
+    /// reads every folder).
     fn walk_of(app: &crate::App) -> Walk {
         let list = |path: &std::path::Path, types| match path.file_name() == Some("locked".as_ref())
         {
@@ -6899,8 +6382,8 @@ mod tests {
         ))
     }
 
-    /// Returns the images that the tree on disk holds as `walk_of` reads it, by their names in
-    /// the list, and the folders it could not read.
+    /// The images that the tree on disk holds, by their names in the list, and the folders that
+    /// `walk_of` could not read.
     fn tree_on_disk(app: &crate::App) -> (Vec<super::ListedName>, Vec<super::Unread>) {
         let (mut files, mut left_out) = (Vec::new(), Vec::new());
         for walked in walk_of(app) {
@@ -6913,8 +6396,7 @@ mod tests {
         (files, left_out)
     }
 
-    /// Asserts that the list holds every image of the tree on disk and no other name, each
-    /// once.
+    /// And no other name, each once.
     fn assert_list_holds_the_tree(app: &crate::App, at: &str) {
         let disk: HashSet<OsString> = tree_on_disk(app).0.into_iter().map(|f| f.0).collect();
         let list: HashSet<&OsString> = app.list.files().iter().collect();
@@ -6927,10 +6409,8 @@ mod tests {
         );
     }
 
-    /// Takes the listing that runs from its thread, which stops, and feeds it from the test.
-    /// It is a listing of a tree, so it sends parts, in the listing's order. What it sends of
-    /// them is made as the listing's thread makes it (`App::parts_from`, `PartsFrom::parts_sent`),
-    /// from the list as it is when the listing has just started.
+    /// Takes the listing that runs from its thread, which stops, and feeds it from the test. What
+    /// it sends is made as the thread makes it (`App::parts_from`, `PartsFrom::parts_sent`).
     fn feed(app: &mut crate::App) -> FedListing {
         assert!(
             app.folder.listing_sends_parts,
@@ -6959,9 +6439,8 @@ mod tests {
         }
     }
 
-    /// Feeds a listing that started since `fed` was made, after the window's frame has started
-    /// the one that a change asked for (`relist_later`). A listing that no longer runs leaves
-    /// none to feed.
+    /// Feeds a listing that started since `fed` was made, after the window's frame has started the
+    /// one that a change asked for (`relist_later`).
     fn feed_what_runs(
         app: &mut crate::App,
         ctx: &eframe::egui::Context,
@@ -6979,13 +6458,10 @@ mod tests {
         }
     }
 
-    /// Reads the next folder of the fed listing's walk and sends the images in it that are new
-    /// to the list as a part, with the folders read whole where a name may be gone, as the
-    /// listing thread does, and the window takes it. A folder that cannot be read is left out,
-    /// as `list_tree` leaves it out. Afterwards the list holds every image of that folder, and
-    /// no name of it that it lacks now, nor one below a folder of it that is gone, judged by
-    /// the walk's rules: a hidden folder the walk reached through a link is not gone from its
-    /// parent. Returns false when the walk has read every folder.
+    /// Reads the next folder of the walk and sends the images in it that are new to the list as a
+    /// part, which the window takes. Afterwards the list holds every image of that folder, and no
+    /// name of it that it lacks now, nor one below a folder of it that is gone, judged by the
+    /// walk's rules. Returns false when the walk has read every folder.
     fn send_part(app: &mut crate::App, ctx: &eframe::egui::Context, fed: &mut FedListing) -> bool {
         let (rel, dirs, files) = loop {
             match fed.walk.next() {
@@ -7015,8 +6491,8 @@ mod tests {
             fed.sent.part_sent(fed.so_far.len());
         }
         app.receive_listing(ctx, std::time::Duration::ZERO);
-        // Nothing of the folder read is in the list that the folder no longer holds, by the tree
-        // on disk: a folder below it is there when the walk of the tree reaches it.
+        // Nothing of the folder read is in the list that the folder no longer holds: a folder below
+        // it is there when the walk of the tree reaches it.
         let subfolders: Vec<PathBuf> = (dirs.iter())
             .filter_map(|d| d.file_name())
             .map(|n| rel.join(n))
@@ -7057,8 +6533,7 @@ mod tests {
         true
     }
 
-    /// Sends the fed listing's whole list, the tree as it is now in the sort order, with the
-    /// folders it could not read, and the window takes it.
+    /// The tree as it is now in the sort order, with the folders it could not read.
     fn send_whole(app: &mut crate::App, ctx: &eframe::egui::Context, fed: &FedListing) {
         let dir = app.folder.dir().to_path_buf();
         let (files, left_out) = tree_on_disk(app);
@@ -7078,7 +6553,7 @@ mod tests {
         app.receive_listing(ctx, std::time::Duration::ZERO);
     }
 
-    /// Takes the decodes in flight, so that the slideshow's next step does not wait for one.
+    /// So that the slideshow's next step does not wait for a decode.
     fn decode_all(app: &mut crate::App, ctx: &eframe::egui::Context) {
         let start = std::time::Instant::now();
         while !app.list.decodes_pending().is_empty()
@@ -7089,39 +6564,23 @@ mod tests {
         }
     }
 
-    /// A slideshow of a tree never changes the order of the file list, whatever comes in
-    /// whatever order: parts of its walk, whole lists, F5, a delete, a move and a rename of a
-    /// file and of a subfolder, another sort order (by name with and without Case, descending,
-    /// by number, and each order that looks at the files) also in the middle of a walk, Show
-    /// Hidden Files on and off, R on and off, Left, Right, Home and End, also with Shift, its own
-    /// steps, an image shown by hand, a search narrowed, widened and cleared, Repeat on and off,
-    /// a stop and a start, one image opened in an order that looks at the files and then its
-    /// tree read (also as `--slideshow photo.jpg` with Include Subfolders), a sidecar's
-    /// relisting in each order that looks at the files, with a file deleted between its start
-    /// and its whole list, which in an EXIF date order keeps the list's order, and one to three
-    /// names listed in such an order before another one is chosen and the parts come in it,
-    /// with a file moved away before the first part. Images picked with Ctrl+click and then an
-    /// arrow key, Home or End, with or without Shift, leave the image on screen as an action's
-    /// only target, a stop on an image of one of several folders given goes back to their own
-    /// images, and a whole list that comes after a stop keeps the image stopped on. The tree has
-    /// a link into a hidden folder (hidden files not shown at first), a folder reached by two
-    /// paths and a folder that cannot be read, its images have dates in another order than their
-    /// names, and the walk is the listing thread's own. After each event no name is twice in the
-    /// list, the list is in the order that its rows hold, every row carries a key of that order
-    /// in an order that looks at the files, and none is gone from the list that the tree on disk
-    /// still holds. After each part the list is in the listing's order, which the first part
-    /// after another order was chosen puts it in, and after each whole list and each stop the
-    /// list is the tree on disk in its sort order. Every listing of the tree sends parts, so the
-    /// list grows while it is read, also a `--slideshow` start with several folders of the tree.
-    /// The slideshow shows no image twice in a round, and neither shows nor plans an image that
-    /// the search hides. Without Repeat it ends at the step after every image the search shows
-    /// was shown, and not before, and with Repeat the next round begins only then. No tick holds
-    /// the slideshow. After R off, and in order after an image shown by hand, the next image is
-    /// the next row after the one shown that the round has not shown, Left goes back through the
-    /// images shown and Right forward again, and a stop keeps the image shown, scrolled to in the
-    /// list. The events come from a seeded xorshift, in both orders, with Repeat on and off at
-    /// the start. Before, the slideshow put its own order into the list and merged every listing
-    /// into it, and four rounds of audits found images lost from the list or shown twice there.
+    /// A slideshow of a tree never changes the order of the file list, whatever comes in whatever
+    /// order. `play_a_tree_through_events` draws the events from a seeded xorshift: parts of the
+    /// walk, whole lists, file operations, other sort orders, hidden files, searches, the
+    /// slideshow's keys, stops and starts. The tree has a link into a hidden folder, a folder
+    /// reached by two paths and one that cannot be read, and its images have dates in another order
+    /// than their names.
+    /// After each event:
+    /// - no name is twice in the list, the list is in the order that its rows hold, with a key of
+    ///   it for each row, and no image that the tree on disk holds has left it;
+    /// - after a part the list is in the listing's order, and after a whole list or a stop it is
+    ///   the tree on disk in its sort order;
+    /// - the slideshow shows no image twice in a round, and neither shows nor plans one that the
+    ///   search hides. Without Repeat it ends when every image was shown, and with Repeat the next
+    ///   round begins only then;
+    /// - Left goes back through the images shown and Right forward again, and a stop keeps the
+    ///   image shown.
+    /// Risk: images lost from the list or shown twice.
     #[test]
     fn a_slideshow_keeps_its_order_through_every_listing() {
         for seed in [0x9e37_79b9_u64, 0x85eb_ca6b, 0xc2b2_ae35] {
@@ -7133,9 +6592,8 @@ mod tests {
         }
     }
 
-    /// What the test knows of the slideshow of `play_a_tree_through_events`, from what it showed:
-    /// the names it showed in this round, the names it showed, the oldest first, and how many
-    /// steps Left has gone back from the newest one.
+    /// What the test knows of the slideshow from what it showed: the names of this round, all the
+    /// names, the oldest first, and how many steps Left has gone back from the newest.
     #[derive(Default)]
     struct SlidesSeen {
         round: HashSet<OsString>,
@@ -7144,15 +6602,14 @@ mod tests {
     }
 
     impl SlidesSeen {
-        /// A round begins with `on_screen` shown, and `on_screen` is the newest in the history.
+        /// `on_screen` is the newest in the history.
         fn begin(&mut self, on_screen: OsString) {
             self.round = [on_screen.clone()].into();
             self.history.push(on_screen);
             self.back = 0;
         }
 
-        /// The image the history shows `back` steps back, past the images the list `files` no
-        /// longer holds, or `None` when the history has none there.
+        /// The image the history shows `back` steps back, past the images the list no longer holds.
         fn step(&self, files: &[OsString], older: bool) -> Option<(usize, OsString)> {
             let mut back = self.back;
             loop {
@@ -7167,11 +6624,9 @@ mod tests {
             }
         }
 
-        /// Notes the image on screen in `app` as shown in this round, as the newest of the
-        /// history, when it is not `same_image` and so came into the first pane in another way
-        /// than by the slideshow: the image shown was deleted or left the list, and the next one
-        /// took its place. The slideshow notes it too (`follow_list_in_slideshow`). Then
-        /// `same_image` is that image.
+        /// Notes the image on screen as shown in this round when it is not `same_image`, and so
+        /// came into the first pane in another way than by the slideshow: the image shown was
+        /// deleted or left the list. The slideshow notes it too (`follow_list_in_slideshow`).
         fn note_shown_elsewhere(&mut self, app: &crate::App, same_image: &mut Option<OsString>) {
             let now = app.list.files().get(app.list.shown()).cloned();
             if app.slideshow.is_running() && now.is_some() && now != *same_image {
@@ -7183,8 +6638,7 @@ mod tests {
         }
     }
 
-    /// Returns what `name` in `dir` is sorted by in `by`, looked at through a gate of a disk of
-    /// its own, which never waits.
+    /// Looked at through a gate of a disk of its own, which never waits.
     fn sort_key_of(
         dir: &std::path::Path,
         name: &OsString,
@@ -7195,7 +6649,6 @@ mod tests {
         gate.sort_key(&dir.join(name), by)
     }
 
-    /// Asserts that `names`, files in `dir`, are in the order `order` (`listing::in_order`).
     fn assert_in_order(
         dir: &std::path::Path,
         names: &[&OsString],
@@ -7215,8 +6668,7 @@ mod tests {
         }
     }
 
-    /// Returns the folders of the tree at `dir` with their images, as `listing::walk` reads
-    /// them.
+    /// As `listing::walk` reads them.
     fn walk_by_folder(dir: &std::path::Path) -> Vec<crate::model::listing::WalkedFolder> {
         let types = crate::model::listing::Types {
             images: true,
@@ -7230,10 +6682,9 @@ mod tests {
             .collect()
     }
 
-    /// Returns the name of the next row after the image shown that `round` lacks, among the
-    /// rows that the list shows (the search's matches, or every image), going on from the first
-    /// row after the last. A shown image that the search hides counts as before the first row.
-    /// Returns `None` when the round has shown every row.
+    /// The next row after the image shown that `round` lacks, among the rows that the list shows,
+    /// going on from the first row after the last. A shown image that the search hides counts as
+    /// before the first row. `None` when the round has shown every row.
     fn next_unshown(app: &crate::App, round: &HashSet<OsString>) -> Option<OsString> {
         let files = app.list.files();
         let rows: Vec<usize> = match app.list.matches() {
@@ -7247,10 +6698,8 @@ mod tests {
             .cloned()
     }
 
-    /// A `--slideshow` start with the first two folders of `subfolders` in the tree `dir`, each
-    /// with its subfolders, as the step `at` of `play_a_tree_through_events` makes it: the
-    /// slideshow starts while their trees are read, as their listing sends parts, and once they
-    /// are read the list holds every image of both. Then `dir` is opened again.
+    /// A `--slideshow` start with the first two folders of `subfolders`, each with its subfolders.
+    /// Once their trees are read the list holds every image of both. Then `dir` is opened again.
     fn several_folders_with_slideshow(
         app: &mut crate::App,
         ctx: &eframe::egui::Context,
@@ -7259,8 +6708,8 @@ mod tests {
         at: &str,
     ) {
         app.stop_slideshow(ctx);
-        // The slideshow takes its first step at once and then none, and with Repeat it does
-        // not end when the search shows few images, so that it runs at the end of the listing.
+        // The slideshow takes its first step at once and then none, and with Repeat it does not end
+        // when the search shows few images, so that it runs at the end of the listing.
         let delay = std::mem::replace(&mut app.config.slideshow_delay, 3600);
         let repeat = std::mem::replace(&mut app.config.slideshow_repeat, true);
         let both: Vec<PathBuf> = subfolders[..2].iter().map(|s| dir.join(s)).collect();
@@ -7294,11 +6743,10 @@ mod tests {
         crate::support::test_support::open_now(app, ctx, dir.to_path_buf());
     }
 
-    /// Opens the image `name` of the tree shown, in the order `order`, as the step `at` of
-    /// `play_a_tree_through_events` makes it: while a listing runs, so that the image's folder is
-    /// read anew and the list is that image alone, and then the slideshow starts. With
-    /// `slideshow_first`, View → Subfolders is off, and the slideshow of the subfolders starts
-    /// before the folder is read, as `--slideshow photo.jpg` with Include Subfolders starts it.
+    /// Opens the image `name` while a listing runs, so that its folder is read anew and the list is
+    /// that image alone, and then starts the slideshow. With `slideshow_first`, the slideshow of
+    /// the subfolders starts before the folder is read, as `--slideshow photo.jpg` with Include
+    /// Subfolders starts it.
     fn open_one_image(
         app: &mut crate::App,
         ctx: &eframe::egui::Context,
@@ -7326,12 +6774,10 @@ mod tests {
         assert!(app.folder.reads_tree_in_parts(), "its tree in parts: {at}");
     }
 
-    /// A `--slideshow` with the first two folders of `subfolders` in the tree `dir`, each with
-    /// its subfolders, stopped on an image of the first folder itself, as the step `at` of
-    /// `play_a_tree_through_events` makes it: the list goes back to the own images of both
-    /// folders, and the image stays shown. Before, a stop decided by a "/" in the name, which
-    /// every name of several folders holds, and the list kept the subfolders. Then `dir` is
-    /// opened again.
+    /// A `--slideshow` with the first two folders of `subfolders`, stopped on an image of the first
+    /// folder itself: the list goes back to the own images of both folders, and the image stays
+    /// shown. Every name of several folders holds a "/", so that does not tell a subfolder. Then
+    /// `dir` is opened again.
     fn several_folders_stopped_on_their_own(
         app: &mut crate::App,
         ctx: &eframe::egui::Context,
@@ -7419,7 +6865,7 @@ mod tests {
         app.config.sort = crate::model::listing::Sort::Name;
         app.config.sort_ascending = true;
         app.config.sort_case_sensitive = true;
-        // View → Subfolders is on, so that a stop keeps the tree that the test's walk reads.
+        // On, so that a stop keeps the tree that the test's walk reads.
         app.folder.subfolders_this_session = true;
         app.config.slideshow_subfolders = true;
         app.config.slideshow_random = random;
@@ -7449,10 +6895,9 @@ mod tests {
             let mut event = next(33);
             let at = format!("{case}, step {step}, event {event}");
             // Images picked with Ctrl+click, and then an arrow key, Home or End in the slideshow,
-            // as events 12, 13, 15 and 16 make them, half of the time with Shift held: as
-            // anywhere, a move without Shift clears the selection, so a Delete, Move, keyword or
-            // mark after it acts on the image on screen. In a slideshow a move with Shift is a
-            // plain move too, as its moves are not along the rows.
+            // half of the time with Shift held: the move clears the selection, so a Delete, Move,
+            // keyword or mark after it acts on the image on screen. In a slideshow a move with
+            // Shift is a plain move too.
             let rows: Vec<usize> = (0..app.list.files().len())
                 .filter(|&i| app.list.shows_file(i))
                 .collect();
@@ -7471,10 +6916,10 @@ mod tests {
                 .filter(|&(i, _)| app.list.shows_file(i))
                 .map(|(_, name)| name.clone())
                 .collect();
-            // The image shown before the event, under its new name when the event renamed it.
+            // Under its new name when the event renamed it.
             let mut same_image = shown_before.clone();
-            // The step of the slideshow that this event made: a new image picked (true), or a
-            // step through the history (false).
+            // The step of the slideshow that this event made: a new image (true), or a step through
+            // the history (false).
             let mut picked = None;
             match event {
                 0..=2 => {
@@ -7484,8 +6929,8 @@ mod tests {
                         send_whole(&mut app, &ctx, f);
                         assert_list_holds_the_tree(&app, &at);
                     }
-                    // A part goes in only into a list of the listing's order, which the first
-                    // part after another order was chosen puts the list in.
+                    // A part goes in only into a list of the listing's order, which the first part
+                    // after another order was chosen puts the list in.
                     if fed.is_some() {
                         let order = Some(in_config(&app));
                         assert_eq!(app.list.rows().order(), order, "after a part: {at}");
@@ -7502,8 +6947,8 @@ mod tests {
                     let on = !app.config.slideshow_random;
                     app.set_random_order(&ctx, on);
                     assert_eq!(app.list.files(), order_before, "R changed the list: {at}");
-                    // After R off, the next image is the next one in the list after the one
-                    // shown that the round has not shown.
+                    // After R off, the next image is the next one in the list after the one shown
+                    // that the round has not shown.
                     if !on && seen.back == 0 && app.list.files().len() > 1 {
                         seen.round.extend(shown_before.clone());
                         let expected = next_unshown(&app, &seen.round);
@@ -7518,9 +6963,8 @@ mod tests {
                     }
                 }
                 6 | 7 if !app.list.files().is_empty() => {
-                    // A delete, or a move to another subfolder, of an image of the list. Both
-                    // take it out of the list and read the folder again once no listing runs.
-                    // An entry whose file is gone (under a subfolder renamed) is left alone.
+                    // A delete, or a move to another subfolder, of an image of the list. An entry
+                    // whose file is gone (under a subfolder renamed) is left alone.
                     let i = next(app.list.files().len());
                     let from = dir.join(&app.list.files()[i]);
                     let to = dir
@@ -7537,8 +6981,7 @@ mod tests {
                 }
                 8 if !app.list.files().is_empty() => {
                     // A rename of a file, in its folder or to a name at the top that comes after
-                    // every subfolder, also those not read yet: the row goes to its place in the
-                    // list's order, and the folder is read again.
+                    // every subfolder, also those not read yet.
                     let i = next(app.list.files().len());
                     let old = app.list.files()[i].clone();
                     let new = match next(2) {
@@ -7562,8 +7005,7 @@ mod tests {
                     app.start_listing(&ctx);
                 }
                 9 | 10 => {
-                    // A rename of a subfolder, or a move of one into another, or a delete of
-                    // one: the folder is read again.
+                    // A rename of a subfolder, or a move of one into another, or a delete of one.
                     let k = next(subfolders.len());
                     renamed += 1;
                     let from = subfolders[k].clone();
@@ -7593,9 +7035,8 @@ mod tests {
                 }
                 11 => {
                     app.toggle_hidden_files(&ctx);
-                    // Turned off, no image in a hidden folder is left in the list but those the
-                    // walk brings again through a link, at once and not when the whole list
-                    // comes.
+                    // Turned off, no image in a hidden folder is left in the list at once, until
+                    // the walk brings some again through a link.
                     if !app.config.show_hidden {
                         let hidden: Vec<&OsString> = (app.list.files().iter())
                             .filter(|f| f.as_encoded_bytes().starts_with(b"."))
@@ -7644,7 +7085,7 @@ mod tests {
                     };
                     app.move_along(&ctx, key);
                     let now = shown_file(&app).unwrap();
-                    // The first or the last row that the list shows, of the search's matches.
+                    // Of the search's matches.
                     let files = app.list.files();
                     let expected = match (app.list.matches(), event) {
                         (None, 15) => files.first(),
@@ -7655,8 +7096,7 @@ mod tests {
                     // When the search shows no image, Home and End do nothing.
                     if let Some(expected) = expected {
                         assert_eq!(&now, expected, "Home or End: {at}");
-                        // Shown as a click shows it, it joins the history when it is another
-                        // image.
+                        // Shown as a click shows it, it joins the history when it is another image.
                         if Some(&now) != same_image.as_ref() {
                             seen.history.push(now.clone());
                             seen.back = 0;
@@ -7690,9 +7130,8 @@ mod tests {
                     app.start_listing(&ctx);
                 }
                 21 | 22 if !app.list.files().is_empty() => {
-                    // An image shown by hand: a click in the file list, on a pane or
-                    // `--remote show`. It is shown in this round, and in order the next slide is
-                    // the next row after it that the round has not shown.
+                    // An image shown by hand: a click in the file list, on a pane or `--remote
+                    // show`.
                     let i = next(app.list.files().len());
                     app.show_file(&ctx, i);
                     let now = shown_file(&app).unwrap();
@@ -7730,11 +7169,9 @@ mod tests {
                     same_image = shown_file(&app);
                 }
                 26 | 27 => {
-                    // One image opened in an order that looks at the files, from the file
-                    // manager or as `glimt photo.jpg`, and then its tree read in parts. Or
-                    // `--slideshow photo.jpg` with Include Subfolders: the slideshow of the
-                    // subfolders starts before the folder is read. The list is that image alone,
-                    // with no key, and every part goes in by the keys.
+                    // One image opened in an order that looks at the files, and then its tree read
+                    // in parts, or `--slideshow photo.jpg` with Include Subfolders. The list is
+                    // that image alone, with no key, and every part goes in by the keys.
                     let top = app
                         .list
                         .files()
@@ -7761,7 +7198,7 @@ mod tests {
                 }
                 30 if subfolders.len() > 1 => {
                     // A stop on an image of one of several folders given, itself and not in a
-                    // subfolder: the list goes back to the folders' own images.
+                    // subfolder.
                     several_folders_stopped_on_their_own(&mut app, &ctx, &dir, &subfolders, &at);
                     app.start_slideshow(&ctx);
                     fed = None;
@@ -7776,8 +7213,7 @@ mod tests {
                 }
                 31 => {
                     // The tree opened anew in an order by date, and stopped on the image that its
-                    // first part showed by itself. The whole list that comes after the stop keeps
-                    // the image shown.
+                    // first part showed by itself. The whole list that comes after keeps it.
                     app.stop_slideshow(&ctx);
                     let c = &mut app.config;
                     (c.sort, c.sort_ascending, c.sort_case_sensitive) =
@@ -7811,11 +7247,9 @@ mod tests {
                 }
                 28 => {
                     // A sidecar written in an order that looks at the files: the folder is read
-                    // again. In an EXIF date order, as no name is new, its whole list keeps the
-                    // list's order and comes without keys, as no file was looked at
-                    // (`listing::kept_order`). Half of the time a file is deleted between the
-                    // start of that listing and its whole list, which still holds it, as the
-                    // listing read it before it went.
+                    // again. In an EXIF date order its whole list keeps the list's order and comes
+                    // without keys (`listing::kept_order`). Half of the time a file is deleted
+                    // between the start of that listing and its whole list, which still holds it.
                     use crate::model::listing::Sort;
                     let orders = [
                         (Sort::ExifOriginal, true, true),
@@ -7833,8 +7267,8 @@ mod tests {
                     if let Some(f) = fed.as_ref() {
                         send_whole(&mut app, &ctx, f);
                     }
-                    // The whole list may have taken the image shown out, and the next one is
-                    // shown before the image deleted below, which may be that one.
+                    // The whole list may have taken the image shown out, and the next one is shown
+                    // before the image deleted below, which may be that one.
                     seen.note_shown_elsewhere(&app, &mut same_image);
                     app.start_listing(&ctx);
                     feed_what_runs(&mut app, &ctx, &mut fed);
@@ -7918,17 +7352,16 @@ mod tests {
                     assert!(app.panel.scrolls_to_shown(), "scrolled to it: {at}");
                 }
             }
-            // An image that came into the first pane in another way than by the slideshow is
-            // shown in this round.
+            // An image that came into the first pane in another way than by the slideshow is shown
+            // in this round.
             if picked.is_none() && !matches!(event, 15 | 16) {
                 seen.note_shown_elsewhere(&app, &mut same_image);
             }
             let now = shown_file(&app);
             if picked == Some(true) {
-                // A new image: one the round has not shown, or the first of a new round with
-                // Repeat once every image that the search shows was shown. Without Repeat, the
-                // slideshow stops at that step instead. The image on screen counts as shown,
-                // also when it came there because the one before it was deleted.
+                // A new image: one the round has not shown, or the first of a new round with Repeat
+                // once every image was shown. The image on screen counts as shown, also when it
+                // came there because the one before it was deleted.
                 seen.round.extend(shown_before.clone());
                 let all_shown = rows_before.iter().all(|f| seen.round.contains(f));
                 if !app.slideshow.is_running() {
@@ -7952,13 +7385,11 @@ mod tests {
                     seen.history.push(now);
                     seen.back = 0;
                 } else {
-                    // It stays only when the search shows no other image than the one on
-                    // screen.
+                    // It stays only when the search shows no other image than the one on screen.
                     let others = rows_before.iter().any(|f| Some(f) != shown_before.as_ref());
                     assert!(!others, "a tick held the slideshow: {at}");
-                    // Every image the search shows was shown, and with Repeat the tick began a
-                    // new round, in which only the image on screen counts as shown. An empty
-                    // list has no tick.
+                    // With Repeat the tick began a new round, in which only the image on screen
+                    // counts as shown. An empty list has no tick.
                     if !order_before.is_empty() {
                         seen.round = shown_before.iter().cloned().collect();
                     }
@@ -7987,8 +7418,7 @@ mod tests {
                 );
             }
             feed_what_runs(&mut app, &ctx, &mut fed);
-            // Nothing that the slideshow plans to show next is an image the search hides, as
-            // the slideshow sees its plan at its next look.
+            // Nothing that the slideshow plans to show next is an image the search hides.
             if app.slideshow.is_running() {
                 app.follow_list_in_slideshow();
                 let hidden: Vec<usize> = (app.slideshow.planned_places())
@@ -8001,9 +7431,6 @@ mod tests {
                 );
             }
             // The round the test keeps is the slideshow's own, for every image of the list.
-            // Before, the test missed the new round that a tick with Repeat begins when the
-            // search shows no image it has not shown, and failed later, only in the runs whose
-            // order by creation time led there.
             if app.slideshow.is_running() {
                 let differ: Vec<(&OsString, bool)> = (app.list.files().iter())
                     .map(|f| (f, seen.round.contains(f)))
@@ -8019,20 +7446,18 @@ mod tests {
             assert_eq!(unique.len(), files.len(), "a name twice in the list: {at}");
             // No image the list held is gone from it while the tree on disk holds it.
             let disk: HashSet<OsString> = tree_on_disk(&app).0.into_iter().map(|f| f.0).collect();
-            // The list is in its order, but for the names that are gone, whose files the order
-            // cannot look at.
+            // But for the names that are gone, whose files the order cannot look at.
             let in_place: Vec<&OsString> = files.iter().filter(|f| disk.contains(*f)).collect();
-            // The list is in the order that its rows hold, and in an order that looks at the
-            // files every row carries a key of that order.
+            // And in an order that looks at the files every row carries a key of that order.
             if let Some(order) = app.list.rows().order() {
                 assert_in_order(&dir, &in_place, order, &at);
             }
             assert_keys_of_the_order(&app, &at);
-            // Show Hidden Files turned off takes out the images of a hidden folder by their
-            // names, also those that the walk reaches through a link, and brings those back.
+            // Show Hidden Files turned off takes out the images of a hidden folder by their names,
+            // also those that the walk reaches through a link, and brings those back.
             let hidden_off = event == 11 && !app.config.show_hidden;
-            // One image opened is the list alone until its tree is read, and so is a tree
-            // opened anew until its walk is read.
+            // One image opened is the list alone until its tree is read, and so is a tree opened
+            // anew until its walk is read.
             let one_opened = matches!(event, 26 | 27 | 31);
             let lost: Vec<&OsString> = (order_before.iter())
                 .filter(|f| !one_opened && disk.contains(*f) && !unique.contains(f))
@@ -8043,8 +7468,8 @@ mod tests {
                 "gone from the list, still on disk: {lost:?}, {at}"
             );
             if !app.slideshow.is_running() {
-                // Stopped by the test or at the end of a round without Repeat. The list is the
-                // tree on disk once it is read, and the slideshow starts again where it stopped.
+                // Stopped by the test or at the end of a round without Repeat. The list is the tree
+                // on disk once it is read, and the slideshow starts again where it stopped.
                 let kept = shown_file(&app);
                 if let Some(f) = fed.as_ref() {
                     send_whole(&mut app, &ctx, f);
@@ -8074,9 +7499,8 @@ mod tests {
         }
     }
 
-    /// Makes a tree of its own for a run of `play_a_tree_through_events`, with `k` images at its
-    /// top and two folders below, and returns it. Its images have sizes and dates in other orders
-    /// than their names.
+    /// A tree for a run of `play_a_tree_through_events`, with `k` images at its top and two folders
+    /// below. Its images have sizes and dates in other orders than their names.
     fn few_names_tree(seed: u64, k: usize) -> crate::support::test_support::TempDir {
         let dir = crate::support::test_support::temp_dir();
         let mut x = seed ^ k as u64;
@@ -8100,12 +7524,10 @@ mod tests {
         dir
     }
 
-    /// Opens the tree `few`, which has the number of images at its top that it is given with,
-    /// in the first of `orders`, and takes the first part of its walk, that folder alone, as
-    /// the step `at` of `play_a_tree_through_events` makes it. Then the second order is chosen,
-    /// and the parts of the walk in it and its whole list come. When `moved`, an image of the
-    /// list is moved into a subfolder before the first of them, which takes it out of the list.
-    /// After each part the list is in its order. Then `dir` is opened again.
+    /// Opens the tree `few` in the first of `orders`, and takes the first part of its walk, that
+    /// folder alone. Then the second order is chosen, and the parts of the walk in it and its whole
+    /// list come. When `moved`, an image of the list is moved into a subfolder before the first of
+    /// them. Then `dir` is opened again.
     fn few_names_then_another_order(
         app: &mut crate::App,
         ctx: &eframe::egui::Context,
@@ -8156,9 +7578,8 @@ mod tests {
         crate::support::test_support::open_now(app, ctx, dir.to_path_buf());
     }
 
-    /// Asserts that in an order that looks at the files every row of the list carries a key,
-    /// and one of that order: a time by date, a size by size, and an EXIF date by an EXIF date.
-    /// The types make this so (`Rows`), and this checks that they do.
+    /// In an order that looks at the files, every row carries a key of that order. The types make
+    /// this so (`Rows`), and this checks that they do.
     fn assert_keys_of_the_order(app: &crate::App, at: &str) {
         use crate::model::listing::{Sort, SortKey};
         let rows = app.list.rows();
@@ -8180,10 +7601,8 @@ mod tests {
         }
     }
 
-    /// The sizes of a collection's files on a share are looked at after the images that the
-    /// window waits for, through the gate. A collection's list is under "/", which is on no
-    /// share. Before, its files on a share were looked at at once, before the slideshow's next
-    /// image.
+    /// Risk: a collection's list is under "/", which is on no share, and its files are looked at
+    /// before the slideshow's next image.
     #[test]
     fn a_collections_sizes_on_a_share_wait_for_the_images_awaited() {
         use crate::files::new_names::test_mount;
@@ -8213,9 +7632,8 @@ mod tests {
         );
         assert!(total > 0 && total != crate::support::format::NOT_COUNTED_ON_A_SHARE);
         decoded.join().unwrap();
-        // A sum whose receiver is dropped, as a new selection or search drops it, looks at no
-        // more files, also while it waits at the gate. Before, it waited out the image and
-        // looked at every file, each through the turn, for nobody.
+        // A sum whose receiver is dropped, as a new selection or search drops it, looks at no more
+        // files, also while it waits at the gate.
         awaited.set(vec![dir.join("shown.jpg")]);
         let (tx, rx) = std::sync::mpsc::channel();
         let mut sum = crate::support::threads::Receiving::of(rx);
@@ -8236,11 +7654,8 @@ mod tests {
         test_mount(&dir, None);
     }
 
-    /// The sort keys of a sorted collection on a share are looked at after the images that the
-    /// window waits for, as its sizes are, and another listing ends the wait. A hundred files
-    /// use up one budget of looks with their sizes (`LOOKS_PER_PAUSE`), so the keys wait with a
-    /// budget of their own. Before, the gate was asked about the collection's folder, "/", which
-    /// is on no share, so the keys did not wait, and the listing's stop did not end the wait.
+    /// And another listing ends the wait. A hundred files use up one budget of looks with their
+    /// sizes (`LOOKS_PER_PAUSE`), so the keys wait with a budget of their own.
     #[test]
     fn a_sorted_collections_keys_on_a_share_wait_for_the_images_awaited() {
         use crate::files::new_names::test_mount;

@@ -1,5 +1,5 @@
 //! The file list: which files are images (by extension and file type), reading a folder or a tree
-//! of them, and sorting them (by name as numbers, date, size or EXIF date).
+//! of them, and sorting them.
 
 use crate::files::external::{is_heif, is_video};
 use crate::files::file_io::Identity;
@@ -21,33 +21,31 @@ pub const EXTS: &[&str] = &[
 /// stored). Only their first page: an LSM file's others are thumbnails.
 pub const TIFF_LIKE: &[&str] = &["tif", "tiff", "lsm", "gel"];
 
-/// HEIC/HEIF photos (iPhone), decoded by ffmpeg with the heic feature.
+/// iPhone photos, decoded by ffmpeg.
 pub const HEIC_EXTS: &[&str] = if cfg!(feature = "heic") {
     &["heic", "heif", "hif"]
 } else {
     &[]
 };
 
-/// AVIF photos, decoded by ffmpeg (dav1d) with the avif feature.
+/// Decoded by ffmpeg (dav1d).
 pub const AVIF_EXTS: &[&str] = if cfg!(feature = "avif") {
     &["avif"]
 } else {
     &[]
 };
 
-/// JPEG XL photos, with the jxl feature.
 pub const JXL_EXTS: &[&str] = if cfg!(feature = "jxl") { &["jxl"] } else { &[] };
 
-/// SVG images, with the svg feature.
 pub const SVG_EXTS: &[&str] = if cfg!(feature = "svg") {
     &["svg", "svgz"]
 } else {
     &[]
 };
 
-/// Each order with its config value and menu label. "modified" is the file's modification time,
-/// which the menu calls "date", the name it had before the other dates came; the help says so.
-/// Glimt 0.106 and older wrote it "date", which the settings read once (`old_names_mapped`).
+/// Each order with its config value and menu label. "modified" is what the menu calls "date", the
+/// name it had before the other dates came. Glimt 0.106 and older wrote it "date", which the
+/// settings read once (`old_names_mapped`).
 pub const SORTS: [(Sort, &str, &str); 8] = [
     (Sort::Name, "name", "Sort by name"),
     (Sort::Number, "number", "Sort by number"),
@@ -67,104 +65,92 @@ pub const SORTS: [(Sort, &str, &str); 8] = [
     (Sort::Extension, "extension", "Sort by extension"),
 ];
 
-/// How long Glimt's own reading of a share waits after a program was started on a file
-/// (`program_started`). A video player on a share reads the start of its file then, and the
-/// share serves Glimt's look at each file of a tree between the player's reads.
+/// How long Glimt's own reading of a share waits after a program was started on a file. A video
+/// player reads the start of its file then, and the share would serve Glimt's looks between the
+/// player's reads.
 const PROGRAM_STARTS_FOR: std::time::Duration = std::time::Duration::from_secs(3);
 
-/// How long the walk of a tree on a share waits for an image that the window waits for
-/// (`ImagesAwaited`). An image whose decode takes longer, on a share that stopped answering, no
-/// longer holds the walk.
+/// How long the walk of a tree on a share waits for an image that the window waits for. An image
+/// whose decode takes longer, on a share that stopped answering, no longer holds the walk.
 const IMAGE_AWAITED_FOR: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// How long the walk of a tree on a share waits at most, between two folders, for the images
-/// that the window waits for (`ImagesAwaited`). A slideshow of four panes with a delay of a
-/// second awaits four decodes after each other, and a held arrow key one after the other, so
-/// the walk would wait for as long as they go on. With this limit it reads a folder at least
-/// once in every second and the time that a folder takes to read, and the image awaited still
-/// has a second of the share to itself before each folder.
+/// How long the walk of a tree on a share waits at most, between two folders, for the images that
+/// the window waits for. A slideshow of four panes or a held arrow key awaits one decode after the
+/// other, and would hold the walk for as long as they go on. An image awaited still has a second of
+/// the share to itself before each folder.
 const WALK_WAITS_FOR_IMAGES_AT_MOST: std::time::Duration = std::time::Duration::from_secs(1);
 
-/// How many looks at files in a listing's thread share one budget of
-/// `WALK_WAITS_FOR_IMAGES_AT_MOST` to wait for the images awaited (`ReadsFirst`). On a share,
-/// where a look at a file's EXIF date takes about 5 ms, that is a pause of at most a second after
-/// about half a second of looks.
+/// How many looks at files share one budget of `WALK_WAITS_FOR_IMAGES_AT_MOST`. On a share, where a
+/// look at a file's EXIF date takes about 5 ms, that is a pause of at most a second after about
+/// half a second of looks.
 const LOOKS_PER_PAUSE: u64 = 100;
 
 /// The folders where a listing found a link to a file (`holds_links`).
-/// shortcut: it only grows, by one path for each such folder listed; forget a folder at its
-/// next listing when a session lists very many of them.
+/// shortcut: it only grows, by one path for each such folder listed; forget a folder at its next
+/// listing when a session lists very many of them.
 static FOLDERS_WITH_LINKS: std::sync::Mutex<std::collections::BTreeSet<PathBuf>> =
     std::sync::Mutex::new(std::collections::BTreeSet::new());
 
-/// The turns for a look or read on a share that nobody waits for (`BackgroundTurn`), one for
-/// each share (`mount_point`). Such work on one share goes one at a time, so that a share that
-/// serves its calls one at a time always has the image the window waits for next in its queue.
-/// Before, one turn served every share, and a share that stopped answering held the work on the
-/// others for `IMAGE_AWAITED_FOR`.
+/// The turns for a look or read on a share that nobody waits for, one for each share. Such work
+/// goes one at a time, so that a share that serves its calls one at a time always has the image the
+/// window waits for next in its queue. A share that stopped answering does not hold the work on the
+/// others.
 static BACKGROUND_TURN: TurnHolder = TurnHolder::new();
 
-/// When a program was last started on the user's files: Play Video, Open With or a tool.
+/// When Play Video, Open With or a tool was last started.
 static PROGRAM_STARTED_AT: std::sync::Mutex<Option<std::time::Instant>> =
     std::sync::Mutex::new(None);
 
-/// How long a thread keeps what it found of the folders that it asked whether they are on a
-/// share (`SHARES_ASKED`). A share mounted or unmounted since is taken for what it was for at
-/// most this long, which only lets a look there go without the wait at the gate, or wait there.
+/// How long a thread keeps what it found of the folders that it asked whether they are on a share.
+/// A share mounted or unmounted since is mistaken for at most this long, which only lets a look go
+/// without the wait at the gate, or wait there.
 const SHARES_ASKED_FOR: std::time::Duration = std::time::Duration::from_secs(1);
 
-/// The longest time that a file system gives one and the same change time: some keep whole
-/// seconds, as ext3 does. In tests it is nothing, as their folders are made right before they are
-/// read.
+/// The longest time that a file system gives one and the same change time: some keep whole seconds,
+/// as ext3 does. In tests it is nothing, as their folders are made right before they are read.
 const LONGEST_TICK: std::time::Duration =
     std::time::Duration::from_secs(if cfg!(test) { 0 } else { 2 });
 
 thread_local! {
-    /// The folders that this thread asked whether they are on a share in the last
-    /// `SHARES_ASKED_FOR`, with the answers, and when the first was asked
+    /// The answers of the last `SHARES_ASKED_FOR`, and when the first was asked
     /// (`ReadsFirst::is_on_a_share`).
     static SHARES_ASKED: AskedInThisThread<bool> = std::cell::RefCell::new((None, HashMap::new()));
-    /// The folders whose mount this thread asked for in the last `SHARES_ASKED_FOR`, with the
-    /// answers, and when the first was asked (`mount_point`).
+    /// As `SHARES_ASKED`, for `mount_point`.
     static MOUNTS_ASKED: AskedInThisThread<PathBuf> =
         std::cell::RefCell::new((None, HashMap::new()));
 }
 
 #[cfg(test)]
 thread_local! {
-    // How many programs this thread noted as started (`program_started`), so that a test can see
-    // that a way to start a program on the user's files notes it, whatever other tests start.
+    // So that a test can see that a way to start a program on the user's files notes it, whatever
+    // other tests start.
     pub(crate) static PROGRAMS_STARTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    // How many times this thread looked at a file for what it is sorted by (`sort_key`), so that
-    // a test can count the looks of a listing that it drives in its own thread.
+    // By `sort_key`, so that a test can count the looks of a listing that it drives in its own
+    // thread.
     pub(crate) static FILES_LOOKED_AT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    // How many times this thread compared two rows with `in_order`, so that a test can count the
-    // comparisons that a rename makes.
+    // By `in_order`, so that a test can count the comparisons that a rename makes.
     pub(crate) static ROWS_COMPARED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// What a file is sorted by besides its name, in an order that looks at the file: its time,
-/// its size or its EXIF date, as `Rows::sorted` sorts by it. Each row of the list carries it in
-/// such an order (`Rows`), so that a part of a tree goes into its place by it, and the window
-/// looks at no file.
+/// What a file is sorted by besides its name. Each row of the list carries it in an order that
+/// looks at the files, so that a part of a tree goes into its place by it, and the window looks at
+/// no file.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SortKey {
-    /// An order by the name alone.
     #[default]
     Name,
-    /// The modification or creation time in nanoseconds since 1970 (0 when unknown, and the
-    /// largest number after the year 2554), or `None` when the file could not be looked at.
-    /// Its 8 bytes keep the key at 32 bytes, where 16 bytes made it 48.
+    /// The modification or creation time in nanoseconds since 1970 (0 when unknown, and the largest
+    /// number after the year 2554), `None` when the file could not be looked at. Its 8 bytes keep
+    /// the key at 32 bytes, where 16 bytes made it 48.
     Time(Option<u64>),
-    /// The size in bytes, or `None` when the file could not be looked at.
+    /// In bytes, `None` when the file could not be looked at.
     Size(Option<u64>),
     /// Whether the file has no EXIF date, so that those come last, and the date.
     Exif(bool, Option<String>),
 }
 
 impl SortKey {
-    /// Returns the key in the order `by` of a file that could not be looked at, as `sort_key`
-    /// gives it.
+    /// The key of a file that could not be looked at, as `sort_key` gives it.
     fn not_looked_at(by: Sort) -> SortKey {
         match by {
             Sort::Name | Sort::Number | Sort::Extension => SortKey::Name,
@@ -174,8 +160,8 @@ impl SortKey {
         }
     }
 
-    /// Returns whether this key in the order `by` is of another size or modification time than
-    /// the file read as `file` had, so that the file was written since the list was sorted.
+    /// Whether the file was written since the list was sorted: this key is of another size or
+    /// modification time than the file read as `file` had.
     pub(crate) fn is_older_than(
         &self,
         by: Sort,
@@ -193,22 +179,18 @@ impl SortKey {
     }
 }
 
-/// Where the names of a list went when a part of a tree was merged into it
-/// (`Rows::merged`): the places of the names that the part left out, and the places among
-/// the names that stayed before which the part's names went. The window carries what it holds
-/// by place (the decoded images, the decodes on their way, the panes) through it, with no look
-/// at a name.
+/// Where the names of a list went when a part of a tree was merged into it. The window carries what
+/// it holds by place through it, with no look at a name.
 #[derive(Debug, Default, PartialEq)]
 pub struct PlacesMoved {
-    /// The places in the list before of the names the part left out, in order.
+    /// The places in the list before, in order.
     gone: Vec<usize>,
     /// For each name of the part, the place among the names that stayed before which it went.
     at: Vec<usize>,
 }
 
 impl PlacesMoved {
-    /// Returns the place in the merged list of the name at place `i` of the list before, or
-    /// `None` when the part left it out.
+    /// `None` when the part left the name out.
     pub fn new_place(&self, i: usize) -> Option<usize> {
         if self.gone.binary_search(&i).is_ok() {
             return None;
@@ -218,17 +200,15 @@ impl PlacesMoved {
     }
 }
 
-/// What the rows of a list or of a part of one are sorted in, as `Rows` holds it.
 #[derive(Clone, Debug, Default, PartialEq)]
 enum RowOrder {
-    /// In no sort order: a collection's or a plain list's own order, or names taken as they
-    /// came, such as the one image opened.
+    /// A collection's or a plain list's own order, or names taken as they came, such as the one
+    /// image opened.
     #[default]
     Unsorted,
-    /// In an order by the names alone (Name, Number or Extension), as (order, ascending, case).
+    /// (order, ascending, case).
     ByName((Sort, bool, bool)),
-    /// In an order that looks at the files (Date, Created, Size or an EXIF date), as (order,
-    /// ascending, case), with what each row is sorted by in that order, at the row's place.
+    /// (order, ascending, case), with what each row is sorted by, at the row's place.
     ByKey((Sort, bool, bool), Vec<SortKey>),
 }
 
@@ -236,23 +216,18 @@ enum RowOrder {
 enum Places {
     /// The part is in another order than the list.
     Refused,
-    /// The part brings nothing new and takes nothing out, so the list stays as it is.
+    /// The part brings nothing new and takes nothing out.
     AsTheyAre,
-    /// The places of the list's rows that the part takes out, and for each of the part's rows
-    /// the place among the rows that stay before which it goes (`PlacesMoved`).
+    /// As in `PlacesMoved`: the list's rows that the part takes out, and the place of each of the
+    /// part's rows.
     Moved(Vec<usize>, Vec<usize>),
 }
 
-/// The rows of the file list, or of a part of a tree's listing: the names with the identities
-/// they were listed with, in the order the rows are in. In an order that looks at the files,
-/// each row carries what it is sorted by in that very order. Rows are made only in this module,
-/// and rows in such an order only with a key of that order for each row: by `Rows::sorted`, and
-/// by what is made from rows (a merge, a filter, places taken out), which carries each row's
-/// key with it. So no list or part in such an order exists without its keys, and the keys of
-/// two orders are never compared, because a part goes into a list only in the order the list
-/// is in (`Rows::merged`). Before, the list kept its keys apart from its order, and a list left
-/// without them, or with the keys of another order, took the parts of a tree in the wrong
-/// places.
+/// The rows of the file list, or of a part of a tree's listing: the names with the identities they
+/// were listed with, in the order the rows are in, and in an order that looks at the files with a
+/// key of that very order for each. Rows are made only in this module, so no list in such an order
+/// exists without its keys, and the keys of two orders are never compared: a part goes into a list
+/// only in the order the list is in.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Rows {
     files: Vec<OsString>,
@@ -261,7 +236,6 @@ pub struct Rows {
 }
 
 impl Rows {
-    /// Returns rows of `names` as they are, in no sort order.
     pub fn unsorted(names: Vec<ListedName>) -> Rows {
         let (files, identities) = names.into_iter().unzip();
         Rows {
@@ -271,10 +245,8 @@ impl Rows {
         }
     }
 
-    /// Returns rows of `names` in `order`, as the Sort menu puts them. In an order that looks at
-    /// the files, each name is given what it is sorted by from `key`, which is asked once for
-    /// each name, with its place in `names`, and the rows are put in order as `in_order`
-    /// compares them. `key` is where a file is looked at, so the window passes none that looks.
+    /// In an order that looks at the files, `key` is asked once for each name, with its place in
+    /// `names`. It is where a file is looked at, so the window passes none that looks.
     pub fn sorted(
         mut names: Vec<ListedName>,
         order: (Sort, bool, bool),
@@ -282,9 +254,9 @@ impl Rows {
     ) -> Rows {
         let (by, ascending, case) = order;
         if !by.looks_at_files() {
-            // The names come in any order (a tree's walk, a collection's own). `sort_by_names`
-            // keeps the names that the order holds equal in the order it is given them, so they
-            // are put in byte order first, which is how `in_order` tells them apart.
+            // The names come in any order, and `sort_by_names` keeps those that the order holds
+            // equal as they came, so they are put in byte order first, which is how `in_order`
+            // tells them apart.
             names.sort_unstable();
             sort_by_names(&mut names, by, ascending, case);
             let (files, identities) = names.into_iter().unzip();
@@ -294,8 +266,7 @@ impl Rows {
                 order: RowOrder::ByName(order),
             };
         }
-        // The name as the order compares it is made once for each file, and the bytes only
-        // where both are the same, as `in_order` compares them.
+        // The name as the order compares it is made once for each file.
         let name = |f: &OsString| {
             let s = f.to_string_lossy();
             match case {
@@ -321,11 +292,9 @@ impl Rows {
         rows
     }
 
-    /// Returns rows of `names`, read from a saved list (`saved_list`), in `order`, each with
-    /// what it is sorted by from `keys` in an order that looks at the files, and none without.
-    /// No row has an identity, as no listing has seen its file yet. Returns `None` unless each
-    /// key is of that order and every row comes after the one before it as `in_order` compares
-    /// them, so that rows read from a file never claim an order they are not in.
+    /// Rows read from a saved list, in `order`, with their `keys`. No row has an identity, as no
+    /// listing has seen its file yet. `None` unless each key is of that order and every row comes
+    /// after the one before it, so that rows read from a file never claim an order they are not in.
     pub fn from_saved(
         names: Vec<OsString>,
         order: (Sort, bool, bool),
@@ -358,7 +327,7 @@ impl Rows {
         })
     }
 
-    /// Returns no rows, in the order of `like`, with room for `n`.
+    /// With room for `n`.
     fn empty_in(like: &RowOrder, n: usize) -> Rows {
         Rows {
             files: Vec::with_capacity(n),
@@ -371,12 +340,8 @@ impl Rows {
         }
     }
 
-    /// Adds the row of `name` at the end, with `key`, what it is sorted by, in an order that
-    /// looks at the files. Every caller has a key for each row of such an order, as it takes
-    /// them from rows of that order.
-    /// A key that is missing all the same is taken as the key of a file that could not be
-    /// looked at, so that it costs that row its place and every later row keeps its own key.
-    /// Before, it was dropped, and every later row was sorted by the key of the row after it.
+    /// A key that is missing in an order that needs one is taken as that of a file that could not
+    /// be looked at, so that it costs that row its place and every later row keeps its own key.
     fn push(&mut self, (file, identity): ListedName, key: Option<SortKey>) {
         self.files.push(file);
         self.identities.push(identity);
@@ -385,29 +350,24 @@ impl Rows {
         }
     }
 
-    /// The names of the rows, in their order.
     pub fn files(&self) -> &[OsString] {
         &self.files
     }
 
-    /// Returns the identity of the file of the row at `i` as it was listed, or `None` when it
-    /// is not known.
+    /// `None` when it is not known.
     pub fn identity(&self, i: usize) -> Identity {
         self.identities.get(i).copied().flatten()
     }
 
-    /// The number of rows.
     pub fn len(&self) -> usize {
         self.files.len()
     }
 
-    /// Whether there are no rows.
     pub fn is_empty(&self) -> bool {
         self.files.is_empty()
     }
 
-    /// Returns the order the rows are in, as (order, ascending, case), or `None` when they
-    /// are in no sort order.
+    /// (order, ascending, case), `None` when they are in no sort order.
     pub fn order(&self) -> Option<(Sort, bool, bool)> {
         match &self.order {
             RowOrder::Unsorted => None,
@@ -415,8 +375,7 @@ impl Rows {
         }
     }
 
-    /// Returns what the row at `i` is sorted by, in an order that looks at the files, or
-    /// `None` in another order.
+    /// `None` in an order by the names.
     pub fn key(&self, i: usize) -> Option<&SortKey> {
         match &self.order {
             RowOrder::ByKey(_, keys) => keys.get(i),
@@ -424,31 +383,27 @@ impl Rows {
         }
     }
 
-    /// Returns the names with their identities, in the rows' order.
     pub fn listed_names(&self) -> Vec<ListedName> {
         (self.files.iter().cloned())
             .zip(self.identities.iter().copied())
             .collect()
     }
 
-    /// Returns whether `other` holds the names of these rows, in their order and with the
-    /// identities they have here.
+    /// With the identities they have here, and in the same order.
     pub fn holds_the_files_of(&self, other: &Rows) -> bool {
         self.files == other.files && self.identities == other.identities
     }
 
-    /// Keeps only the rows whose names `keep` holds to, each with its key.
     pub fn retain(&mut self, keep: impl FnMut(&OsString) -> bool) {
         let kept: Vec<bool> = self.files.iter().map(keep).collect();
         self.keep_places(|i| kept[i]);
     }
 
-    /// Takes the rows at the sorted places `removed` out, each with its key, in one pass.
+    /// Sorted places, in one pass.
     pub fn remove_places(&mut self, removed: &[usize]) {
         self.keep_places(|i| removed.binary_search(&i).is_err());
     }
 
-    /// Keeps the rows at the places that `keep` holds to, with their keys.
     fn keep_places(&mut self, keep: impl Fn(usize) -> bool) {
         fn retain<T>(items: &mut Vec<T>, keep: &impl Fn(usize) -> bool) {
             let mut i = 0;
@@ -464,15 +419,12 @@ impl Rows {
         }
     }
 
-    /// Gives the rows at the places of `renames` their new names, because their files were
-    /// renamed or moved within the list. Each keeps its identity, as a rename keeps the inode,
-    /// and its key, as a rename keeps the file's times and size. Returns `None` when every row
-    /// is still in the order the rows are in. Otherwise it returns the rows put in their order
-    /// by their own comparison (`in_order`), with no look at a file, and leaves these rows in no
-    /// order, so that they never claim an order they are not in. The caller then replaces them
-    /// with the rows returned. Only the renamed rows are out of place, so each of them is put
-    /// back by a binary search among the rows that stayed, and the rows are copied once. Before,
-    /// every row was sorted again on the window thread, which took 40 ms at 500,000 names.
+    /// Gives the rows at the places of `renames` their new names. Each keeps its identity and its
+    /// key, as a rename keeps the file's inode, times and size. Returns `None` when every row is
+    /// still in its order. Otherwise it returns the rows put in their order, for the caller to
+    /// replace these with, and leaves these in no order, so that they never claim one they are not
+    /// in. Only the renamed rows are put back, by a binary search, as a sort of 500,000 names takes
+    /// 40 ms on the window thread.
     pub fn rename(&mut self, renames: &[(usize, OsString)]) -> Option<Rows> {
         for (i, name) in renames {
             if let Some(file) = self.files.get_mut(*i) {
@@ -500,9 +452,9 @@ impl Rows {
         Some(sorted)
     }
 
-    /// Gives the rows at the places of `keys`, which are sorted, what their files are sorted by
-    /// now, looked up by a listing in `order`, and puts those whose key changed in their places.
-    /// Rows in another order stay as they are, as the keys are none of theirs.
+    /// Gives the rows at the places of `keys`, which are sorted, what a listing in `order` found
+    /// their files sorted by now, and puts those whose key changed in their places. Rows in another
+    /// order stay as they are.
     pub fn with_new_keys(mut self, keys: Vec<(usize, SortKey)>, order: (Sort, bool, bool)) -> Rows {
         let own = match &mut self.order {
             RowOrder::ByKey(own_order, own) if *own_order == order => own,
@@ -521,9 +473,8 @@ impl Rows {
         }
     }
 
-    /// Returns these rows in their `order` when only the rows at the sorted places `gone`, whose
-    /// names or keys changed, may be out of place. Each is put back by a binary search among the
-    /// others, and the rows are copied once, with no look at a file.
+    /// Puts the rows at the sorted places `gone`, whose names or keys changed, back in their order
+    /// by a binary search among the others.
     fn with_rows_put_in_place(&self, gone: &[usize], order: (Sort, bool, bool)) -> Rows {
         let none = SortKey::Name;
         let row = |i: usize| (self.key(i).unwrap_or(&none), &self.files[i]);
@@ -544,8 +495,7 @@ impl Rows {
         Rows::interleaved(&self.order, (old, self.len()), gone, new, &at)
     }
 
-    /// Forgets the identities of the files named `names`, in one pass over the rows. Returns the
-    /// names of those that had one.
+    /// Returns the names of those that had one.
     pub fn forget_identities(&mut self, names: &HashSet<&OsStr>) -> Vec<OsString> {
         let mut forgotten = Vec::new();
         for (name, identity) in self.files.iter().zip(&mut self.identities) {
@@ -556,15 +506,11 @@ impl Rows {
         forgotten
     }
 
-    /// Merges `new`, a part of a tree of only images that these rows lack, into these rows, the
-    /// list, so that the list keeps its order and grows. The part leaves out the rows that the
-    /// folders it `read` whole no longer hold (`ReadWhole::leaves_out`). Returns the merged rows
-    /// with where the rows of the list went, and `new` back when it is in another order than
-    /// these rows. An empty list takes the part in its order. A part of new names only needs no
-    /// look at the rows of the list to tell which are new, so merging it takes a few comparisons
-    /// for each of its own rows and a copy of the others, and no look at a file. In an order that
-    /// looks at the files, the rows are placed by their keys, which are of that one order in
-    /// both. Before, a part could be placed by the keys of another order than its own.
+    /// Merges `new`, a part of a tree of only images that these rows lack, into these rows, and
+    /// leaves out those that the folders it `read` whole no longer hold. Returns the merged rows
+    /// with where the rows went, or `new` back when it is in another order. An empty list takes the
+    /// part in its order. It takes a few comparisons for each row of the part and a copy of the
+    /// others, and no look at a file.
     pub fn merged(&self, new: Rows, read: &ReadWhole) -> Result<(Rows, PlacesMoved), Rows> {
         let (gone, at) = match self.places_of_part(&new, read) {
             Places::Refused => return Err(new),
@@ -580,9 +526,7 @@ impl Rows {
         Ok((merged, PlacesMoved { gone, at }))
     }
 
-    /// Merges `new` into these rows as `merged` does, taking these rows' names and keys instead
-    /// of copying them, for rows that the caller owns, such as the list's rows put in another
-    /// order. Returns `new` back when it is in another order than these rows.
+    /// As `merged`, taking these rows' names and keys instead of copying them.
     pub fn merged_into(self, new: Rows, read: &ReadWhole) -> Result<Rows, Rows> {
         let (gone, at) = match self.places_of_part(&new, read) {
             Places::Refused => return Err(new),
@@ -603,8 +547,7 @@ impl Rows {
         Ok(Rows::interleaved(&like, (old, n), &gone, new, &at))
     }
 
-    /// Returns the order of these rows with a part merged in, without keys: their own, or the
-    /// part's when they are none.
+    /// Without keys: their own, or the part's when they are none.
     fn order_after_merging(&self, new: &Rows) -> RowOrder {
         let like = match self.is_empty() {
             true => &new.order,
@@ -613,8 +556,6 @@ impl Rows {
         Rows::empty_in(like, 0).order
     }
 
-    /// Returns where the rows of `new`, a part, go among these rows, and which of these the
-    /// folders it `read` whole no longer hold (`merged`).
     fn places_of_part(&self, new: &Rows, read: &ReadWhole) -> Places {
         let same_order = match (&self.order, &new.order) {
             (RowOrder::ByName(a), RowOrder::ByName(b))
@@ -638,10 +579,8 @@ impl Rows {
         Places::Moved(gone, at)
     }
 
-    /// Returns, for each row of `new`, rows in `order`, the place among the rows that stay
-    /// when those at the sorted places `gone` are taken out, before which it goes
-    /// (`interleaved`). Each place is found by a binary search with `in_order`, after the place
-    /// of the row before.
+    /// For each row of `new`, the place among the rows that stay before which it goes, when those
+    /// at the sorted places `gone` are taken out.
     fn places_among_staying(
         &self,
         gone: &[usize],
@@ -682,10 +621,8 @@ impl Rows {
             .collect()
     }
 
-    /// Returns the rows `old`, of which there are as many as it is given with, each with its
-    /// key, but for those at the sorted places `gone`, with the rows of `new` put in among them:
-    /// each before the row that stays at its place of `at`, counted among the rows that stay,
-    /// or at the end. The rows are in the order of `like`.
+    /// The rows `old`, but for those at the sorted places `gone`, with the rows of `new` put in
+    /// among them, each before the row at its place of `at`, counted among the rows that stay.
     fn interleaved(
         like: &RowOrder,
         (old, n): (impl Iterator<Item = (ListedName, Option<SortKey>)>, usize),
@@ -721,12 +658,10 @@ impl Rows {
         merged
     }
 
-    /// Returns the rows of `kept`, names of these rows in their order with the identities that
-    /// a new listing gave them, in the order of these rows, each with what it is sorted by here.
-    /// That is a whole list that kept the list's order (`kept_order`). It walks both in step,
-    /// with no map of the names. Returns `None` when a name of `kept` is not among these rows
-    /// in their order, as when its file left the list after the listing began. Before, such a
-    /// list was taken without its keys.
+    /// The rows of `kept`, names of these rows in their order with the identities that a new
+    /// listing gave them, each with its key here: a whole list that kept the list's order
+    /// (`kept_order`). `None` when a name is not among these rows, as when its file left the list
+    /// after the listing began.
     pub fn in_step(&self, kept: Vec<ListedName>) -> Option<Rows> {
         let mut own = 0..self.len();
         let mut rows = Rows::empty_in(&self.order, kept.len());
@@ -737,8 +672,6 @@ impl Rows {
         Some(rows)
     }
 
-    /// Returns the rows at the places that `keep` holds to, each with its key, in these rows'
-    /// order.
     pub fn only(&self, keep: impl Fn(usize) -> bool) -> Rows {
         let mut rows = Rows::empty_in(&self.order, 0);
         for i in (0..self.len()).filter(|&i| keep(i)) {
@@ -748,16 +681,11 @@ impl Rows {
         rows
     }
 
-    /// Returns these rows, a listing's, with `kept` put in: rows of the list shown that the
-    /// listing could not read, which these rows lack. In a sort order, each kept row goes into
-    /// its place by its own key and name, as `in_order` compares them. Kept rows of another order
-    /// (the order was changed since the list was shown) are put in this order first, each with
-    /// the key of a file that could not be looked at, as no file is looked at here. So the rows
-    /// returned are in the order they claim. In no sort order (a collection's own), each kept
-    /// row goes after as many of these rows as `listed_before` says at its place, and the rows
-    /// claim no order. Before, a kept row went after the row it followed in the list shown and
-    /// took that row's key, and the rows claimed an order they were not in, by which later parts
-    /// and renames were placed wrongly (#285).
+    /// These rows, a listing's, with `kept` put in: rows of the list shown that the listing could
+    /// not read. In a sort order each goes into its place by its own key and name, so that the rows
+    /// are in the order they claim (#285). Kept rows of another order get the key of a file that
+    /// could not be looked at. In a collection's own order, each goes after as many rows as
+    /// `listed_before` says at its place.
     pub fn with_kept_rows(self, kept: Rows, listed_before: &[usize]) -> Rows {
         if kept.is_empty() {
             return self;
@@ -783,7 +711,6 @@ impl Rows {
         Rows::interleaved(&like, (self.rows_with_keys(), n), &[], kept, &at)
     }
 
-    /// Takes these rows apart into each row with its key, in their order.
     fn rows_with_keys(self) -> impl Iterator<Item = (ListedName, Option<SortKey>)> {
         let Rows {
             files,
@@ -798,26 +725,21 @@ impl Rows {
     }
 }
 
-/// The names that the list held when a listing began, as 64-bit hashes (`name_hash`), which
-/// the listing thread looks new names up in. They cost 8 bytes a name and no copy of the names:
-/// a copy of the list and a set over it held about 37 MB at 500,000 names for the whole walk.
-/// A name whose hash another one shares only waits for the whole list. Beside them it holds how
-/// many names each folder of the list has, by which the thread tells a folder it read whole that
-/// no longer holds all of them (`ReadWhole`).
+/// The names that the list held when a listing began, as 64-bit hashes, 8 bytes a name, where a
+/// copy and a set of 500,000 names hold about 37 MB for the whole walk. A name whose hash another
+/// one shares only waits for the whole list. The names of each folder are counted, by which the
+/// thread tells a folder that no longer holds all of them.
 #[derive(Default)]
 pub struct NameHashes {
     hashes: Vec<u64>,
-    /// How many names of the list lie directly in each folder, relative to the tree ("" is its
-    /// top).
+    /// How many names lie directly in each folder, relative to the tree ("" is its top).
     in_folder: std::collections::HashMap<Vec<u8>, u32>,
-    /// For each folder above a folder of the list, the folders directly in it on the way there,
-    /// which `sorted` works out in the listing thread.
+    /// The folders of the list directly in each folder, worked out by `sorted`.
     below: std::collections::HashMap<Vec<u8>, HashSet<Vec<u8>>>,
 }
 
 impl NameHashes {
-    /// The hashes of `names`, in their order, and how many lie in each folder. `sorted` puts
-    /// them in order to be looked up.
+    /// `sorted` puts them in order to be looked up.
     pub fn of(names: &[OsString]) -> NameHashes {
         let mut in_folder: std::collections::HashMap<&[u8], u32> = Default::default();
         // The names of a folder mostly come together, so its count is looked up once for them.
@@ -849,8 +771,7 @@ impl NameHashes {
         }
     }
 
-    /// Puts the hashes in order, in the listing thread, for `holds`, and works out the folders
-    /// below each folder for `note_folder`.
+    /// In the listing thread, for `holds` and `note_folder`.
     pub fn sorted(mut self) -> NameHashes {
         self.hashes.sort_unstable();
         for folder in self.in_folder.keys() {
@@ -869,25 +790,23 @@ impl NameHashes {
         self
     }
 
-    /// Returns whether a name of these hashes, sorted, may be `name`.
+    /// The hashes must be sorted.
     pub fn holds(&self, name: &std::ffi::OsStr) -> bool {
         (self.hashes)
             .binary_search(&name_hash(name.as_encoded_bytes()))
             .is_ok()
     }
 
-    /// Whether no name was hashed, as for a listing whose parts are not new names only.
+    /// As for a listing whose parts are not new names only.
     pub fn is_empty(&self) -> bool {
         self.hashes.is_empty()
     }
 
-    /// Notes in `read` the folder of `folder` that the walk read whole, when the list may hold a
-    /// name in or below it that is gone: fewer of the list's names were found in it than it
-    /// had, or a folder of the list below it is not among those it holds now. A folder is judged
-    /// gone only by the rules the walk read its parent by (`lists_folder_named`), here and in
-    /// `ReadWhole::leaves_out`. A hidden folder listed while hidden files were shown is not among
-    /// those that the rules leave out: Show Hidden Files turned off takes its names out of the
-    /// list before the next listing begins (`App::leave_out_names_not_shown`).
+    /// Notes the folder in `read` when the list may hold a name in or below it that is gone: fewer
+    /// of the list's names were found in it than it had, or a folder of the list below it is not
+    /// among those it holds now. A folder is judged gone only by the rules the walk read its parent
+    /// by (`lists_folder_named`). The hidden ones left the list before the listing began
+    /// (`App::leave_out_names_not_shown`).
     pub fn note_folder(&self, folder: &FolderReadWhole, read: &mut ReadWhole) {
         let at = folder.folder.as_os_str().as_encoded_bytes();
         let images = &folder.so_far[folder.first..];
@@ -916,47 +835,40 @@ impl NameHashes {
     }
 }
 
-/// A folder of a tree that `list_tree` has read whole, as its `part` callback gets it.
+/// A folder of a tree read whole, as the `part` callback gets it.
 pub struct FolderReadWhole<'a> {
     /// The images of the tree found so far, this folder's last.
     pub so_far: &'a [ListedName],
     /// How many of `so_far` were found before this folder.
     pub first: usize,
-    /// The folder, relative to the tree.
+    /// Relative to the tree.
     pub folder: &'a Path,
-    /// The folders in it, as full paths.
+    /// As full paths.
     pub dirs: &'a [PathBuf],
-    /// The types the walk lists, by which it left out a hidden folder.
+    /// By which the walk left out a hidden folder.
     pub types: Types,
 }
 
-/// The folders that a part of a tree read whole where the list may hold a name that is gone,
-/// with the hashes of every image and folder found in them. The window leaves out of the list
-/// each name in such a folder, or below a folder of it, that was not found there
-/// (`leaves_out`), so a folder renamed or an image moved is not shown twice, nor tried under a
-/// name that is gone. Only the folders where the list's names were fewer are here, so the
-/// window looks at its names only when a part has one.
+/// The folders that a part of a tree read whole where the list may hold a name that is gone, with
+/// the hashes of every image and folder found in them. Without them, a folder renamed or an image
+/// moved is shown twice. The window looks at its names only when a part has one.
 #[derive(Default, Debug)]
 pub struct ReadWhole {
     folders: HashSet<Vec<u8>>,
     found: HashSet<u64>,
-    /// The types the walk lists, once a folder is here.
+    /// Set once a folder is here.
     types: Option<Types>,
 }
 
 impl ReadWhole {
-    /// Whether no folder read may leave out a name.
     pub fn is_empty(&self) -> bool {
         self.folders.is_empty()
     }
 
-    /// Returns whether `name`, a name of the list relative to the tree, lies in a folder read
-    /// whole that no longer holds it, or below a folder read whole that no longer holds the
-    /// folder on its way. Each folder above it is one lookup. A folder on its way that the walk
-    /// leaves out by rule, a hidden one while hidden files are not shown, is in the list because
-    /// the walk reached it through a link, so only its own read tells which of its names are
-    /// gone. Before, only those that the list held when the listing began were spared, and the
-    /// images of one that a new link led to left the list again when its parent was read.
+    /// Whether `name`, relative to the tree, lies in a folder read whole that no longer holds it,
+    /// or below one that no longer holds the folder on its way. A folder on its way that the walk
+    /// leaves out by rule, a hidden one, is in the list because the walk reached it through a link,
+    /// so only its own read tells which of its names are gone.
     pub fn leaves_out(&self, name: &std::ffi::OsStr) -> bool {
         if self.folders.is_empty() {
             return false;
@@ -964,7 +876,7 @@ impl ReadWhole {
         let name = name.as_encoded_bytes();
         let slashes = (name.iter().enumerate()).filter(|(_, b)| **b == b'/');
         let ends: Vec<usize> = slashes.map(|(at, _)| at).chain([name.len()]).collect();
-        // The folder above each step on the way to the name: the top, then each folder.
+        // The folder above each step on the way to the name.
         let mut above = 0;
         for end in ends {
             let folder = &name[..above];
@@ -983,25 +895,23 @@ impl ReadWhole {
     }
 }
 
-/// What a folder was as it was read, taken before the read, by which the folder watcher sees a
-/// change made after it, and a later listing tells whether the folder is still the one read.
+/// What a folder was before it was read, by which the watcher sees a change made after it, and a
+/// later listing tells whether the folder is still the one read.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FolderState {
-    /// Its modification time, or `None` when it could not be read.
+    /// `None` when it could not be read.
     pub modified: Option<std::time::SystemTime>,
-    /// Its change time in seconds and nanoseconds, which no program can put back, or `None` when
-    /// the folder could not be looked at or has no inode of its own.
+    /// In seconds and nanoseconds, which no program can put back. `None` when the folder could not
+    /// be looked at or has no inode of its own.
     changed: Option<(i64, i64)>,
-    /// Its device and inode, and its change time in seconds and nanoseconds, or `None` when the
-    /// folder could not be looked at or has no inode of its own. The change time tells it from
-    /// another folder that was given the inode of one removed, which a copy with the same
-    /// modification time (`cp -a`) would else pass for. It is `None` too while the change time is
-    /// so new (`LONGEST_TICK`) that a change made after the look may have been given the same.
+    /// Its device and inode, and its change time, which tells it from another folder that was given
+    /// the inode of one removed (`cp -a` keeps the modification time). `None` as `changed`, and
+    /// while the change time is so new (`LONGEST_TICK`) that a change made after the look may have
+    /// been given the same.
     who: Option<((u64, u64), (i64, i64))>,
 }
 
 impl FolderState {
-    /// Returns what is known of a folder by its modification time alone.
     pub(crate) fn of_time(modified: Option<std::time::SystemTime>) -> FolderState {
         FolderState {
             modified,
@@ -1010,7 +920,7 @@ impl FolderState {
         }
     }
 
-    /// Returns the state of the folder at `path`, looked at with `look`.
+    /// Looked at with `look`.
     pub(crate) fn of(
         path: &Path,
         look: impl FnOnce(&Path) -> crate::files::file_io::Look,
@@ -1032,8 +942,7 @@ impl FolderState {
         }
     }
 
-    /// Returns whether the folder changed since it was `was`, by its times. A change time counts
-    /// only when both have one.
+    /// By its times. A change time counts only when both have one.
     pub(crate) fn differs_from(&self, was: &FolderState) -> bool {
         let put_back = self
             .changed
@@ -1042,42 +951,37 @@ impl FolderState {
         self.modified != was.modified || put_back
     }
 
-    /// Returns whether this is surely the state `was`: the same folder with nothing in it made,
-    /// renamed or removed since. A folder that could not be told by its inode is never.
+    /// Whether nothing in the folder was surely made, renamed or removed since. A folder that could
+    /// not be told by its inode is never.
     fn is_still(&self, was: &FolderState) -> bool {
         self.who.is_some() && self == was
     }
 }
 
-/// The folders a listing read, each with what it was when it was read.
 pub type FoldersRead = Vec<FolderRead>;
 
-/// A folder that a listing read, and what it was then.
 pub type FolderRead = (PathBuf, FolderState);
 
 /// Some folders of a tree to read, and those that a listing before read, which the walk may leave
 /// as they are.
 type SomeOfATree<'a> = (&'a [PathBuf], &'a [FolderRead]);
 
-/// A tree as `list_tree` reads it: the top folder's own folders, the images of the tree, the
-/// folders read, and the folders below the top that could not be read.
+/// The top folder's own folders, the images of the tree, the folders read, and those below the top
+/// that could not be read.
 pub type ListedTree = (Vec<PathBuf>, Vec<ListedName>, FoldersRead, Vec<Unread>);
 
-/// A folder as `walk` reads it: its path relative to the tree, its folders, its images, and
-/// what it was before it was read.
+/// Its path relative to the tree, its folders, its images, and what it was before it was read.
 pub type WalkedFolder = (PathBuf, Vec<PathBuf>, Vec<ListedName>, FolderState);
 
-/// A folder or file that a listing could not read, with why. When it is the one folder listed,
-/// the listing fails, and the window tells it and keeps the list it shows. A part of the listing
-/// (a folder of a tree or of several folders, an entry of a collection) is left out instead,
-/// and the window tells it, unless the list shown holds files of that part.
+/// A folder or file that a listing could not read, with why. When it is the one folder listed, the
+/// listing fails, and the list shown stays. A part of the listing is left out instead, and told.
 pub type Unread = (PathBuf, std::io::Error);
 
-/// An image's name in the list, with the identity its folder entry gave it when it was read.
-/// The list keeps both, so that a write can tell when another file has taken the name since.
+/// A name with the identity its folder entry gave it, by which a write can tell when another file
+/// has taken the name since.
 pub type ListedName = (OsString, Identity);
 
-/// The file types the list shows, as Geeqie's file classes in its file filter.
+/// The file types the list shows, as Geeqie's file classes.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Types {
     pub images: bool,
@@ -1089,7 +993,7 @@ pub struct Types {
 }
 
 impl Types {
-    /// None: for reading only the folders.
+    /// For reading only the folders.
     pub const NONE: Types = Types {
         images: false,
         raw: false,
@@ -1097,7 +1001,6 @@ impl Types {
         hidden: false,
     };
 
-    /// The type of the file at `path`.
     pub fn of(path: &Path) -> Types {
         let only = |t: Types| is_listed(path, t);
         Types {
@@ -1118,25 +1021,23 @@ impl Types {
     }
 }
 
-/// File list order, as in Geeqie's sort menu.
+/// As in Geeqie's sort menu.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Sort {
     Name,
     /// Numbers in names compared by value: "img2" before "img10".
     Number,
-    /// Modification time.
     Modified,
     Created,
     ExifOriginal,
     ExifDigitized,
     Size,
-    /// File type: "jpg" before "mp4" before "png"; then by name.
+    /// "jpg" before "mp4" before "png"; then by name.
     Extension,
 }
 
 impl Sort {
-    /// Whether the order looks at each file, its date, size or EXIF date, which only a thread
-    /// may do. The others go by the name alone.
+    /// Its date, size or EXIF date, which only a thread may do.
     pub fn looks_at_files(self) -> bool {
         !matches!(self, Sort::Name | Sort::Number | Sort::Extension)
     }
@@ -1164,22 +1065,17 @@ impl std::fmt::Display for Sort {
 }
 
 /// The images that the window waits for and that are not decoded yet: the shown one, the other
-/// panes, and the next one that the slideshow or an arrow key shows. The window says which they
-/// are whenever they or their decodes change (`App::publish_awaited_images`), so an image read
-/// ahead counts as soon as it becomes the next one. While one is there, the walk of a tree on a
-/// share waits between folders, so that the share reads the image first. Before, whether a
-/// decode held the walk was decided when the decode began, and with Preload 2 the next image
-/// was mostly begun as an image read ahead, which held nothing. Each image is held with the
-/// time the window began to wait for it, and it holds the walk for at most
-/// `IMAGE_AWAITED_FOR`.
+/// panes, and the next one that the slideshow or an arrow key shows. The window says which whenever
+/// they change (`App::publish_awaited_images`), so an image read ahead counts as soon as it becomes
+/// the next one. While one is there, background reads of a share wait, for at most
+/// `IMAGE_AWAITED_FOR` from the time held with it.
 #[derive(Clone, Default)]
 pub(crate) struct ImagesAwaited(
     std::sync::Arc<std::sync::Mutex<Vec<(PathBuf, std::time::Instant)>>>,
 );
 
 impl ImagesAwaited {
-    /// Notes that the window now waits for the images `paths`, and for no others. An image it
-    /// waited for before keeps the time it began to wait for it.
+    /// The images `paths` and no others. An image waited for before keeps the time it began.
     pub(crate) fn set(&self, paths: Vec<PathBuf>) {
         let mut awaited = lock_even_if_poisoned(&self.0);
         if paths.is_empty() && awaited.is_empty() {
@@ -1194,7 +1090,6 @@ impl ImagesAwaited {
         *awaited = new;
     }
 
-    /// Returns the images that the window waits for.
     #[cfg(test)]
     pub(crate) fn paths(&self) -> Vec<PathBuf> {
         (lock_even_if_poisoned(&self.0).iter())
@@ -1202,9 +1097,9 @@ impl ImagesAwaited {
             .collect()
     }
 
-    /// Returns whether the window waits, at `now`, for an image that it began to wait for less
-    /// than `IMAGE_AWAITED_FOR` before, unless it waits for `except` too. A decode read ahead
-    /// that waits so goes on as soon as its own image is awaited.
+    /// Whether the window waits for an image that it began to wait for less than
+    /// `IMAGE_AWAITED_FOR` before `now`, unless it waits for `except` too. A decode read ahead so
+    /// goes on as soon as its own image is awaited.
     fn holds_the_walk_at(&self, now: std::time::Instant, except: Option<&Path>) -> bool {
         let awaited = lock_even_if_poisoned(&self.0);
         (except.is_none_or(|own| !awaited.iter().any(|(path, _)| path == own)))
@@ -1212,56 +1107,42 @@ impl ImagesAwaited {
                 .any(|(_, since)| now.saturating_duration_since(*since) < IMAGE_AWAITED_FOR)
     }
 
-    /// Returns whether the window waits for the image `path`.
     fn awaits(&self, path: &Path) -> bool {
         (lock_even_if_poisoned(&self.0).iter()).any(|(p, _)| p == path)
     }
 }
 
-/// What a thread was answered about each folder, and when it was first answered
-/// (`asked_in_this_thread`).
+/// What a thread was answered about each folder, and when it was first answered.
 type AskedInThisThread<T> = std::cell::RefCell<(Option<std::time::Instant>, HashMap<PathBuf, T>)>;
 
-/// The one gate that every look and read Glimt makes in the background on a share goes
-/// through, so that the share serves the image that the window waits for first. A share such
-/// as gvfsd-smb serves its calls largely one at a time, so every look in the background stands
-/// in the same queue as the reads of that image. Before a look or a read, the gate waits while a
-/// program started on a file may still be reading its start, and while the window waits for an
-/// image (`ImagesAwaited`). Elsewhere nothing waits.
-///
-/// Two kinds of work go through it. Work that someone waits for, such as the listing that the
-/// user opened and the EXIF index of a search, goes through `before_a_look`, where a long run of
-/// looks shares one budget: the looks wait for the images awaited for at most
-/// `WALK_WAITS_FOR_IMAGES_AT_MOST` in every `LOOKS_PER_PAUSE` looks, so a run of looks always
-/// yields to the window, and never stops for good. The listing's own looks at its files (the
-/// walk's parts, the list put in another order, the sort of the whole list) go through
-/// `sort_key`, which makes such a look. Work that nobody waits for, such as the folder watcher,
-/// a thumbnail, an image read ahead or the list's sizes and dates, goes through
-/// `before_work_nobody_waits_for`. It waits as long as the window waits for another image,
-/// which is at most `IMAGE_AWAITED_FOR` for each image, so it runs between the image's decodes
-/// and never stops for good. Before, only the walk of a tree waited, and the folder watcher,
-/// the thumbnails, the images read ahead and the other readers held the slideshow's next image
-/// for many seconds.
+/// The one gate that every look and read in the background on a share goes through. A share such as
+/// gvfsd-smb serves its calls largely one at a time, so they would stand in the same queue as the
+/// reads of the image that the window waits for. The gate waits while a program started on a file
+/// may still be reading its start, and while the window waits for an image. Elsewhere nothing
+/// waits.
+/// Two kinds of work go through it, and neither ever stops for good:
+/// - Work that someone waits for, such as a listing or the EXIF index, goes through
+///   `before_a_look`: every `LOOKS_PER_PAUSE` looks wait at most `WALK_WAITS_FOR_IMAGES_AT_MOST`
+///   together.
+/// - Work that nobody waits for, such as the folder watcher, a thumbnail or an image read ahead,
+///   goes through `before_work_nobody_waits_for`, which waits at most `IMAGE_AWAITED_FOR` for each
+///   image.
 pub(crate) struct ReadsFirst {
-    /// Set when another listing starts, which ends the wait.
+    /// Another listing sets it, which ends the wait.
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    /// The images that the window waits for.
     awaited: ImagesAwaited,
-    /// Whether the places read are on a share (`is_on_a_share`), or `None` when each path is
-    /// asked about on its own (`for_files_anywhere`).
+    /// `None` when each path is asked about on its own (`for_files_anywhere`).
     on_a_share: Option<bool>,
-    /// How many looks were made, which renews the wait's budget every `LOOKS_PER_PAUSE`.
     looks: u64,
-    /// How long the looks since the budget was last renewed have waited.
+    /// Since the budget was last renewed.
     waited: std::time::Duration,
-    /// Who holds the turn of the work that nobody waits for: `BACKGROUND_TURN`, or in a test
-    /// a holder of its own, so that no other test's work takes its turns.
+    /// `BACKGROUND_TURN`, or in a test a holder of its own, so that no other test's work takes its
+    /// turns.
     turns: &'static TurnHolder,
 }
 
 impl ReadsFirst {
-    /// Returns the gate for a listing whose places are `on_a_share`, which `stop` ends and
-    /// which waits for the images `awaited`.
+    /// For a listing whose places are `on_a_share`.
     pub(crate) fn new(
         stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
         awaited: ImagesAwaited,
@@ -1277,8 +1158,7 @@ impl ReadsFirst {
         }
     }
 
-    /// Returns the gate for a reader of files in any folder, which asks for each path whether it
-    /// is on a share, and waits for the images `awaited`.
+    /// Asks for each path whether it is on a share.
     pub(crate) fn for_files_anywhere(awaited: &ImagesAwaited) -> Self {
         ReadsFirst {
             on_a_share: None,
@@ -1286,22 +1166,14 @@ impl ReadsFirst {
         }
     }
 
-    /// Returns the gate made to end its waits when `stop` is set, as another listing sets it.
     pub(crate) fn ended_by(self, stop: std::sync::Arc<std::sync::atomic::AtomicBool>) -> Self {
         ReadsFirst { stop, ..self }
     }
 
-    /// Looks at the file at `path` for what it is sorted by in `by` (`sort_key`), after the
-    /// wait of a look at that same path (`before_a_look`). The gate is given the path of the
-    /// file, not its folder, because a gate for files anywhere asks about the path it is given.
-    /// Before, a collection's files were asked about by its folder, "/", which is on no share,
-    /// and a sorted collection on a share read every key before the image awaited.
-    ///
-    /// A gate that was stopped looks at no file and gives the key of one that could not be
-    /// looked at: the listing, list put in order or collection it serves was left for another,
-    /// whose answer takes its place, so its keys are never shown. Before, a stop ended only the
-    /// waits, and the loop went on looking at every remaining file, on a share for a long time
-    /// (#399).
+    /// What the file at `path` is sorted by in `by`, after the wait of a look at it. The path is
+    /// the file's, not its folder's: a collection's folder is "/", which is on no share.
+    /// A gate that was stopped looks at no file and gives the key of one that could not be looked
+    /// at, as the answer of another listing takes the place of the one it serves (#399).
     pub(crate) fn sort_key(&mut self, path: &Path, by: Sort) -> SortKey {
         if self.stop.load(std::sync::atomic::Ordering::Relaxed) {
             return SortKey::not_looked_at(by);
@@ -1311,8 +1183,7 @@ impl ReadsFirst {
     }
 
     /// Waits, when `path` is on a share, for the reads that go first, with what is left of the
-    /// budget of the last `LOOKS_PER_PAUSE` looks, which is renewed before every
-    /// `LOOKS_PER_PAUSE`th look.
+    /// budget.
     pub(crate) fn before_a_look(&mut self, path: &Path) {
         if !self.is_on_a_share(path) {
             return;
@@ -1327,14 +1198,11 @@ impl ReadsFirst {
         self.waited += began.elapsed();
     }
 
-    /// Waits, before a look at or read of `path` that nobody waits for, when `path` is on a
-    /// share and is not itself an image that the window waits for, for the reads that go
-    /// first, for at most `IMAGE_AWAITED_FOR`, and then for the turn of such work
-    /// (`BackgroundTurn`). Returns the turn, which the work holds until it is done. Returns
-    /// `None` when `is_wanted` says that the work is no longer wanted. That is asked before the
-    /// wait, during it and after it, so that work the user has moved past leaves at once.
-    /// Before, an image read ahead that the user had moved past waited out the gate before it
-    /// was judged, and the decoders it filled held the image the user went to for seconds.
+    /// Waits, when `path` is on a share and is not itself an image that the window waits for, for
+    /// the reads that go first, for at most `IMAGE_AWAITED_FOR`, and then for the turn, which the
+    /// work holds until it is done. `None` when `is_wanted` says that the work is no longer wanted,
+    /// asked before, during and after the wait: images the user has moved past must not fill the
+    /// decoders.
     pub(crate) fn before_work_nobody_waits_for(
         &mut self,
         path: &Path,
@@ -1347,9 +1215,8 @@ impl ReadsFirst {
             return Some(BackgroundTurn { held: None });
         }
         let began = std::time::Instant::now();
-        // The work waits in the order it came for the turn of its share, so that a thread that
-        // takes and gives back the turn in a loop lets the work that waited before its next
-        // take go first.
+        // In the order it came, so that a thread that takes and gives back the turn in a loop lets
+        // the work that waited go first.
         let ticket = self.turns.queue(mount_point(path));
         loop {
             if !is_wanted() {
@@ -1358,17 +1225,16 @@ impl ReadsFirst {
             if self.awaited.awaits(path) || self.stop.load(std::sync::atomic::Ordering::Relaxed) {
                 return Some(BackgroundTurn { held: None });
             }
-            // The images awaited are asked about before each try for the turn, so that an image
-            // the window began to wait for meanwhile goes first too. The wait for them is timed
-            // from this work's start, so that the work never stops for good. The wait for the
-            // turn is not, so that the work still goes one at a time after it. Before, both were
-            // timed together, and after that time every work waiting went on at once.
+            // The images awaited are asked about before each try, so that an image awaited since
+            // goes first too. The wait for them is timed from this work's start, so that the work
+            // never stops for good. The wait for the turn is not, so that the work still goes one
+            // at a time after it.
             let now = std::time::Instant::now();
             let goes_first = a_program_is_starting()
                 || (now.duration_since(began) < IMAGE_AWAITED_FOR
                     && self.awaited.holds_the_walk_at(now, Some(path)));
-            // A turn given back ends the wait at once, and the images awaited are asked about
-            // again at least every 20 ms.
+            // A turn given back ends the wait at once, and the images awaited are asked about again
+            // at least every 20 ms.
             let at_most = std::time::Duration::from_millis(20);
             if let Some(turn) = ticket.take_or_wait(now, !goes_first, at_most) {
                 return Some(turn);
@@ -1376,10 +1242,8 @@ impl ReadsFirst {
         }
     }
 
-    /// Returns whether `path` is on a share: as the gate was made, or for a reader of files
-    /// anywhere as the mount table says, asked once for each folder in each
-    /// `SHARES_ASKED_FOR` in this thread (`SHARES_ASKED`). Before, each job of a pool of
-    /// workers read the mount table again, also on a disk of its own, before it was done.
+    /// For a reader of files anywhere, the mount table is asked once for each folder in each
+    /// `SHARES_ASKED_FOR` in this thread.
     fn is_on_a_share(&mut self, path: &Path) -> bool {
         match self.on_a_share {
             Some(on_a_share) => on_a_share,
@@ -1388,8 +1252,8 @@ impl ReadsFirst {
     }
 }
 
-/// The turns given so far and the tickets given so far, which number them across every share,
-/// and the turn of each share whose turn is held or waited for, by its mount (`mount_point`).
+/// The turns and tickets given so far, numbered across every share, and the turn of each share
+/// whose turn is held or waited for, by its mount.
 struct Turns {
     given: u64,
     tickets: u64,
@@ -1397,8 +1261,8 @@ struct Turns {
 }
 
 impl Turns {
-    /// Forgets the turn of the share `mount` when nobody holds it or waits for it, so that a
-    /// long session does not keep the turns of every share it read.
+    /// When nobody holds it or waits for it, so that a long session does not keep the turns of
+    /// every share it read.
     fn forget_if_unused(&mut self, mount: &Path) {
         let is_unused = (self.shares.get(mount))
             .is_some_and(|share| share.held.is_none() && share.waiting.is_empty());
@@ -1408,16 +1272,15 @@ impl Turns {
     }
 }
 
-/// The turn of one share: the number of the one held with the time it was taken, and the
-/// tickets of the work that still waits for it.
+/// The number of the turn held with the time it was taken, and the tickets of the work that still
+/// waits for it.
 #[derive(Default)]
 struct ShareTurn {
     held: Option<(u64, std::time::Instant)>,
     waiting: std::collections::BTreeSet<u64>,
 }
 
-/// Who holds the turn of each share for the work that nobody waits for (`BACKGROUND_TURN`),
-/// and what wakes the work waiting when a turn is given back or a ticket leaves a queue.
+/// The turns, and what wakes the work waiting when a turn is given back or a ticket leaves a queue.
 struct TurnHolder(std::sync::Mutex<Turns>, std::sync::Condvar);
 
 impl TurnHolder {
@@ -1430,8 +1293,7 @@ impl TurnHolder {
         TurnHolder(std::sync::Mutex::new(turns), std::sync::Condvar::new())
     }
 
-    /// Puts work in the queue for the turn of the share whose mount is `mount`. Returns its
-    /// ticket, which leaves the queue when it is dropped.
+    /// The ticket leaves the queue when it is dropped.
     fn queue(&'static self, mount: PathBuf) -> TurnTicket {
         let mut turns = lock_even_if_poisoned(&self.0);
         turns.tickets += 1;
@@ -1446,7 +1308,6 @@ impl TurnHolder {
     }
 }
 
-/// The place of work in the queue for the turn of a share (`TurnHolder::queue`).
 struct TurnTicket {
     holder: &'static TurnHolder,
     mount: PathBuf,
@@ -1454,25 +1315,19 @@ struct TurnTicket {
 }
 
 impl TurnTicket {
-    /// Takes the turn of its share at `now` without a wait, as `take_or_wait` does. The tests
-    /// take turns with it.
+    /// Without a wait. The tests take turns with it.
     #[cfg(test)]
     fn take(&self, now: std::time::Instant) -> Option<BackgroundTurn> {
         self.take_or_wait(now, true, std::time::Duration::ZERO)
     }
 
-    /// Takes the turn of its share at `now`, when `may_take`, this ticket is the oldest still
-    /// waiting there, and nobody holds the turn, or its holder took it `IMAGE_AWAITED_FOR` or
-    /// longer before. So a holder stuck on a share that stopped answering is passed, and the
-    /// work after it still goes one at a time, in the order it came. Before, the turn went to
-    /// whoever asked first once it was free, and a thread that gave it back and asked again in
-    /// a loop kept it for as long as the loop ran, while the other work waited.
-    ///
-    /// Returns `None` when it did not take the turn, after a wait of at most `at_most` that
-    /// ends as soon as a turn is given back or a ticket leaves a queue. The lock is held from
-    /// the try to the wait, so that no such change is missed between them. Before, the work
-    /// waiting looked again only every 20 ms, and each hand-over left the share idle for about
-    /// 10 ms.
+    /// Takes the turn of its share when `may_take`, this ticket is the oldest still waiting there,
+    /// and nobody holds the turn, or its holder took it `IMAGE_AWAITED_FOR` or longer before `now`:
+    /// a holder stuck on a share that stopped answering is passed, and the work after it still goes
+    /// one at a time.
+    /// `None` when it did not take the turn, after a wait of at most `at_most` that ends as soon as
+    /// a turn is given back or a ticket leaves a queue. The lock is held from the try to the wait,
+    /// so that no such change is missed between them.
     fn take_or_wait(
         &self,
         now: std::time::Instant,
@@ -1512,14 +1367,12 @@ impl Drop for TurnTicket {
     }
 }
 
-/// The turn of a look or read on a share that nobody waits for
-/// (`ReadsFirst::before_work_nobody_waits_for`), held until the work is done. One that does not
-/// hold it, elsewhere than on a share or for an image awaited, gives nothing back.
+/// Held until the work is done. One made elsewhere than on a share, or for an image awaited, holds
+/// nothing.
 #[must_use = "the work holds the turn until it is done"]
 pub(crate) struct BackgroundTurn {
-    /// The holder of the turn, the mount of its share and the number of this turn, when it
-    /// holds one. Its drop gives the turn back only while no other work has passed it
-    /// (`TurnTicket::take`).
+    /// The holder of the turn, the mount of its share and the number of this turn. Its drop gives
+    /// the turn back only while no other work has passed it.
     held: Option<(&'static TurnHolder, PathBuf, u64)>,
 }
 
@@ -1538,30 +1391,27 @@ impl Drop for BackgroundTurn {
     }
 }
 
-/// The counts of one listing: the folders it has opened and the images it has found in them.
-/// The listing's `ListingCounter` writes them, and the window reads them through the
-/// `ListingProgress` made with it.
+/// Of one listing: the folders it has opened and the images it has found in them.
 #[derive(Default)]
 struct ListingCounts {
     folders: std::sync::atomic::AtomicUsize,
     images: std::sync::atomic::AtomicUsize,
 }
 
-/// The counting side of one listing, which its thread owns. It cannot be cloned, so only that
-/// thread counts into the numbers its `ListingProgress` shows.
+/// The counting side of one listing. It cannot be cloned, so only that listing's thread counts into
+/// the numbers its `ListingProgress` shows.
 pub(crate) struct ListingCounter(std::sync::Arc<ListingCounts>);
 
 impl ListingCounter {
-    /// Makes a counter for a new listing and the one reader of its counts, both at zero. The
-    /// reader is made only here, so it always shows the counts of the listing it was made for,
-    /// never those of a listing before it, whose thread may still be counting.
+    /// The one reader is made only here, so it never shows the counts of a listing before it, whose
+    /// thread may still be counting.
     pub(crate) fn new() -> (ListingCounter, ListingProgress) {
         let counts = std::sync::Arc::new(ListingCounts::default());
         (ListingCounter(counts.clone()), ListingProgress(counts))
     }
 
-    /// Counts a folder whose reading has started. Returns the folder's count, which takes the
-    /// folder and the images it found back again unless its reading ends with `done`.
+    /// The count takes the folder and the images it found back again unless its reading ends with
+    /// `done`.
     fn folder_opened(&self) -> FolderCounted<'_> {
         use std::sync::atomic::Ordering::Relaxed;
         self.0.folders.fetch_add(1, Relaxed);
@@ -1572,24 +1422,20 @@ impl ListingCounter {
     }
 }
 
-/// The window's side of one listing's counts. Only `ListingCounter::new` makes one.
+/// The window's side of one listing's counts.
 pub(crate) struct ListingProgress(std::sync::Arc<ListingCounts>);
 
 impl ListingProgress {
-    /// Returns how many folders the listing has opened so far, and how many images it found in
-    /// them.
     pub(crate) fn folders_and_images(&self) -> (usize, usize) {
         use std::sync::atomic::Ordering::Relaxed;
         (self.0.folders.load(Relaxed), self.0.images.load(Relaxed))
     }
 }
 
-/// What a walk came to and did not read, which a read of only a part of the tree goes by
-/// (`walk_by_from`).
+/// What a walk came to and did not read, which a read of only a part of the tree goes by.
 #[derive(Debug, PartialEq)]
 pub(crate) enum PassedOver {
-    /// The folder of the tree, relative to it, that is still what a listing before read
-    /// (`FolderState::is_still`).
+    /// The folder, relative to the tree, is still what a listing before read.
     StillAsRead(PathBuf),
     /// A folder that the walk had read under another name, as a bind mount gives it two.
     SecondName,
@@ -1601,24 +1447,21 @@ pub(crate) enum PassedOver {
     ALink,
 }
 
-/// The count of one folder while it is read. A folder whose reading fails partway is not
-/// listed, so when it is dropped without `done`, it takes its folder and images back out of the
-/// listing's counts.
+/// A folder whose reading fails partway is not listed, so when this is dropped without `done`, it
+/// takes its folder and images back out of the counts.
 struct FolderCounted<'a> {
     counter: &'a ListingCounter,
     images: usize,
 }
 
 impl FolderCounted<'_> {
-    /// Counts an image found in the folder.
     fn image_found(&mut self) {
         use std::sync::atomic::Ordering::Relaxed;
         self.images += 1;
         self.counter.0.images.fetch_add(1, Relaxed);
     }
 
-    /// Keeps the folder and its images in the counts, as the folder was read whole. The count
-    /// is forgotten, so its drop does not take them back. It holds nothing that must be let go.
+    /// Its drop does not take them back. It holds nothing that must be let go.
     fn done(self) {
         std::mem::forget(self);
     }
@@ -1633,8 +1476,7 @@ impl Drop for FolderCounted<'_> {
 }
 
 /// The folders of a tree that were read alone, and those directly in them that were still what a
-/// listing before read, all relative to the tree. By these the rest of the tree is told apart
-/// from what is no longer in it.
+/// listing before read, all relative to the tree.
 #[derive(Default)]
 pub(crate) struct ReadAlone {
     pub(crate) read: HashSet<PathBuf>,
@@ -1642,9 +1484,8 @@ pub(crate) struct ReadAlone {
 }
 
 impl ReadAlone {
-    /// Returns whether `folder`, or a folder on its way, lies in a folder read that no longer
-    /// holds the one that was read there before: it is gone, or another folder or a link has its
-    /// name. A folder read itself is held.
+    /// Whether `folder`, or a folder on its way, lies in a folder read that no longer holds the one
+    /// that was there before: it is gone, or another folder or a link has its name.
     fn no_longer_holds(&self, folder: &Path) -> bool {
         folder.ancestors().any(|step| {
             step.parent().is_some_and(|above| self.read.contains(above))
@@ -1653,15 +1494,14 @@ impl ReadAlone {
         })
     }
 
-    /// Returns whether what was known before of the images in `folder` holds no more: it was read
-    /// again, or is no longer in the tree.
+    /// Whether what was known of the images in `folder` holds no more: it was read again, or is no
+    /// longer in the tree.
     pub(crate) fn replaces(&self, folder: &Path) -> bool {
         self.read.contains(folder) || self.no_longer_holds(folder)
     }
 }
 
-/// A JPEG by its name: the one test, for the scaled decode, Check Images, duplicates, the
-/// orientation field and the EXIF read.
+/// By its name: the one test, wherever Glimt treats JPEG in a way of its own.
 pub fn is_jpeg(path: &Path) -> bool {
     has_ext(path, &["jpg", "jpeg"])
 }
@@ -1671,9 +1511,9 @@ pub fn has_ext(path: &Path, exts: &[&str]) -> bool {
     ext.is_some_and(|e| exts.contains(&e.to_ascii_lowercase().as_str()))
 }
 
-/// A new file name from `pattern`: * is the old name without extension, a run of # the number
-/// `n` with that many digits; the old extension is kept. As bytes: an old name that is not
-/// UTF-8 (Latin-1 from an old camera) keeps its letters.
+/// `*` is the old name without extension, a run of `#` the number `n` with that many digits; the
+/// old extension is kept. As bytes: an old name that is not UTF-8 (Latin-1 from an old camera)
+/// keeps its letters.
 pub fn pattern_name(pattern: &str, old: &Path, n: usize) -> OsString {
     let (mut out, mut chars) = (OsString::new(), pattern.chars().peekable());
     while let Some(c) = chars.next() {
@@ -1696,21 +1536,19 @@ pub fn pattern_name(pattern: &str, old: &Path, n: usize) -> OsString {
     out
 }
 
-/// Shown in the file list: an image, a RAW file or a video (video feature), of the `types` on.
+/// An image, a RAW file or a video, of the `types` on.
 pub fn is_listed(path: &Path, types: Types) -> bool {
     (types.hidden || !is_hidden(path)) && is_listed_type(path, types)
 }
 
-/// A name starting with a dot, which Geeqie and file managers hide.
+/// A name starting with a dot.
 pub fn is_hidden(path: &Path) -> bool {
     path.file_name()
         .is_some_and(|n| n.as_encoded_bytes().starts_with(b"."))
 }
 
-/// Returns why `name` cannot be the new name of a file, a folder or a collection, or `None` when
-/// it can. It is refused when it is empty, `.`, `..` or has a `/`, and when it starts with a dot
-/// unless `hidden_shown`, because the list hides such a name and the file would vanish from it.
-/// A theme, which is not in the list, is named with `hidden_shown`.
+/// Why `name` cannot be the new name of a file, a folder or a collection. One that starts with a
+/// dot is refused unless `hidden_shown`, because the file would vanish from the list.
 pub fn refused_name(name: &str, hidden_shown: bool) -> Option<Failure> {
     if name.is_empty() || name.contains('/') || name == "." || name == ".." {
         return Some(
@@ -1736,24 +1574,20 @@ fn is_listed_type(path: &Path, types: Types) -> bool {
         || (types.videos && is_video(path))
 }
 
-/// The image formats Glimt reads itself, as built.
 fn built_in_image(path: &Path) -> bool {
     has_ext(path, EXTS) || is_heif(path) || has_ext(path, JXL_EXTS) || has_ext(path, SVG_EXTS)
 }
 
-/// Whether Glimt reads the format of `path` itself, as built: an added format is not asked.
+/// An added format is not asked.
 pub fn built_in_format(path: &Path) -> bool {
     built_in_image(path) || has_ext(path, raw::EXTS) || is_video(path)
 }
 
-/// `dir` and every folder below it, one at a time, as a `WalkedFolder`. A folder reached again
-/// through a link or a bind mount is read once. A link to a folder is followed only when the
-/// folder it leads to is inside `dir`'s real path. A downloaded folder with `up -> ../..`,
-/// `pics -> ~/Pictures` or `root -> /` would else list the user's own photos or the whole disk,
-/// for Select All and Delete to act on.
-///
-/// It gives an error for a folder that it could not read. After an error for `dir` itself it
-/// stops, and after one for a folder below `dir` it goes on with the rest of the tree, so a
+/// `dir` and every folder below it, one at a time. A folder reached again through a link or a bind
+/// mount is read once. A link is followed only when the folder it leads to is inside `dir`'s real
+/// path: a downloaded folder with `pics -> ~/Pictures` or `root -> /` would else list the user's
+/// own photos or the whole disk, for Select All and Delete to act on.
+/// After an error for `dir` itself it stops, and after one for a folder below it goes on, so a
 /// damaged or locked subfolder costs only its own images. A folder below `dir` that is gone is
 /// walked as empty.
 pub fn walk(dir: &Path, types: Types) -> impl Iterator<Item = Result<WalkedFolder, Unread>> {
@@ -1766,10 +1600,8 @@ pub fn walk(dir: &Path, types: Types) -> impl Iterator<Item = Result<WalkedFolde
     )
 }
 
-/// Walks the tree as `walk` does, with `disk_identity` telling the folders apart, `canonical`
-/// giving a link's real path and `list` reading a folder. A test can then give the ids that a
-/// file system without unique inodes has, a real path that cannot be worked out, and a file
-/// made while a folder is read.
+/// As `walk`, with `disk_identity`, `canonical` (a link's real path) and `list` given, so that a
+/// test can stand in for the disk.
 pub(crate) fn walk_by<Id, Real, List>(
     dir: &Path,
     types: Types,
@@ -1793,14 +1625,11 @@ where
     )
 }
 
-/// Walks the tree at `dir` as `walk_by` does, or with `starts` only those folders of it, paths
-/// relative to `dir`, each above those below it. Each start is read alone: of the folders in it,
-/// the walk goes into those that are not what they were (`is_still_as_read`, given a full path),
-/// and into theirs in the same way. Their folders and images are named relative to `dir`, as in a
-/// walk of the whole tree, so folders read again replace their own names in the list. No link is
-/// followed then, as the walk of the whole tree reads what it leads to by its own name. An error
-/// for `dir` itself stops the walk, and one for another start does not. `passed_over` gets what
-/// the walk came to and did not read.
+/// As `walk_by`, or with `starts` only those folders, paths relative to `dir`, each above those
+/// below it. Each start is read alone: the walk goes on only into the folders in it that are not
+/// what they were (`is_still_as_read`), and follows no link, as the walk of the whole tree reads
+/// what it leads to by its own name. The names are relative to `dir` as in a walk of the whole
+/// tree. `passed_over` gets what the walk came to and did not read.
 pub(crate) fn walk_by_from<Id, Real, List, Still, Passed>(
     (dir, starts): (&Path, Option<&[PathBuf]>),
     types: Types,
@@ -1820,11 +1649,11 @@ where
     let starts = starts.map_or_else(|| vec![PathBuf::new()], <[PathBuf]>::to_vec);
     let mut starts = starts.into_iter();
     let dir = dir.to_path_buf();
-    // The folders found below the start read last. Last in, first out: pushed backwards, the
-    // folders are read in name order.
+    // The folders found below the start read last. Last in, first out: pushed backwards, they are
+    // read in name order.
     let mut todo: Vec<PathBuf> = Vec::new();
     let mut failed = false;
-    // Each folder read, with the name in the tree it was read by.
+    // With the name in the tree it was read by.
     let mut seen: HashMap<DiskIdentity, PathBuf> = HashMap::new();
     let folder_id = move |full: &Path| disk_identity(full).unwrap_or_else(|| Err(real_dir(full)));
     let real = real_dir(&dir);
@@ -1839,12 +1668,10 @@ where
             };
             let full = dir.join(&rel);
             let is_top = rel.as_os_str().is_empty();
-            // A followed link's folder is named by its real path in the tree, so every file has
-            // one name, the one `--remote select`'s client gives and marks and stars are kept
-            // by. Named through the link, the file was another name than its own. A folder that
-            // could not be looked at may be a link, so its real path is worked out too.
-            // The top folder whose real path cannot be worked out is not read, and that is
-            // told, as when it cannot be read.
+            // A followed link's folder is named by its real path in the tree, so every file has one
+            // name, by which marks and stars are kept. A folder that could not be looked at may be
+            // a link, so its real path is worked out too. A top folder without one is told as one
+            // that cannot be read.
             let link = crate::files::file_io::is_link(&full);
             if *link.as_ref().unwrap_or(&true) {
                 match canonical(&full) {
@@ -1852,18 +1679,16 @@ where
                         failed = true;
                         return Some(Err((full, e)));
                     }
-                    // A subfolder read again that is a link now and leads nowhere is told, as
-                    // one that cannot be read.
+                    // A subfolder read again that is a link now and leads nowhere is told, as one
+                    // that cannot be read.
                     Err(e) if is_start => return Some(Err((full, e))),
                     // So is a folder whose look failed, as on a share that failed for a moment.
-                    // Before, it left the list with nothing told.
                     Err(e) if link.is_err() && e.kind() != std::io::ErrorKind::NotFound => {
                         return Some(Err((full, e)));
                     }
-                    // A link from a folder read again is left out, as the walk of the whole
-                    // tree reads the folder it leads to by its own name. Followed, a link to
-                    // the top read the whole tree again, and the folders it read were added to
-                    // the watched ones again at every change.
+                    // A link from a folder read again is left out: followed, a link to the top
+                    // reads the whole tree again, and adds its folders to the watched ones at every
+                    // change.
                     real_path => match inside(real_path, &real) {
                         Some(real_rel) if !only_some || is_top => rel = real_rel,
                         Some(real_rel) => {
@@ -1883,14 +1708,14 @@ where
                 }
                 Entry::Vacant(new) => drop(new.insert(rel.clone())),
             }
-            // The state is taken before the folder is read, so the folder watcher sees a file
-            // made while it is read, which the read itself may have missed.
+            // Taken before the folder is read, so the watcher sees a file made while it is read,
+            // which the read may have missed.
             let state = FolderState::of(&full, crate::files::file_io::look_through);
             let (dirs, files) = match list(&full, types) {
                 Ok(listed) => listed,
                 Err(e) if !is_top && e.kind() == std::io::ErrorKind::NotFound => Default::default(),
-                // The folder is named by its path in the tree, as its files would be named, so
-                // the window can tell whether the list shown holds files of it.
+                // Named by its path in the tree, so the window can tell whether the list shown
+                // holds files of it.
                 Err(e) => {
                     failed = is_top;
                     let at = if is_top { full } else { dir.join(&rel) };
@@ -1913,8 +1738,8 @@ where
     })
 }
 
-/// Returns whether the time `changed`, in seconds and nanoseconds, is `tick` or more before `now`.
-/// One after `now`, as the clock of a server gives, is not.
+/// Whether `changed`, in seconds and nanoseconds, is `tick` or more before `now`. One after `now`,
+/// as the clock of a server gives, is not.
 fn is_past(
     (secs, nanos): (i64, i64),
     now: std::time::SystemTime,
@@ -1927,9 +1752,8 @@ fn is_past(
     (now.duration_since(changed)).is_ok_and(|ago| ago >= tick)
 }
 
-/// Notes that a program was just started on a file, so that the reading of a share that nobody
-/// waits for waits a moment for it (`wait_for_reads_that_go_first`). A program of the user's is
-/// started through `external::start_users_program`, which calls it.
+/// The reading of a share that nobody waits for then waits a moment.
+/// `external::start_users_program` calls it.
 pub(crate) fn program_started() {
     #[cfg(test)]
     PROGRAMS_STARTED.set(PROGRAMS_STARTED.get() + 1);
@@ -1937,25 +1761,19 @@ pub(crate) fn program_started() {
         Some(std::time::Instant::now());
 }
 
-/// Returns whether a program was started on a file in the last `PROGRAM_STARTS_FOR`, as the
-/// time `started` that `program_started` noted says at `now`.
+/// In the last `PROGRAM_STARTS_FOR` before `now`.
 fn is_starting(started: Option<std::time::Instant>, now: std::time::Instant) -> bool {
     started.is_some_and(|at| now.saturating_duration_since(at) < PROGRAM_STARTS_FOR)
 }
 
-/// Returns whether a program started on a file may still be reading its start
-/// (`program_started`).
+/// It may still be reading the start of its file.
 pub(crate) fn a_program_is_starting() -> bool {
     let started = *crate::support::threads::lock_even_if_poisoned(&PROGRAM_STARTED_AT);
     is_starting(started, std::time::Instant::now())
 }
 
 /// Waits while a program started on a file may still be reading its start, or while the window
-/// waits for an image of `awaited` other than `except` and for at most `at_most`, or until
-/// `stop` is set. The reading of a tree on a share calls it between folders, with
-/// `WALK_WAITS_FOR_IMAGES_AT_MOST`, and every other look or read in the background on a share
-/// through the gate (`ReadsFirst`), so that neither a video player started on the same share
-/// nor the next image is queued behind them.
+/// waits for an image other than `except`, for at most `at_most`, or until `stop` is set.
 fn wait_for_reads_that_go_first(
     stop: &std::sync::atomic::AtomicBool,
     awaited: &ImagesAwaited,
@@ -1973,35 +1791,31 @@ fn wait_for_reads_that_go_first(
     }
 }
 
-/// Returns whether `dir` is on a share (`file_io::is_network`), where each look at a file is a
-/// round trip over the network. With `with_subfolders`, it is also whether a share is mounted
-/// in a folder below `dir`, such as a NAS at ~/Pictures/nas, as a walk of the tree goes into
-/// it. That is one read of the mount table, not a look at each folder. A mount whose type
-/// cannot be read counts as none.
-// shortcut: a share mounted in a hidden folder, which the walk leaves out, counts too; look at
-// the folders the walk reads if that leaves a tree's sizes uncounted for nothing.
+/// Where each look at a file is a round trip over the network. With `with_subfolders`, also whether
+/// a share is mounted in a folder below `dir`, such as a NAS at ~/Pictures/nas. That is one read of
+/// the mount table. A mount whose type cannot be read counts as none.
+// shortcut: a share mounted in a hidden folder, which the walk leaves out, counts too; look at the
+// folders the walk reads if that leaves a tree's sizes uncounted for nothing.
 pub(crate) fn is_on_a_share(dir: &Path, with_subfolders: bool) -> bool {
     use crate::files::{file_io::is_network, new_names};
-    // The mount table's own type is enough. Only a disk through FUSE has its file system read
-    // from udev as well, and no disk is a share, so that read would only come before the gate.
+    // The mount table's own type is enough. For a disk through FUSE the file system is read from
+    // udev as well, and no disk is a share.
     new_names::mounted_type_or_test(dir).is_some_and(|kind| is_network(&kind))
         || (with_subfolders
             && (new_names::mounted_types_below_or_test(dir).iter()).any(|kind| is_network(kind)))
 }
 
-/// Returns the place of the mount, or of the share on gvfs, that holds `path`
-/// (`file_io::mount_point_of`), asked once for each folder in each `SHARES_ASKED_FOR` in this
-/// thread (`MOUNTS_ASKED`). Returns an empty path when the mount table cannot be read, so that
-/// all such work shares one turn, as before there was a turn for each share.
+/// The mount, or the share on gvfs, that holds `path`, asked once for each folder in each
+/// `SHARES_ASKED_FOR` in this thread. An empty path when the mount table cannot be read, so that
+/// all such work shares one turn.
 pub(crate) fn mount_point(path: &Path) -> PathBuf {
     asked_in_this_thread(&MOUNTS_ASKED, path, || {
         crate::files::new_names::mount_point_of_or_test(path).unwrap_or_default()
     })
 }
 
-/// Returns what `ask` answers about the folder of `path`, which this thread keeps in `asked` for
-/// `SHARES_ASKED_FOR` from the first answer kept there. Before, each job of a pool of workers
-/// read the mount table again, also on a disk of its own, before it was done.
+/// What `ask` answers about the folder of `path`, kept in `asked` for `SHARES_ASKED_FOR` from the
+/// first answer there. Each job of a pool of workers would otherwise read the mount table again.
 fn asked_in_this_thread<T: Clone>(
     asked: &'static std::thread::LocalKey<AskedInThisThread<T>>,
     path: &Path,
@@ -2023,25 +1837,15 @@ fn asked_in_this_thread<T: Clone>(
     })
 }
 
-/// Returns the path relative to the tree whose real path is `top` of a link's folder whose real
-/// path is `real`, which the walk follows. Returns `None` when the walk does not follow it: the
-/// folder is outside the tree, or its real path cannot be worked out. Made absolute instead, as
-/// `real_dir` does, it would always lie inside the tree, and a chain of short links to a folder
-/// whose real path is longer than realpath takes would lead anywhere.
+/// The path relative to the tree at `top` of the folder a link leads to. `None` when the walk does
+/// not follow it: the folder is outside, or its real path cannot be worked out. Made absolute
+/// instead, as `real_dir` does, it would always lie inside, and a chain of short links to a folder
+/// with too long a real path would lead anywhere.
 fn inside(real: std::io::Result<PathBuf>, top: &Path) -> Option<PathBuf> {
     Some(real.ok()?.strip_prefix(top).ok()?.to_path_buf())
 }
 
-/// The folders in `dir`, as `list_folder` gives them, and the images in it and every folder
-/// below it, as paths relative to `dir`, in name order: `dir` read once. `top` gets `dir`'s own
-/// folders as soon as they are read, and `part` each folder read whole, with the images found so
-/// far, to show them as the tree is read: a large tree takes long to read whole. Cut short
-/// when `stop` is set: another folder was opened, and the tree would be read for nothing. On a
-/// share it waits between folders while the window waits for an image of `awaited`.
-/// Returns, third, every folder of the tree that was read, `dir` first, for the folder watcher,
-/// and fourth, the folders below `dir` that could not be read, which are left out. Returns an
-/// error when `dir` itself could not be read. The listings read a tree with `walk_tree`, and
-/// the tests with this.
+/// As `walk_tree`, with the images in name order. The tests read a tree with this.
 #[cfg(test)]
 pub fn list_tree(
     dir: &Path,
@@ -2061,14 +1865,13 @@ pub fn list_tree(
     )
 }
 
-/// Reads the tree at `dir` as `list_tree` does, but gives its images in the order the walk
-/// found them, which is the order of the images that `part` gets. The listing of a tree keeps
-/// what it looked at of each image by its place in that order, for the sort of the whole list.
-/// With `starts` it reads only those folders of the tree, each alone, and the folders in them that
-/// are not what `known` says they were (`walk_by_from`), with their names relative to `dir`.
-/// Without the start "", `top` is not called and no start that cannot be read fails the walk.
-/// Each folder and image it reads is
-/// counted with `counted`, for the status bar. Returns with the tree what the walk passed over.
+/// Reads the tree at `dir`, its images by paths relative to it, in the order the walk found them:
+/// the listing keeps what it looked at of each image by its place in that order. `top` gets `dir`'s
+/// own folders as soon as they are read, and `part` each folder read whole, with the images found
+/// so far. It ends when `stop` is set, and on a share waits between folders while the window waits
+/// for an image. With `starts` it reads only those folders, and the folders in them that are not
+/// what `known` says they were (`walk_by_from`). An error when `dir` itself could not be read.
+/// Returns with the tree what the walk passed over.
 pub fn walk_tree(
     (dir, some): (&Path, Option<SomeOfATree>),
     types: Types,
@@ -2082,8 +1885,7 @@ pub fn walk_tree(
     let (mut own, mut top, mut out) = (Vec::new(), Some(top), Vec::new());
     let (mut read, mut left_out) = (Vec::new(), Vec::new());
     let on_a_share = is_on_a_share(dir, true);
-    // Each look at an entry of a folder goes through the gate on a share, as the looks at the
-    // files of a part do.
+    // For the looks at the entries of a folder.
     let gate = std::cell::RefCell::new(ReadsFirst::new(
         Default::default(),
         awaited.clone(),
@@ -2106,7 +1908,7 @@ pub fn walk_tree(
     let known: HashMap<&Path, &FolderState> = (some.iter())
         .flat_map(|(_, known)| known.iter().map(|(path, state)| (path.as_path(), state)))
         .collect();
-    // Whether each device keeps its inodes, asked once for each in the walk.
+    // Asked once for each device in the walk.
     let mut keeps_inodes: HashMap<u64, bool> = HashMap::new();
     let is_still_as_read = |folder: &Path| {
         let Some(was) = known.get(folder) else {
@@ -2132,13 +1934,12 @@ pub fn walk_tree(
     for walked in walked.take_while(|_| !stop.load(Relaxed)) {
         let (rel, dirs, files, state) = match walked {
             Ok(walked) => walked,
-            // The walk stops after an error for `dir`, so that one is the only error that
-            // comes before `dir` itself was read.
+            // The walk stops after an error for `dir`, so that one is the only error that comes
+            // before `dir` itself was read.
             Err(unread) if unread.0 == dir => return Err(unread),
-            // The folder is not watched, because its time alone tells nothing that can be read.
-            // On cifs a folder without access answers a new time at each look, and the tree
-            // was read again from the start for ever (#382). A change of its name or a removal
-            // changes its parent, which is watched.
+            // The folder is not watched. On cifs a folder without access answers a new time at each
+            // look, and the tree would be read from the start for ever (#382). A change of its name
+            // or a removal changes its parent, which is watched.
             Err(unread) => {
                 left_out.push(unread);
                 continue;
@@ -2151,9 +1952,7 @@ pub fn walk_tree(
         }
         let first = out.len();
         out.extend((files.into_iter()).map(|(f, id)| (rel.join(f).into_os_string(), id)));
-        // The wait comes before the folder's part. In an order that looks at the files, the
-        // part looks at each new image on the share, and each of those looks waits again
-        // (`ReadsFirst`), for at most a second in every hundred looks.
+        // Before the folder's part, whose looks at each new image wait on their own.
         if on_a_share {
             wait_for_reads_that_go_first(stop, awaited, None, WALK_WAITS_FOR_IMAGES_AT_MOST);
         }
@@ -2175,18 +1974,17 @@ pub fn walk_tree(
     Ok(((own, out, read, left_out), passed))
 }
 
-/// Returns `dir` in the form Glimt keeps and compares folders by: its real path, with its links
-/// followed and its `..` worked out, as other programs (the trash, `--remote select`'s client)
-/// record it too. A folder that is not there (renamed, or a link to it renamed) gets the real
-/// path of the deepest folder above it that is, with the rest as written.
-// It waits for the disk, and on a share that stopped answering it waits for ever, so it is
-// called only from background threads. The window-thread check in source_rules refuses it there.
+/// The form Glimt keeps and compares folders by: the real path, as other programs (the trash,
+/// `--remote select`'s client) record it too. A folder that is not there gets the real path of the
+/// deepest folder above it that is, with the rest as written.
+// It waits for the disk, so it is called only from background threads. The window-thread check in
+// source_rules refuses it there.
 pub fn real_dir(dir: &Path) -> PathBuf {
     let Ok(dir) = std::path::absolute(dir) else {
         return dir.to_path_buf();
     };
-    // Made absolute only, a folder renamed under a link (/home on /var/home) kept the link's
-    // name, and the rename's old path, its real one, was another folder to a collection's entry.
+    // Made absolute only, a folder renamed under a link (/home on /var/home) would keep the link's
+    // name, and be another folder to a collection's entry.
     for above in dir.ancestors() {
         if let Ok(real) = std::fs::canonicalize(above) {
             let rest = dir.strip_prefix(above).unwrap_or(Path::new(""));
@@ -2199,9 +1997,8 @@ pub fn real_dir(dir: &Path) -> PathBuf {
     dir
 }
 
-/// Returns `path` in the form Glimt keeps and compares files by: its folder's real path
-/// (`real_dir`) with its own name. The file's own link is not followed, because the list shows
-/// a link under its own name.
+/// The form Glimt keeps and compares files by: its folder's real path with its own name. The file's
+/// own link is not followed, because the list shows a link under its own name.
 pub fn real_path(path: &Path) -> PathBuf {
     let name = path.file_name();
     match (path.parent().filter(|p| !p.as_os_str().is_empty()), name) {
@@ -2210,22 +2007,21 @@ pub fn real_path(path: &Path) -> PathBuf {
     }
 }
 
-/// Returns whether a listing found a link to a file in `folder`. Its thumbnails are then never
-/// set aside (`spawn_worker_pool`), because the folder's name does not tell where a link leads.
+/// Whether a listing found a link to a file in `folder`. Its thumbnails are then never set aside,
+/// because the folder's name does not tell where a link leads.
 pub fn holds_links(folder: &Path) -> bool {
     lock_even_if_poisoned(&FOLDERS_WITH_LINKS).contains(folder)
 }
 
-/// Whether a folder entry is a file and whether a folder, from the entry's own type (no `stat`),
-/// a link as what it points to. Only files are images: a folder named 2019.jpg is a folder, and
-/// a pipe or a link to /dev/zero named a.jpg would block or fill memory when read.
+/// (is a file, is a folder), from the entry's own type (no `stat`), a link as what it points to.
+/// Only files are images: a pipe or a link to /dev/zero named a.jpg would block or fill memory when
+/// read.
 pub fn kind(entry: &std::fs::DirEntry) -> (bool, bool) {
     let (file, folder, _) = kind_and_link(entry);
     (file, folder)
 }
 
-/// Returns what `kind` returns, and whether the entry is a link, which one whose own kind cannot
-/// be told counts as.
+/// As `kind`, and whether the entry is a link, which one whose own kind cannot be told counts as.
 fn kind_and_link(entry: &std::fs::DirEntry) -> (bool, bool, bool) {
     use crate::files::file_io::Look;
     match crate::files::file_io::entry_kind(entry) {
@@ -2248,19 +2044,16 @@ fn kind_and_link(entry: &std::fs::DirEntry) -> (bool, bool, bool) {
     }
 }
 
-/// One pass over the folder: (subfolders, image file names with their identities), both sorted
-/// by name. The file type and the inode come from the directory entry, so there is no `stat`
-/// per file (only symlinks are resolved). A folder that is gone has nothing in it.
-///
-/// Returns an error when the folder could not be opened or its reading failed partway. Taken
-/// as empty, or as the part read, a folder on a share that failed for a moment emptied the
-/// list, and the selection with it.
+/// One pass over the folder: (subfolders, image file names with their identities), both sorted by
+/// name. The file type and the inode come from the directory entry, so there is no `stat` per file.
+/// A folder that is gone has nothing in it.
+/// An error when the folder could not be opened or its reading failed partway: taken as empty, a
+/// share that failed for a moment would empty the list, and the selection with it.
 pub fn list_folder(dir: &Path, types: Types) -> std::io::Result<(Vec<PathBuf>, Vec<ListedName>)> {
     list_folder_after(dir, types, &mut || {}, &mut || {}, None)
 }
 
-/// Reads `dir` as `list_folder` does, and counts it and its images with `counted` as they are
-/// found, for the status bar. The list's own listing reads a single folder with this.
+/// As `list_folder`, with the images counted as they are found.
 pub(crate) fn list_folder_counted(
     dir: &Path,
     types: Types,
@@ -2269,17 +2062,10 @@ pub(crate) fn list_folder_counted(
     list_folder_after(dir, types, &mut || {}, &mut || {}, Some(counted))
 }
 
-/// Reads `dir` as `list_folder` does, and calls `before_each` before the look at each entry. A
-/// share that gives no entry's type with its names, as gvfsd-fuse does, has each entry looked at
-/// on its own, and the walk of a tree on a share passes each of those looks through the gate
-/// (`ReadsFirst::before_a_look`). Before, a folder of hundreds of entries held the share for
-/// that many calls in a row, and the image awaited waited behind them.
-///
+/// As `list_folder`, with `before_each` called before the look at each entry. A share that gives no
+/// entry's type with its names, as gvfsd-fuse does, has each one looked at on its own, and the
+/// image awaited would wait behind hundreds of calls.
 /// `link_found` is called for each entry that is a link or may be one, hidden ones too.
-///
-/// With `counted`, the folder is counted once it is opened and each image as it is found. A
-/// folder that cannot be opened is not counted, and one whose reading fails partway is taken
-/// back out of the counts with its images (`FolderCounted`).
 fn list_folder_after(
     dir: &Path,
     types: Types,
@@ -2311,8 +2097,8 @@ fn list_folder_after(
             dirs.push(path);
         }
     }
-    // Byte-wise comparison of the whole path gives name order for paths in one folder, and is
-    // ~9× faster than Path::cmp, which re-parses the path in every comparison.
+    // Byte-wise comparison of the whole path gives name order for paths in one folder, and is ~9×
+    // faster than Path::cmp, which re-parses the path in every comparison.
     dirs.sort_unstable_by(|a, b| a.as_os_str().cmp(b.as_os_str()));
     images.sort_unstable(); // byte-wise on Unix
     if let Some(folder_counted) = folder_counted {
@@ -2321,16 +2107,14 @@ fn list_folder_after(
     Ok((dirs, images))
 }
 
-/// Returns whether a folder read with `types` lists a folder in it named `name`: a hidden one
-/// only while hidden files are shown. The walk of a tree reads only the folders listed, and
-/// those it reaches through a link.
+/// A hidden one only while hidden files are shown. The walk of a tree reads only the folders
+/// listed, and those it reaches through a link.
 pub fn lists_folder_named(name: &[u8], types: Types) -> bool {
     types.hidden || !name.starts_with(b".")
 }
 
-/// Sorts `files` in an order by the names alone, `by`, with `case` for case-sensitive names
-/// ("B" before "a"), and ties back to the name. An order that looks at the files leaves them as
-/// they are, which `Rows::sorted` sorts by their keys instead.
+/// Sorts in an order by the names alone, ties by the name. An order that looks at the files leaves
+/// them as they are, for `Rows::sorted`.
 fn sort_by_names(files: &mut [ListedName], by: Sort, ascending: bool, case: bool) {
     let name = |(f, _): &ListedName| {
         let s = f.to_string_lossy();
@@ -2360,7 +2144,6 @@ fn sort_by_names(files: &mut [ListedName], by: Sort, ascending: bool, case: bool
             let ext = n.rsplit_once('.').map_or("", |e| e.1).to_owned();
             (ext, n)
         }),
-        // These look at the files, and `Rows::sorted` sorts by them above.
         Sort::Modified | Sort::Created | Sort::Size | Sort::ExifOriginal | Sort::ExifDigitized => {}
     }
     if !ascending {
@@ -2370,9 +2153,9 @@ fn sort_by_names(files: &mut [ListedName], by: Sort, ascending: bool, case: bool
 
 /// `before` in its order without the names gone, if `listed` has no name it lacks: a folder read
 /// again after a sidecar was written keeps its EXIF date order instead of reading every file.
-/// shortcut: a file whose date changed under the same name keeps its place until Refresh (F5),
-/// the Sort menu or opening the folder again sorts it anew; read again the dates of the files
-/// whose modification time changed, if users miss their new places.
+/// shortcut: a file whose date changed under the same name keeps its place until Refresh (F5), the
+/// Sort menu or opening the folder again sorts it anew; read again the dates of the files whose
+/// modification time changed, if users miss their new places.
 pub fn kept_order(before: Vec<OsString>, listed: &[ListedName]) -> Option<Vec<ListedName>> {
     let identities: std::collections::HashMap<&OsString, Identity> =
         listed.iter().map(|(f, id)| (f, *id)).collect();
@@ -2383,7 +2166,7 @@ pub fn kept_order(before: Vec<OsString>, listed: &[ListedName]) -> Option<Vec<Li
     (kept.len() == listed.len()).then_some(kept)
 }
 
-/// Compare with runs of digits by value, so "img2" comes before "img10".
+/// Compares runs of digits by value, so "img2" comes before "img10".
 pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     let (mut a, mut b) = (a, b);
     loop {
@@ -2411,10 +2194,8 @@ pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     }
 }
 
-/// Returns what the file at `path` is sorted by besides its name in the order `by`: a look at
-/// the file in an order that looks at the files, which only a thread may make, and
-/// `SortKey::Name` otherwise. It is private, so that every look at a file for its key goes
-/// through the gate (`ReadsFirst::sort_key`), which on a share waits for the image awaited.
+/// A look at the file in an order that looks at the files, which only a thread may make. It is
+/// private, so that every such look goes through the gate (`ReadsFirst::sort_key`).
 fn sort_key(path: &Path, by: Sort) -> SortKey {
     #[cfg(test)]
     if by.looks_at_files() {
@@ -2442,10 +2223,9 @@ fn sort_key(path: &Path, by: Sort) -> SortKey {
     }
 }
 
-/// Compares two files, each with its `sort_key` and its name, in the order `(by, ascending,
-/// case)`, as `Rows::sorted` puts them: by their keys, then by their names as the order takes
-/// them, and then byte by byte, which is the order in which `Rows::sorted` leaves names that the
-/// order holds equal. Descending is the other way round.
+/// Compares two files, each with its `sort_key` and its name, in the order `(by, ascending, case)`:
+/// by their keys, then by their names as the order takes them, and then byte by byte. Descending is
+/// the other way round.
 pub fn in_order(
     a: (&SortKey, &OsString),
     b: (&SortKey, &OsString),
@@ -2483,11 +2263,8 @@ pub fn in_order(
     }
 }
 
-/// Returns a 64-bit hash of a name's bytes, the same in every thread of this Glimt, as the
-/// listing thread looks up the hashes that the window made (`NameHashes`). Its keys are drawn
-/// at random once for this Glimt, so that no one can make names that share a hash ahead of
-/// time. Before, the keys were fixed, and two such names kept one of them out of every part of
-/// a tree's listing until its whole list.
+/// The same in every thread of this Glimt, for `NameHashes`. Its keys are drawn at random at each
+/// start, so that no one can make names that share a hash ahead of time.
 pub fn name_hash(name: &[u8]) -> u64 {
     use std::hash::{BuildHasher, Hasher};
     static KEYS: std::sync::OnceLock<std::hash::RandomState> = std::sync::OnceLock::new();
@@ -2496,8 +2273,7 @@ pub fn name_hash(name: &[u8]) -> u64 {
     hasher.finish()
 }
 
-/// Returns the folder of `name`, a path relative to a tree, as bytes: what comes before its
-/// last "/", or nothing for a name at the top.
+/// What comes before the last "/", or nothing for a name at the top.
 fn folder_of(name: &[u8]) -> &[u8] {
     let last = name.iter().rposition(|&b| b == b'/');
     last.map_or(&name[..0], |at| &name[..at])
@@ -2505,12 +2281,9 @@ fn folder_of(name: &[u8]) -> &[u8] {
 
 #[cfg(test)]
 mod tests {
-    /// A part of new names leaves out of the list the names that a folder it read whole no
-    /// longer holds: an image moved away, and every image below a subfolder renamed, also
-    /// among the images played, which keep their order. A folder read that holds every name of
-    /// the list is not noted, so its part costs the window no look at the list. Before, such
-    /// names stayed until the whole list came, which on a share is minutes away, and the
-    /// slideshow showed a renamed folder's images twice and tried the old names.
+    /// Risk: the slideshow shows a renamed folder's images twice and tries the old names until the
+    /// whole list comes. A folder read that holds every name of the list is not noted, so its part
+    /// costs the window no look at the list.
     #[test]
     fn a_part_leaves_out_what_its_folders_no_longer_hold() {
         let names = |v: &[&str]| -> Vec<std::ffi::OsString> { v.iter().map(Into::into).collect() };
@@ -2560,13 +2333,8 @@ mod tests {
         assert_eq!(keys_of(&merged), [1, 4, 4, 5].map(time));
     }
 
-    /// A part keeps the names of a hidden folder that the walk reached through a link while
-    /// hidden files are not shown, also when the top folder that holds it is read whole and
-    /// noted for a name it lost: the top's read leaves the hidden folder out by rule, so it is
-    /// not gone. Its own read, through the link, finds every name it holds, and with hidden files
-    /// shown a hidden folder missing from the top is gone. Before, the top's read dropped its
-    /// names, and the walk filtered them out again as listed, so they came back only with the
-    /// whole list, minutes later on a share, and an image played was shown a second time.
+    /// Risk: the read of the folder that holds the hidden one drops its names, which then come back
+    /// only with the whole list, minutes later on a share.
     #[test]
     fn a_hidden_folder_reached_through_a_link_keeps_its_names() {
         let list: Vec<std::ffi::OsString> = ["a.png", ".inner/c.png", "b/1.png", "sub/2.png"]
@@ -2618,10 +2386,6 @@ mod tests {
         }
     }
 
-    /// The names that a listing of new names only leaves out are handed to its thread as 8
-    /// bytes each, with no copy of the names, and every one of them is found. Before, the list
-    /// was copied and a set built over the copy, about 37 MB at 500,000 names, and 30 ms in the
-    /// window's thread instead of 10.
     #[test]
     fn the_names_listed_before_cost_eight_bytes_each() {
         let names: Vec<std::ffi::OsString> = (0..10_000)
@@ -2637,9 +2401,7 @@ mod tests {
         assert!(super::NameHashes::default().is_empty() && !hashes.is_empty());
     }
 
-    /// A tree on a share is read on only once a program started on a file (Play Video, Open
-    /// With) has had a moment to read the start of its file. Before, the player's reads waited
-    /// behind a look at each file of the tree. A tree on a disk of its own does not wait.
+    /// Risk: a video player's reads wait behind a look at each file of the tree.
     #[test]
     fn a_tree_on_a_share_waits_while_a_program_starts() {
         use super::{PROGRAM_STARTS_FOR, is_starting};
@@ -2680,7 +2442,6 @@ mod tests {
         assert!(list() >= Duration::from_millis(200), "a share");
         crate::files::new_names::test_mount(&dir, None);
         // A share mounted in a folder of a tree on a disk of its own, such as ~/Pictures/nas.
-        // Before, only the tree's top folder was looked at.
         let started = Instant::now().checked_sub(PROGRAM_STARTS_FOR - Duration::from_millis(400));
         *crate::support::threads::lock_even_if_poisoned(&super::PROGRAM_STARTED_AT) = started;
         crate::files::new_names::test_mount(&dir.join("b"), Some("cifs"));
@@ -2691,11 +2452,8 @@ mod tests {
         crate::files::new_names::test_mount(&dir.join("b"), None);
     }
 
-    /// A tree on a share is read on only once the image that the window waits for is decoded,
-    /// and an image awaited for `IMAGE_AWAITED_FOR` no longer holds it, so a share that stopped
-    /// answering never stops the walk for good. A tree on a disk of its own never waits.
-    /// Before, the walk read on, and the next image's reads waited behind its looks at the
-    /// share (#256).
+    /// An image awaited for `IMAGE_AWAITED_FOR` no longer holds the walk, so a share that stopped
+    /// answering never stops it for good (#256).
     #[test]
     fn a_tree_on_a_share_waits_for_the_image_awaited() {
         use super::{IMAGE_AWAITED_FOR, ImagesAwaited};
@@ -2749,11 +2507,8 @@ mod tests {
         );
     }
 
-    /// The walk of a tree on a share waits for at most a second between two folders, however
-    /// many images the window awaits one after the other, so it still reaches the subfolders.
-    /// Before, each image held it for up to five seconds, and a slideshow of four panes with a
-    /// delay of a second, whose next images were awaited back to back, held it for as long as
-    /// it ran.
+    /// Risk: a slideshow of four panes with a delay of a second holds the walk for as long as it
+    /// runs.
     #[test]
     fn a_tree_on_a_share_is_read_on_while_images_are_awaited_one_after_another() {
         use super::ImagesAwaited;
@@ -2768,8 +2523,8 @@ mod tests {
             ImagesAwaited::default(),
             std::sync::Arc::new(AtomicBool::new(false)),
         );
-        // A new image is awaited every 50 ms, for 8 s at most. The first one is awaited before
-        // the walk begins, however late the thread starts.
+        // A new image is awaited every 50 ms, for 8 s at most. The first one is awaited before the
+        // walk begins, however late the thread starts.
         awaited.set(vec!["first.jpg".into()]);
         let decodes = {
             let (awaited, walked) = (awaited.clone(), walked.clone());
@@ -2809,9 +2564,8 @@ mod tests {
         assert!(took < Duration::from_secs(4), "it read on: {took:?}");
     }
 
-    /// A local FUSE folder, such as a KDE Vault, a mergerfs pool or the Flatpak's document
-    /// portal, is not a share, and keeps the sizes the status bar sums. Before, every FUSE mount
-    /// was one, and the status bar called such a folder a network folder.
+    /// Such as a KDE Vault, a mergerfs pool or the Flatpak's document portal, whose sizes are
+    /// summed.
     #[test]
     fn a_local_fuse_folder_is_not_a_share() {
         use crate::files::new_names::test_mount;
@@ -2842,8 +2596,7 @@ mod tests {
         test_mount(&dir, None);
     }
 
-    /// The images of a tree told after each folder with images, read in name order: the
-    /// first told are a's own, before any of b.
+    /// In name order: the first told are a's own, before any of b.
     #[test]
     fn tree_told_a_folder_at_a_time() {
         use std::sync::atomic::AtomicBool;
@@ -2884,9 +2637,7 @@ mod tests {
         assert_eq!(parts[2].last().unwrap(), "b/3.jpg");
     }
 
-    /// A link in the tree is followed only to a folder inside the tree. A link to a folder
-    /// above it (`up -> ../..`), beside it (`beside -> ../../beside`) or anywhere else is not:
-    /// it listed the folders around the tree, the user's own photos, or from `/` the whole disk.
+    /// Risk: `up -> ../..` lists the user's own photos, or a link to `/` the whole disk.
     #[test]
     fn a_tree_follows_a_link_only_inside_it() {
         use std::os::unix::fs::symlink;
@@ -2920,14 +2671,13 @@ mod tests {
             let (_, files, _, _) =
                 super::list_tree(&top, types, &stop, &Default::default(), |_| {}, |_| {}).unwrap();
             let files: Vec<_> = files.into_iter().map(|f| f.0).collect();
-            // The hidden folder is not listed itself, so its image is seen only through the link,
-            // and it is named by its real path in the tree.
+            // The hidden folder is seen only through the link, and its image is named by its real
+            // path in the tree.
             assert_eq!(files, [".inner/c.jpg", "a.jpg"], "{top:?}");
         }
     }
 
-    /// A subfolder whose look fails is told as one that cannot be read, so that its images stay in
-    /// the list. Before, it was left out with nothing told, and its images left the list (#432).
+    /// Risk: its images leave the list with nothing told (#432).
     #[test]
     fn a_subfolder_whose_look_fails_is_told() {
         let dir = crate::support::test_support::temp_dir();
@@ -2951,8 +2701,7 @@ mod tests {
         assert_eq!(left_out[0].0, fails);
     }
 
-    /// A folder whose modification time was put back after a change differs from what it was, by
-    /// its change time. Before, the watcher never saw such a change (#432).
+    /// By its change time (#432).
     #[test]
     fn a_folder_with_its_time_put_back_is_seen_to_change() {
         use crate::files::file_io::look_through;
@@ -2974,9 +2723,8 @@ mod tests {
         }
     }
 
-    /// A change time proves that a folder is as it was read only when a change after the look must
-    /// have been given a later one: on a file system that keeps whole seconds, files made in the
-    /// second the folder was read were else never listed.
+    /// On a file system that keeps whole seconds, files made in the second the folder was read
+    /// would else never be listed.
     #[test]
     fn a_new_change_time_proves_nothing() {
         use std::time::{Duration, SystemTime};
@@ -2986,10 +2734,7 @@ mod tests {
         assert!(!is_past(99, 0) && !is_past(100, 0) && !is_past(200, 0));
     }
 
-    /// A subfolder read again does not follow a link to another part of the tree, which the
-    /// walk of the whole tree reads by its own name, nor one inside the subfolder.
-    /// Before, a link to the top read the whole tree again, and a link to a sibling added the
-    /// sibling's folders to the watched ones again at every change (#290).
+    /// Risk: a link to the top reads the whole tree again at every change (#290).
     #[test]
     fn a_subfolder_read_again_stays_inside_it() {
         use std::os::unix::fs::symlink;
@@ -3030,9 +2775,8 @@ mod tests {
         assert_eq!(folders, ["s1", "s1/deep"].map(std::path::PathBuf::from));
     }
 
-    /// A link to a folder that cannot be read is told as one that leads there, and the folder is
-    /// tried again beside the one that holds the link, and is told as left out once more. By both
-    /// the listing knows that a walk of the whole tree could not read it either.
+    /// By both tellings the listing knows that a walk of the whole tree could not read the folder
+    /// either.
     #[test]
     fn a_link_to_a_folder_left_out_leads_to_a_folder_tried_again() {
         let dir = crate::support::test_support::temp_dir();
@@ -3069,8 +2813,7 @@ mod tests {
         assert_eq!(left_out[0].0, dir.join("s2/locked"));
     }
 
-    /// A folder that two of the folders read again both hold, as a bind mount gives it a second
-    /// name, is read once and told, as only a walk of the whole tree knows which name it has.
+    /// Only a walk of the whole tree knows which name it has.
     #[test]
     fn a_folder_with_a_second_name_is_told() {
         let dir = crate::support::test_support::temp_dir();
@@ -3104,9 +2847,7 @@ mod tests {
         assert_eq!(second_names, 1);
     }
 
-    /// A file reached through a link to a folder in the tree is named by its real path, the
-    /// name `--remote select`'s client gives it, whichever way the walk came first. Named
-    /// through the link, `--remote select` missed it in a tree with Include Subfolders.
+    /// Risk: `--remote select` misses it in a tree with Include Subfolders.
     #[test]
     fn a_file_through_a_link_in_the_tree_has_its_real_name() {
         let dir = crate::support::test_support::temp_dir();
@@ -3141,8 +2882,8 @@ mod tests {
             hidden: false,
         };
         let stop = std::sync::atomic::AtomicBool::new(false);
-        // Once the top folder is read, "locked" becomes a file, which no one, also root, can
-        // read as a folder, so the walk fails to read it.
+        // Once the top folder is read, "locked" becomes a file, which no one, also root, can read
+        // as a folder.
         let locked = dir.join("locked");
         let lock = |_: &[std::path::PathBuf]| {
             std::fs::remove_dir(&locked).unwrap();
@@ -3157,9 +2898,8 @@ mod tests {
         assert_eq!(watched, [&*dir]);
     }
 
-    /// On a file system whose folders all have inode 0 (sshfs with `-o use_ino`), the whole
-    /// tree is listed, and a link back into it is still read once. Told apart by inode alone,
-    /// every folder below the one opened counted as read already, and the tree was cut short.
+    /// All folders have inode 0 (sshfs with `-o use_ino`). Risk: every folder below the one opened
+    /// counts as read already.
     #[test]
     fn a_tree_without_unique_inodes_is_listed_whole() {
         let dir = crate::support::test_support::temp_dir();
@@ -3189,12 +2929,8 @@ mod tests {
         );
     }
 
-    /// The top folder that cannot be read is an error of the walk, which stops there, so the
-    /// listing fails and the list shown stays. Before, it was walked as empty, and a share that
-    /// failed for a moment emptied the list and its selection. A folder below the top that
-    /// cannot be read, for any reason, is an error too, after which the walk goes on with the
-    /// rest of the tree. Before, any error but two stopped the walk, and a damaged subfolder
-    /// left the whole tree unlisted at every listing. A folder that is gone has nothing in it.
+    /// Risk: a share that failed for a moment empties the list, or a damaged subfolder leaves the
+    /// whole tree unlisted. A folder that is gone has nothing in it.
     #[test]
     fn only_the_top_folder_that_cannot_be_read_fails_the_walk() {
         let dir = crate::support::test_support::temp_dir();
@@ -3250,10 +2986,7 @@ mod tests {
         assert_eq!(gone, (Vec::new(), Vec::new()));
     }
 
-    /// The status bar's counts of a listing take in only what the listing read. A folder that
-    /// cannot be read is not counted and stops nothing, one whose reading fails partway takes its
-    /// folder and images back out, and a listing that takes another's place counts from zero.
-    /// The risk: counts that run ahead of the list, or the old listing's counts shown.
+    /// Risk: counts that run ahead of the list, or the old listing's counts shown.
     #[test]
     fn a_listing_counts_only_the_folders_and_images_it_read() {
         let dir = crate::support::test_support::temp_dir();
@@ -3299,9 +3032,8 @@ mod tests {
         assert_eq!(progress.folders_and_images(), (4, 5));
     }
 
-    /// A link to a folder is followed only when its real path is known and inside the tree.
-    /// The walk itself is checked, with a link whose real path is too long to work out: taken
-    /// from `real_dir`, which makes such a path absolute instead, it was followed.
+    /// Its real path is too long to work out. Risk: `real_dir` makes it absolute, which lies inside
+    /// the tree.
     #[test]
     fn a_link_whose_real_path_is_unknown_is_not_followed() {
         let top = std::path::Path::new("/home/a/pics");
@@ -3336,8 +3068,6 @@ mod tests {
         assert_eq!(files, [std::path::PathBuf::from("a.jpg")]);
     }
 
-    /// A path is compared by its folder's real path and its own name: `..` and the folder's
-    /// links are worked out, and a link to a file keeps its own name.
     #[test]
     fn real_path_follows_the_folder_not_the_file() {
         let dir = crate::support::test_support::temp_dir();
@@ -3357,24 +3087,21 @@ mod tests {
             super::real_dir(&dir.join("link/..")),
             real.parent().unwrap()
         );
-        // A folder that is not there keeps the real path of the folders above it that are
-        // there, and the rest as written: here only / is there.
+        // A folder that is not there keeps the real path of the folders above it that are, here
+        // only /.
         assert_eq!(
             super::real_dir(std::path::Path::new("/no/such")),
             std::path::Path::new("/no/such")
         );
     }
 
-    /// A folder's time is taken before it is read. A file made while the folder is read, which
-    /// the read may miss, then changes the folder's time from the one recorded, and the folder
-    /// watcher lists the folder again. Taken after the read, the time already held the file,
-    /// and the file stayed out of the list.
+    /// Risk: a file made while the folder is read, which the read misses, stays out of the list.
     #[test]
     fn a_folder_is_timed_before_it_is_read() {
         let dir = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(dir.join("sub")).unwrap();
-        // The folder's own changes are left a clock tick behind, so the file made below is
-        // the only change in its tick.
+        // The folder's own changes are left a clock tick behind, so the file made below is the only
+        // change in its tick.
         std::thread::sleep(std::time::Duration::from_millis(50));
         let types = super::Types {
             images: true,
@@ -3438,8 +3165,8 @@ mod tests {
         .unwrap();
         let (own, files, read, left_out) = stopped;
         assert!(own.is_empty() && files.is_empty() && read.is_empty() && left_out.is_empty());
-        // The top folder's own folders are told before any folder below is read: stopped
-        // there, nothing of sub is listed.
+        // The top folder's own folders are told before any folder below is read: stopped there,
+        // nothing of sub is listed.
         let stop = AtomicBool::new(false);
         let mut told = Vec::new();
         let (_, files, _, _) = super::list_tree(
@@ -3458,8 +3185,7 @@ mod tests {
         assert!(files.is_empty());
     }
 
-    /// Images are files, or links to files: a folder named like an image is a folder, and a
-    /// pipe or a link to a device is left out.
+    /// A folder named like an image is a folder, and a pipe or a link to a device is left out.
     #[test]
     fn lists_only_files_as_images() {
         use std::os::unix::fs::symlink;
@@ -3485,7 +3211,6 @@ mod tests {
         assert_eq!(dirs, [dir.join("2019.jpg")]);
     }
 
-    /// The Types menu: images, RAW and videos each on their own; an opened file's type.
     #[test]
     fn lists_by_type() {
         use super::{Types, is_listed};
@@ -3539,7 +3264,7 @@ mod tests {
         assert_eq!(super::natural_cmp("img2.jpg", "img10.jpg"), Less);
         assert_eq!(super::natural_cmp("img010", "img10"), Equal);
         assert_eq!(super::natural_cmp("a", "a1"), Less);
-        // Numbers in brackets too, as a browser names downloads: a(2) before a(10) before a(100).
+        // As a browser names downloads: a(2) before a(10) before a(100).
         assert_eq!(super::natural_cmp("a(2).jpg", "a(10).jpg"), Less);
         assert_eq!(super::natural_cmp("a(10).jpg", "a(100).jpg"), Less);
         let mut v = listed(&["b10", "B2", "a1", "b9"]);
@@ -3561,14 +3286,14 @@ mod tests {
         assert_eq!(v, listed(&["e", "c.JPG", "d.jpg", "a.mp4", "b.png"]));
     }
 
-    /// The names `names`, each with an identity of its own, as a listing gives them.
+    /// Each with an identity of its own, as a listing gives them.
     fn listed(names: &[&str]) -> Vec<super::ListedName> {
         let identity = |n: &str| std::num::NonZeroU64::new(n.bytes().map(u64::from).sum());
         (names.iter()).map(|n| ((*n).into(), identity(n))).collect()
     }
 
-    /// Returns rows of `names` in `order`, each sorted by the key at its place in `keys` in an
-    /// order that looks at the files, as a listing's thread makes them, with no file looked at.
+    /// As a listing's thread makes them, each sorted by the key at its place in `keys`, with no
+    /// file looked at.
     fn rows_of(
         names: Vec<super::ListedName>,
         keys: &[super::SortKey],
@@ -3577,16 +3302,12 @@ mod tests {
         super::Rows::sorted(names, order, |i, _| keys[i].clone())
     }
 
-    /// Returns what each row of `rows` is sorted by, in their order.
     fn keys_of(rows: &super::Rows) -> Vec<super::SortKey> {
         (0..rows.len())
             .filter_map(|i| rows.key(i).cloned())
             .collect()
     }
 
-    /// A row added without a key in an order that looks at the files is given the key of a
-    /// file that could not be looked at, so the rows after it keep their own. Before, the key
-    /// was dropped, and each later row had the key of the row after it.
     /// Risk: one row without a key sorts every later row by another file's key.
     #[test]
     fn a_row_without_a_key_shifts_no_other_key() {
@@ -3605,8 +3326,6 @@ mod tests {
         );
     }
 
-    /// The names' hashes have keys of this Glimt's own, not the fixed keys of
-    /// `DefaultHasher::new`, by which names that share a hash could be made ahead of time.
     /// Risk: names planted to share a hash slow down a folder's listing.
     #[test]
     fn name_hashes_have_keys_of_their_own() {
@@ -3625,12 +3344,8 @@ mod tests {
         );
     }
 
-    /// A rename that puts rows out of their order puts each of them back at its place by a
-    /// binary search, with about 2·log2(n) comparisons for each renamed row, and gives the rows
-    /// that `Rows::sorted` gives for the new names, in Name order with and without Case, in
-    /// Number order, descending, and in an EXIF order where some files have no date. Before,
-    /// the rename sorted every row again on the window thread, with an allocation in each
-    /// comparison when Case was off.
+    /// About 2·log2(n) comparisons for each renamed row, and the same rows as `Rows::sorted` gives
+    /// for the new names.
     #[test]
     fn a_rename_puts_its_rows_back_by_a_binary_search() {
         use super::{ROWS_COMPARED, Sort, SortKey};
@@ -3683,8 +3398,7 @@ mod tests {
         }
     }
 
-    /// The order kept keeps the identity the new listing gives each name, so a name that
-    /// another file has taken since is told apart.
+    /// A name that another file has taken since is told apart.
     #[test]
     fn the_order_kept_has_the_identities_listed() {
         let names = |v: &[&str]| v.iter().map(std::ffi::OsString::from).collect::<Vec<_>>();
@@ -3694,13 +3408,8 @@ mod tests {
         assert_eq!(kept[2], new[0]);
     }
 
-    /// A part of new names goes into the list in its order and makes it grow, and the names of
-    /// the list stay, as the walk may still find them: by name with and without Case,
-    /// descending and by number, and in an order that looks at the files by what each row is
-    /// sorted by, which the list's rows carry and the part's rows bring, so no file is looked
-    /// at. A part with no new name and no folder read whole leaves the list as it is, and a list
-    /// still empty, as before the first part of a tree, takes the part whole. Before, a part was
-    /// merged by its bytes in every order.
+    /// In every kind of order, and with no file looked at. A part with nothing new leaves the list
+    /// as it is, and an empty list takes the part whole.
     #[test]
     fn a_part_of_new_names_goes_into_the_list_in_its_order() {
         use super::{Sort, SortKey};
@@ -3741,8 +3450,8 @@ mod tests {
             let part = merge(&old, &new, order);
             assert_eq!(part, listed(&merged.split(' ').collect::<Vec<_>>()));
         }
-        // By date, by the keys of both: x first, y between b and c, and z after c, whose time
-        // is the same, by its name. Descending, the other way round.
+        // By date, by the keys of both: x first, y between b and c, and z after c, whose time is
+        // the same, by its name. Descending, the other way round.
         let time = |t| SortKey::Time(Some(t));
         for ascending in [true, false] {
             let order = by(Sort::Modified, ascending, true);
@@ -3762,12 +3471,7 @@ mod tests {
         assert_eq!(merge(&[], &["a", "b"], name), listed(&["a", "b"]));
     }
 
-    /// A part goes into the list only in the very order the list is in: a list in another
-    /// order, by name, by another key or the other way round, or in no order, gives the part
-    /// back, and keys of two orders are never compared. An empty list takes the part in its
-    /// order. Where the rows of the list went (`PlacesMoved`) is where the merge put them, and
-    /// a name left out has no place. Before, a list of one image keyed by date took the parts of
-    /// an order by size by its date, and a list without keys took parts by name in silence.
+    /// Risk: a list keyed by date takes the parts of an order by size by its dates.
     #[test]
     fn a_part_goes_into_a_list_of_its_own_order_or_not_at_all() {
         use super::{Sort, SortKey};
@@ -3819,11 +3523,8 @@ mod tests {
         }
     }
 
-    /// A whole list that kept the list's order takes what each name is sorted by from the
-    /// list's rows, walking both in step, and gives `None` when a name of it is not among them,
-    /// as when its file left the list after the listing began. Before, the list then took the
-    /// whole list without its keys, and the parts of the next listing of the tree waited for a
-    /// look at every file of the list.
+    /// `None` when a name of it is not among the list's rows, as when its file left the list after
+    /// the listing began.
     #[test]
     fn a_whole_list_in_the_lists_order_takes_the_lists_keys() {
         use super::{Sort, SortKey};
@@ -3842,9 +3543,7 @@ mod tests {
         assert_eq!(list.in_step(listed(&["b", "c"])), None, "another order");
     }
 
-    /// The order that a part goes into the list by (`in_order`) is the order that `Rows::sorted`
-    /// sorts the whole list in, in every order, ascending and descending, with and without
-    /// Case, for files whose names, dates and sizes differ in other ways.
+    /// `in_order` and `Rows::sorted` agree in every order.
     #[test]
     fn a_part_goes_in_by_the_order_of_the_whole_list() {
         use super::{SORTS, in_order, sort_key};
@@ -3892,13 +3591,10 @@ mod tests {
         }
     }
 
-    /// Work on a share that nobody waits for goes one at a time, each holding the turn until
-    /// it drops it. The image the window waits for goes at once, and so does all work on a
-    /// disk of its own. Work that is no longer wanted leaves, also while it waits. A turn
-    /// waited for is not taken while an image is awaited, also one awaited after the wait
-    /// began. Before, the work that waited took the turn as soon as it was free, and after
-    /// `IMAGE_AWAITED_FOR` every work waiting went on at once without it. The test has a holder
-    /// of the turn of its own, so that no other test's work can take its turns.
+    /// The image the window waits for goes at once, and so does all work on a disk of its own. A
+    /// turn waited for is not taken while an image is awaited, also one awaited after the wait
+    /// began. The test has a holder of the turn of its own, so that no other test's work can take
+    /// its turns.
     #[test]
     fn work_nobody_waits_for_goes_one_at_a_time_after_the_images_awaited() {
         use super::{IMAGE_AWAITED_FOR, ImagesAwaited, ReadsFirst, TurnHolder};
@@ -3949,8 +3645,8 @@ mod tests {
         wanted.store(false, Ordering::Relaxed);
         assert!(rx.recv_timeout(Duration::from_secs(1)).unwrap());
         waiter.join().unwrap();
-        // One at a time: work waits while the turn is held, and while an image is awaited
-        // that the window began to wait for after the work began to wait.
+        // Work waits while the turn is held, and while an image is awaited that the window began to
+        // wait for after the work began to wait.
         awaited.set(Vec::new());
         let ((tx, rx), (release, released)) = (mpsc::channel(), mpsc::channel::<()>());
         let gate_b = share();
@@ -3974,8 +3670,8 @@ mod tests {
         waiter.join().unwrap();
         // The turn was given back when it was dropped.
         drop(take().unwrap());
-        // Work that waited `IMAGE_AWAITED_FOR` for an image no longer waits for it, but still
-        // waits for the turn, which work that came before it takes meanwhile.
+        // Work that waited `IMAGE_AWAITED_FOR` for an image no longer waits for it, but still waits
+        // for the turn, which work that came before it takes meanwhile.
         awaited.set(vec![a.into()]);
         let before = TURN.queue(super::mount_point(a));
         let (tx, rx) = mpsc::channel();
@@ -4008,12 +3704,8 @@ mod tests {
         assert!(at(IMAGE_AWAITED_FOR).is_some());
     }
 
-    /// Work that waits for the turn gets it before a thread that takes and gives back the turn
-    /// in a loop takes it again, as the work is served in the order it came. Before, the turn
-    /// went to whoever asked first once it was free. The loop asks again at once, and the work
-    /// waiting only every 20 ms, so the work waited for a time left to chance, up to as long as
-    /// the loop ran: the thumbnails and the images read ahead of a collection on a share,
-    /// behind the sum of its 2,000 sizes.
+    /// Risk: the thumbnails and the images read ahead of a collection on a share wait behind the
+    /// sum of its 2,000 sizes.
     #[test]
     fn a_loop_of_turns_lets_the_work_waiting_go_first() {
         use std::time::Duration;
@@ -4034,8 +3726,8 @@ mod tests {
         panic!("other tests noted a program started during every run");
     }
 
-    /// Returns the longest of five waits for the turn of a share, one after the other, while a
-    /// thread takes and gives back the turn in a loop.
+    /// The longest of five waits, one after the other, while a thread takes and gives back the turn
+    /// in a loop.
     fn longest_wait_behind_a_loop_of_turns() -> std::time::Duration {
         use super::{ReadsFirst, TurnHolder};
         use std::sync::atomic::{AtomicBool, Ordering};
@@ -4057,8 +3749,7 @@ mod tests {
             }
         });
         std::thread::sleep(Duration::from_millis(100));
-        // Five works, one after the other, each wait for at most about one turn of the loop.
-        // Before, each waited for a time left to chance, often for more than a second.
+        // Each waits for at most about one turn of the loop.
         let (tx, rx) = mpsc::channel();
         let mut gate = share();
         let waiter = crate::support::threads::spawn_in_a_test(move || {
@@ -4080,10 +3771,9 @@ mod tests {
         longest.expect("the work waiting got the turn while the loop ran")
     }
 
-    /// The work waiting for the turn takes it as soon as its holder gives it back. Before, it
-    /// looked again only every 20 ms, so each hand-over left the share idle for about 10 ms
-    /// (#293). The ticket is driven as `before_work_nobody_waits_for` drives it, without the
-    /// wait for a program started, which another test may have noted.
+    /// Risk: each hand-over leaves the share idle for about 10 ms (#293). The ticket is driven as
+    /// `before_work_nobody_waits_for` drives it, without the wait for a program started, which
+    /// another test may have noted.
     #[test]
     fn a_turn_given_back_is_taken_at_once() {
         use super::TurnHolder;
@@ -4111,11 +3801,8 @@ mod tests {
         assert!(hand_overs[10] < Duration::from_millis(5), "{hand_overs:?}");
     }
 
-    /// Each share has a turn of its own: work on one share goes while the turn of another is
-    /// held, and work on the same share waits for it. A turn nobody holds or waits for is
-    /// forgotten. Before, one turn served every share, so a share that stopped answering held
-    /// the work on every other share for `IMAGE_AWAITED_FOR` (#292), also the thumbnails of a
-    /// tree's own disk beside a share mounted inside it (#264).
+    /// Risk: a share that stopped answering holds the work on every other share (#292), also the
+    /// thumbnails of a tree's own disk beside a share mounted inside it (#264).
     #[test]
     fn each_share_has_a_turn_of_its_own() {
         use super::{ReadsFirst, TurnHolder};
@@ -4163,8 +3850,8 @@ mod tests {
         test_mount(&other, None);
     }
 
-    /// A stopped gate looks at no more files: the risk is a key loop of a listing left for
-    /// another that goes on looking at every remaining file, on a share for a long time (#399).
+    /// Risk: the key loop of a listing left for another goes on looking at every remaining file
+    /// (#399).
     #[test]
     fn a_stopped_gate_looks_at_no_file() {
         use super::{ImagesAwaited, ReadsFirst, Sort, SortKey};

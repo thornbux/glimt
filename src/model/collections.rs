@@ -1,6 +1,6 @@
-//! Collections, as in Geeqie: named lists of images from any folders. Each is a Geeqie `.gqv`
-//! file, one quoted path per line, kept in `$XDG_DATA_HOME/glimt/collections`; Geeqie's own
-//! collections can be opened too.
+//! Collections, as in Geeqie: named lists of images from any folders. Each is a Geeqie `.gqv` file,
+//! one quoted path per line, kept in `$XDG_DATA_HOME/glimt/collections`; Geeqie's own can be opened
+//! too.
 
 use crate::files::config::fits_on_a_line;
 use crate::files::file_io::IfMissing;
@@ -28,30 +28,27 @@ use std::path::{Path, PathBuf};
 /// relative to the list or absolute, `#` for comments. Opened as a collection, never written.
 const LIST_EXTS: &[&str] = &["txt", "m3u", "m3u8"];
 
-/// The window's own changes to the plain list it shows, by the list's file. Glimt never writes
-/// a list, so what the window took out, moved or renamed in it is kept here, and laid over what
-/// the file says each time it is read (`load_with_window_changes`). The changes are made here
-/// by `edit_open_collection`, the one way every operation edits the open collection, as they
-/// are made to a `.gqv` file. A window keeps the changes only of the list it shows: each
-/// listing of another place lets them go (`keep_window_list_of`). Tests run several windows in
-/// one process, so each list is kept with the window that shows it (`WindowList::window`).
+/// The window's own changes to the plain list it shows, by the list's file. Glimt never writes a
+/// list, so what the window took out, moved or renamed in it is kept here, and laid over what the
+/// file says each time it is read. `edit_open_collection` makes them, the one way every operation
+/// edits the open collection. A window keeps only those of the list it shows
+/// (`keep_window_list_of`). Tests run several windows in one process, so each has the window's
+/// number.
 static WINDOW_LISTS: std::sync::Mutex<std::collections::BTreeMap<PathBuf, WindowList>> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
 
-/// The saved collections as the File menu lists them, read in the background while it is open,
-/// because the window's thread does not wait for the disk.
+/// Read in the background while the File menu that lists them is open.
 #[derive(Default)]
 pub(crate) struct SavedCollections {
-    /// The collections as last read, or `None` before the first read has answered.
+    /// `None` before the first read has answered.
     listed: Option<Vec<(String, PathBuf)>>,
     answer: Receiving<Vec<(String, PathBuf)>>,
     read_at: Option<std::time::Instant>,
 }
 
 impl SavedCollections {
-    /// Returns the saved collections as last read, or `None` before the first read has
-    /// answered. They are read again in the background when they were read more than a second
-    /// ago, so a menu kept open shows a collection made meanwhile.
+    /// `None` before the first read has answered. They are read again when they were read more than
+    /// a second ago, so a menu kept open shows a collection made meanwhile.
     pub(crate) fn listed(&mut self, ctx: &egui::Context) -> Option<Vec<(String, PathBuf)>> {
         if let Took::Answer(listed) = self.answer.take() {
             self.listed = Some(listed);
@@ -71,53 +68,44 @@ impl SavedCollections {
     }
 }
 
-/// The collection that images are added to: one saved already, or a new one by its name.
+/// One saved already, or a new one by its name.
 pub(crate) enum CollectionAddedTo {
     Saved(PathBuf),
     New(String),
 }
 
-/// Photos whose entries a window may add to a collection or take out of one, as no job log
-/// holds their names back (`App::entries_free_to_change`, and `add_to_collection`'s hold). A
-/// plan of Rename Many that the window follows, or that a kill left, moves the entries at its
-/// names again, and would move an entry added or taken out meanwhile to the other photo of a
+/// Photos whose entries a window may add to a collection or take out of one, as no job log holds
+/// their names back. A plan of Rename Many that the window follows, or that a kill left, moves the
+/// entries at its names again, and would move an entry changed meanwhile to the other photo of a
 /// swap.
 pub(crate) struct EntriesFreeToChange {
     paths: Vec<PathBuf>,
-    /// The photos of an add, held back until the add has written them and drops this
-    /// (`Waits::ForTheirNames`), so that every other file operation on them is refused
-    /// meanwhile: a Move, Copy, delete, rename or Rename Many, an Undo, a folder renamed or
-    /// trashed above them. A mark, a star, a keyword or comment edit and another add do not wait
-    /// for it. An entry written after their names had followed would name another photo or none.
-    /// A take-out holds none, as it goes to the writer of the user's folders behind every follow
-    /// sent before it.
+    /// Held back until the add has written them, so that every other operation that moves their
+    /// names is refused meanwhile: an entry written after their names had followed would name
+    /// another photo or none. A take-out holds none, as it goes to the writer of the user's folders
+    /// behind every follow sent before it.
     _held_while_added: Option<HeldBackFiles>,
 }
 
-/// A change that the window makes to the open collection's entries (`App::edit_collection`).
+/// A change that the window makes to the open collection's entries.
 pub(crate) enum CollectionEdit {
-    /// The photos taken out of the collection.
     TakeOut(EntriesFreeToChange),
-    /// The entries that the window lists, in its order. Only their order changes (`reorder`),
-    /// so no name is added or taken out, and no hold is asked.
+    /// The entries that the window lists, in its order. Only their order changes, so no hold is
+    /// asked.
     Reorder(Vec<PathBuf>),
 }
 
-/// A name that the user picked in the chooser to save a list's text at, with the fingerprint of
-/// the file there at the pick. Every list that Glimt writes at a picked name (Save List As, and
-/// the list of the names a Rename Many cut short left) is written through one of these, and
-/// only `picked` makes one. So no list writer can put text in the place of an image, whose
-/// sidecar and stars would then stay on the text, or of a `.gqv` collection, whose entries
-/// would be lost.
+/// A name that the user picked to save a list's text at, with the fingerprint of the file there at
+/// the pick. Every list that Glimt writes at a picked name is written through one of these, so none
+/// can take the place of an image, whose sidecar and stars would then stay on the text, or of a
+/// `.gqv` collection, whose entries would be lost.
 pub(crate) struct PickedListName {
     file: PathBuf,
     at_pick: Option<crate::files::file_io::FileFingerprint>,
 }
 
 impl PickedListName {
-    /// Takes the name `file` that the chooser answered, where the file had the fingerprint
-    /// `at_pick`. Returns the failure to tell when the name does not open as a plain list
-    /// (`is_list`).
+    /// Refuses a name that does not open as a plain list (`is_list`).
     pub(crate) fn picked(
         file: PathBuf,
         at_pick: Option<crate::files::file_io::FileFingerprint>,
@@ -128,13 +116,11 @@ impl PickedListName {
         }
     }
 
-    /// Returns the name picked.
     pub(crate) fn path(&self) -> &Path {
         &self.file
     }
 
-    /// Writes the list with `write` at the name picked, replacing only the file that was there
-    /// at the pick (`write_picked_name`).
+    /// Replaces only the file that was there at the pick.
     pub(crate) fn write_list_text(
         &self,
         write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
@@ -143,25 +129,22 @@ impl PickedListName {
     }
 }
 
-/// A window's own changes to a plain list, apart from its file, which Glimt never writes.
-/// Every entry is named by its real path, as the list and the edits of a collection name it.
-/// Only what the window changed is kept, not the entries, so that a list of 500,000 entries
-/// that the window took a few out of costs those few.
+/// A window's own changes to a plain list. Every entry is named by its real path. Only what the
+/// window changed is kept, so that a list of 500,000 entries that the window took a few out of
+/// costs those few.
 struct WindowList {
-    /// The window that shows the list (`Folder`'s number).
+    /// The number of its `Folder`.
     window: usize,
-    /// The entries the window took out, while the file still has them.
+    /// While the file still has them.
     taken_out: HashSet<PathBuf>,
-    /// The entries the window put in (a rename's new name, an entry that Undo put back) that
-    /// the file does not have.
+    /// A rename's new name, or an entry that Undo put back, that the file does not have.
     put_in: HashSet<PathBuf>,
-    /// The entries in the window's own order, once it made a change other than taking entries
-    /// out: a move, a rename or an entry put in. Until then the file's order is the window's.
+    /// The window's own order, once it made a change other than taking entries out. Until then the
+    /// file's order is the window's.
     order: Option<Vec<PathBuf>>,
 }
 
 impl WindowList {
-    /// Returns changes of the `window` that has made none yet.
     fn new(window: usize) -> WindowList {
         WindowList {
             window,
@@ -171,17 +154,16 @@ impl WindowList {
         }
     }
 
-    /// Returns the entries as this window has them, when the file gives `now`. An entry that
-    /// the file took out goes, and one it added comes after the window's entries. An entry that
-    /// the window took out stays out, and the window's order and renames stay. When the window
-    /// changed no order, the file's own order is taken as it is.
+    /// The entries as this window has them, when the file gives `now`. An entry that the file took
+    /// out goes, and one it added comes after the window's entries. The window's order, renames and
+    /// entries taken out stay.
     fn laid_over(&mut self, mut now: Vec<PathBuf>) -> Vec<PathBuf> {
         if self.taken_out.is_empty() && self.order.is_none() {
             return now;
         }
         let there: HashSet<&PathBuf> = now.iter().collect();
-        // An entry the file no longer has is no change of the window's any more, and an entry
-        // put in that the file now has is the file's own.
+        // An entry the file no longer has is no change of the window's any more, and an entry put
+        // in that the file now has is the file's own.
         self.taken_out.retain(|p| there.contains(p));
         self.put_in.retain(|p| !there.contains(p));
         let Some(order) = &mut self.order else {
@@ -198,8 +180,8 @@ impl WindowList {
         order.clone()
     }
 
-    /// Makes `change` to the entries as this window has them, when the file gives `now`, and
-    /// keeps what it changed.
+    /// Makes `change` to the entries as this window has them, when the file gives `now`, and keeps
+    /// what it changed.
     fn edit(&mut self, now: Vec<PathBuf>, change: impl FnOnce(&mut Vec<PathBuf>)) {
         let before = self.laid_over(now);
         let mut after = before.clone();
@@ -226,16 +208,13 @@ impl WindowList {
 }
 
 impl crate::App {
-    /// The collection shown is a plain list (.txt, .m3u), which Glimt reads but never writes.
+    /// Read but never written.
     pub(crate) fn collection_is_list(&self) -> bool {
         self.folder.collection().is_some_and(is_list)
     }
 
-    // ---- Collections ----
-
-    /// Returns `paths` as photos whose collection entries may change now, or `None`, with a
-    /// notice, while a job log holds one of them back (`are_free_of_jobs_cut_short`). Every
-    /// entry the window adds or takes out passes here.
+    /// `None`, with a notice, while a job log holds one of `paths` back. Every entry the window
+    /// adds or takes out passes here.
     pub(crate) fn entries_free_to_change(
         &mut self,
         paths: Vec<PathBuf>,
@@ -247,10 +226,9 @@ impl crate::App {
         })
     }
 
-    /// Makes `edit` to the open collection's file as it is then, with what other windows
-    /// changed. It is done in the writer thread for the user's folders, because the file and
-    /// the folders of its entries are read, and a share that stopped answering would hold the
-    /// window. A failure is told as every failed save is.
+    /// Makes `edit` to the open collection's file as it is then, with what other windows changed.
+    /// It runs in the writer thread for the user's folders, because a share that stopped answering
+    /// would hold the window.
     pub(crate) fn edit_collection(&mut self, edit: CollectionEdit) {
         let Some(file) = self.folder.collection() else {
             return;
@@ -270,21 +248,18 @@ impl crate::App {
         });
     }
 
-    /// The collection's file put in the order of the list.
     pub(crate) fn save_collection_order(&mut self) {
         let ours: Vec<PathBuf> = (0..self.list.files().len()).map(|i| self.path(i)).collect();
         self.edit_collection(CollectionEdit::Reorder(ours));
     }
 
-    /// Move the selected images (or the shown one) of the open collection one place earlier or
-    /// later, or to its start or end, and save its new order: a slideshow plays it so. Several
-    /// selected keep their order among themselves; the shown image and the selection follow.
-    /// `picked` are the places of the images moved: the targets' places for a key or a menu,
-    /// or the images the user dragged. A drag is a pick of its own, which `Targets` does not
-    /// hold, so this takes the places themselves.
-    // shortcut: the whole list is put together again for each move, which takes some
-    // milliseconds for 100,000 images; move the indices alone if collections that large are
-    // moved image by image.
+    /// Moves images of the open collection one place earlier or later, or to its start or end, and
+    /// saves its new order. Several keep their order among themselves, and the shown image and the
+    /// selection follow. `picked` are the targets' places, or those of the images the user dragged,
+    /// which `Targets` does not hold.
+    // shortcut: the whole list is put together again for each move, which takes some milliseconds
+    // for 100,000 images; move the indices alone if collections that large are moved image by
+    // image.
     pub(crate) fn move_in_collection(
         &mut self,
         ctx: &egui::Context,
@@ -296,23 +271,20 @@ impl crate::App {
                 .give_error(tr("Only the images of a collection can be moved"));
             return;
         }
-        // An empty collection: nothing to move, and no shown image to keep.
         if self.list.files().is_empty() {
             return;
         }
-        // A fuzzy search shows the best matches first, and terms joined by "|" show each term's
-        // matches in turn. The rows are then in another order than the collection's, so a move
-        // or a line drawn between two rows would land somewhere else in the collection than it
-        // shows. This is the one place that keys and drags both reach.
+        // A fuzzy search shows the best matches first, and terms joined by "|" each term's in turn.
+        // A move or a line drawn between two such rows would land somewhere else in the collection
+        // than it shows. Both keys and drags come here.
         if !self.search_rows_are_in_list_order() {
             self.notice.give_error(tr(
                 "The search shows the images in another order: clear it to move them",
             ));
             return;
         }
-        // An image that the search hides has no row to move. A move of one, such as the shown
-        // image with nothing selected, changed nothing and said nothing. The rows are in the
-        // list's order here, so the matches are sorted.
+        // An image that the search hides, such as the shown one with nothing selected, has no row
+        // to move. The rows are in the list's order here, so the matches are sorted.
         if let Some(rows) = self.list.matches()
             && picked.iter().any(|i| rows.binary_search(i).is_err())
         {
@@ -322,10 +294,9 @@ impl crate::App {
             return;
         }
         let shown = self.list.files().get(self.list.shown()).cloned();
-        // The images moved stay selected when they were, and so do the selected images that the
-        // search hides. A row dragged from outside the selection takes the selection's place, as a
-        // click on it would, so the hidden selected images are let go with the rest. That is so
-        // also when only hidden selected images were selected. With nothing selected at all, the
+        // The images moved stay selected when they were, and so do those that the search hides. A
+        // row dragged from outside the selection takes the selection's place, as a click on it
+        // would, also when only hidden images were selected. With nothing selected at all, the
         // moved images stay unselected.
         let selected = self.list.selected();
         let any = !selected.is_empty() || !self.list.hidden_selected().is_empty();
@@ -343,10 +314,8 @@ impl crate::App {
         self.save_collection_order();
     }
 
-    /// Saves `paths`, the list as it was shown, as the plain list `list`, the name the user
-    /// picked, in the background. The list's file is held back from other work meanwhile. Each
-    /// entry is written as `list_text` writes it, and an entry left out is told as a failed
-    /// write beside the notice of the save.
+    /// Saves `paths`, the list as it was shown, as the plain list `list`, in the background. An
+    /// entry left out is told as a failed write.
     pub(crate) fn save_list(
         &mut self,
         ctx: &egui::Context,
@@ -359,14 +328,14 @@ impl crate::App {
             use std::io::Write;
             let file = list.path();
             let name = escaped_name(file);
-            // Relative paths are made from absolute ones, as the reader makes them from the
-            // list's folder as an absolute path (`load`).
+            // Relative paths are made from absolute ones, as the reader makes them from the list's
+            // folder as an absolute path (`load`).
             let made = (paths.iter().map(std::path::absolute))
                 .collect::<std::io::Result<Vec<PathBuf>>>()
                 .and_then(|paths| Ok((paths, std::path::absolute(file)?)));
             let saved = made.and_then(|(paths, file)| {
-                // By its real path, as the window's paths are real paths: a list saved through a
-                // link to its folder would otherwise write its own images absolute.
+                // The window's paths are real paths: a list saved through a link to its folder
+                // would otherwise write its own images absolute.
                 let folder = real_dir(file.parent().unwrap_or(Path::new("/")));
                 let (text, left_out) = list_text(&paths, &folder);
                 let write = |f: &mut std::fs::File| f.write_all(&text);
@@ -388,15 +357,14 @@ impl crate::App {
         });
     }
 
-    /// Returns whether the rows shown are in the order of the list: with no search, or with a
-    /// search whose matches keep the list's order (`re:`, `exif:`, `stars:`).
+    /// Without a search, or with one whose matches keep the list's order (`re:`, `exif:`,
+    /// `stars:`).
     fn search_rows_are_in_list_order(&self) -> bool {
         (self.list.matches()).is_none_or(|m| m.windows(2).all(|w| w[0] < w[1]))
     }
 
-    /// Moves the collection's file `picked` to the trash, in the background, while it is still
-    /// the file the question asked about. The images stay. When the window still shows that
-    /// collection, it shows the shown image's folder after.
+    /// Moves the collection's file to the trash while it is still the file the question asked
+    /// about. The images stay. A window that still shows it goes to the shown image's folder.
     pub(crate) fn trash_collection(
         &mut self,
         ctx: &egui::Context,
@@ -438,19 +406,12 @@ impl crate::App {
         }
     }
 
-    /// Add the selected files, or the shown image, to the collection `added_to`. It is written
-    /// in the background, because Select All in a large folder adds hundreds of thousands of
-    /// files, and a home folder on a share may be slow to write. A new collection's name is
-    /// looked up there too, and why there can be none of that name is told. A file whose name
-    /// has a line break is left out with a notice, because the collection keeps a name on a
-    /// line. The files are held back while the add runs, so that every other file operation on
-    /// them is refused meanwhile (`EntriesFreeToChange`): an entry written after their names
-    /// have followed would name another photo. The add itself is refused only by a job log of
-    /// them and by running work that moves, renames, deletes or creates their names
-    /// (`Waits::ForTheirNames`): a Move, delete, rename, Rename Many, Export Frames, an Undo of a
-    /// rename, a Move or a Move to Trash, a folder above them renamed or trashed, or the finish
-    /// or put-back of a Rename Many cut short. A Copy, a sidecar write, another add or a list
-    /// being read does not refuse it.
+    /// Adds the selected files, or the shown image, to the collection. It is written in the
+    /// background, because Select All in a large folder adds hundreds of thousands of files. A file
+    /// whose name has a line break is left out with a notice, because the collection keeps a name
+    /// on a line. The files are held back while the add runs (`EntriesFreeToChange`). The add
+    /// itself is refused only by a job log of them and by running work that takes their names away
+    /// (`Waits::ForTheirNames`), not by a Copy, a sidecar write, another add or a list being read.
     pub(crate) fn add_to_collection(
         &mut self,
         ctx: &egui::Context,
@@ -468,8 +429,8 @@ impl crate::App {
             _held_while_added: Some(held),
         };
         self.run_in_background(ctx, Vec::new(), Names::Kept, move || {
-            // Only a new collection is made. One the menu listed may have been renamed or
-            // trashed in another window since, and is then not made again under its old name.
+            // One the menu listed may have been renamed or trashed in another window since, and is
+            // then not made again under its old name.
             let (file, if_missing) = match added_to {
                 CollectionAddedTo::Saved(file) => (file, IfMissing::LeaveMissing),
                 CollectionAddedTo::New(name) => match new_file(&name) {
@@ -499,8 +460,7 @@ impl crate::App {
                 true => Told::FailedWrite(told.into()),
                 false => Told::Notice(told),
             };
-            // The names refused are an error of their own beside what was added. Before, they
-            // were joined to it in one ordinary notice.
+            // The names refused are an error of their own beside what was added.
             let mut tellings = crate::support::threads::Tellings::default();
             tellings.add(told);
             tellings.add(left_out.map(Told::Error));
@@ -508,8 +468,7 @@ impl crate::App {
         });
     }
 
-    /// File menu entries for collections; the ones listing collections read the folder only
-    /// while open.
+    /// The folder is read only while the menu is open.
     pub(crate) fn collections_menu(&mut self, ui: &mut egui::Ui, chosen: &mut Option<Action>) {
         menu_item(ui, chosen, Action::NewCollection);
         menu_item(ui, chosen, Action::OpenCollection);
@@ -578,10 +537,8 @@ impl crate::App {
         }
     }
 
-    /// Collection → Remove: the targets out of the collection's file at once; the files stay where
-    /// they are.
+    /// The files stay where they are.
     pub(crate) fn remove_from_collection(&mut self, ctx: &egui::Context, targets: Targets) {
-        // Out of the collection's file here, at once: the files stay where they are.
         let out: Vec<PathBuf> = targets.iter().map(|&i| self.path(i)).collect();
         let Some(out) = self.entries_free_to_change(out) else {
             return;
@@ -591,26 +548,24 @@ impl crate::App {
     }
 }
 
-/// Where new collections go.
 pub fn collections_dir() -> Option<PathBuf> {
     crate::files::config::xdg_dir("XDG_DATA_HOME", ".local/share", "glimt")
         .map(|d| d.join("collections"))
 }
 
-/// A `.gqv` collection, or a plain list: what opens as a list of images from any folders.
+/// A `.gqv` collection, or a plain list.
 pub fn is_collection(path: &Path) -> bool {
     path.extension().is_some_and(|e| {
         e.eq_ignore_ascii_case("gqv") || LIST_EXTS.iter().any(|l| e.eq_ignore_ascii_case(l))
     }) && crate::files::file_io::is_surely_file(path)
 }
 
-/// Whether `file` is a plain list, which Glimt shows but never writes: a change in the window
-/// (an image taken out, another order) stays there.
+/// A plain list, which Glimt shows but never writes.
 pub fn is_list(file: &Path) -> bool {
     (file.extension()).is_some_and(|e| LIST_EXTS.iter().any(|l| e.eq_ignore_ascii_case(l)))
 }
 
-/// The saved collections: (name, file), by name.
+/// (name, file), by name.
 pub fn saved_collections() -> Vec<(String, PathBuf)> {
     let entries = collections_dir().and_then(|d| std::fs::read_dir(d).ok());
     let mut all: Vec<(String, PathBuf)> = (entries.into_iter().flatten().flatten())
@@ -622,13 +577,11 @@ pub fn saved_collections() -> Vec<(String, PathBuf)> {
     all
 }
 
-/// Makes the entries of the `open` collection and of every saved collection follow the files or
-/// folders moved `(from, to)`, as Geeqie's collection manager does, so an entry never stays on a
-/// name that another file takes later. It runs in the writer thread for the user's folders,
-/// because it reads every saved collection and the folders of their entries
-/// (`follow_entries_now`).
+/// Makes the entries of the `open` collection and of every saved one follow the files or folders
+/// moved `(from, to)`, so that an entry never stays on a name that another file takes later. It
+/// runs in the writer thread for the user's folders.
 pub(crate) fn follow_in_collections(pairs: &[(PathBuf, PathBuf)], open: Option<&Path>) {
-    // No message of a delete has pairs, so each one skips the read of every saved collection.
+    // A delete has no pairs, and skips the read of every saved collection.
     if pairs.is_empty() {
         return;
     }
@@ -638,18 +591,13 @@ pub(crate) fn follow_in_collections(pairs: &[(PathBuf, PathBuf)], open: Option<&
     });
 }
 
-/// Makes the entries of the `open` collection and of every saved collection follow the files
-/// of a Rename Many whose renames swap or shift names, `plan`, through their hidden names: each
-/// to the hidden name of the plan's first half, a `followed` record synced in the plan, and then
-/// on to its new name. Each half moves only entries at names that the other half does not give,
-/// so either may be done twice. A start after a kill does the second half again when the plan
-/// has the record, and both when it has not, as then the second half had not begun. In one
-/// move, a second follow would take an entry at its new name, which is the old name of the
-/// other file, back to the old name of its own. The plan goes once these and the marks sent
-/// before are written. When the record cannot be written, which is told, the entries stay at
-/// the hidden names and the plan stays for the next start. Another window that shows the
-/// collection may see the hidden names for that moment. It runs in the writer thread for the
-/// user's folders.
+/// Makes the entries follow the files of a Rename Many whose renames swap or shift names, through
+/// their hidden names: each to its hidden name, a `followed` record synced in the plan, and then on
+/// to its new name. Each half moves only entries at names that the other half does not give, so
+/// either may be done twice, as a start after a kill does. In one move, a second follow would take
+/// an entry at its new name, which is the old name of the other file, back to its own old name. The
+/// plan goes once these and the marks sent before are written. Another window that shows the
+/// collection may see the hidden names for that moment.
 pub(crate) fn follow_through_hidden_names(open: Option<PathBuf>, mut plan: RenamesDone) {
     crate::files::file_io::write_later_in_user_folders(move || {
         let Some((first, second)) = plan.halves() else {
@@ -657,10 +605,9 @@ pub(crate) fn follow_through_hidden_names(open: Option<PathBuf>, mut plan: Renam
         };
         if plan.entries_followed() == EntriesFollowed::NotYet {
             follow_entries_now(&first, open.as_deref());
-            // Without the record, the second half would make a later follow of the first half
-            // take the entries back to the other file of a swap. So the entries stay at the
-            // hidden names, and the plan stays, with its names held, for the next start, which
-            // follows both halves.
+            // Without the record, a later follow of the first half would take the entries back to
+            // the other file of a swap. So they stay at the hidden names, and the plan stays, with
+            // its names held, for the next start.
             if let Err(e) = plan.note_entries_at_hidden_names() {
                 return crate::files::file_io::save_failed(tf!(
                     "Could not save {name}: {e}",
@@ -674,11 +621,10 @@ pub(crate) fn follow_through_hidden_names(open: Option<PathBuf>, mut plan: Renam
     });
 }
 
-/// Makes the entries of the `open` collection, and then those of every saved collection but it,
-/// follow the files or folders moved `(from, to)`, now, in the writer thread for the user's
-/// folders. Each failure is told. A collection that holds none of the files is not written.
-// shortcut: each move reads every saved collection whole; keep an index of their entries if
-// someone keeps thousands of large collections.
+/// As `follow_in_collections`, now, in the writer thread. Each failure is told. A collection that
+/// holds none of the files is not written.
+// shortcut: each move reads every saved collection whole; keep an index of their entries if someone
+// keeps thousands of large collections.
 fn follow_entries_now(pairs: &[(PathBuf, PathBuf)], open: Option<&Path>) {
     use crate::files::file_ops::{moves_by_source, new_place};
     let moved = moves_by_source(pairs);
@@ -689,16 +635,16 @@ fn follow_entries_now(pairs: &[(PathBuf, PathBuf)], open: Option<&Path>) {
             }
         }
     };
-    // The open collection's file follows also when the list holds none of the files, as a
-    // refresh that started before they moved left them out.
+    // Also when the list holds none of the files, as a refresh that started before they moved left
+    // them out.
     if let Some(file) = open
         && let Err(e) = edit_open_collection(file, follow)
     {
         crate::files::file_io::save_failed(e);
     }
     let is_open = |file: &Path| {
-        // A failed look counts as the open one, which is then left alone, so that no entry
-        // follows twice.
+        // A failed look counts as the open one, which is then left alone, so that no entry follows
+        // twice.
         open.is_some_and(|o| crate::images::save::same_file(o, file).unwrap_or(true))
     };
     for (_, file) in saved_collections().into_iter().filter(|(_, f)| !is_open(f)) {
@@ -743,26 +689,25 @@ pub fn new_file(name: &str) -> Result<PathBuf, ShownText> {
     }
 }
 
-/// Give the collection in `file` the name `name`, in the same folder, when it is still the one
-/// `picked`. Returns the new file.
+/// In the same folder, when it is still the one `picked`. Returns the new file.
 pub fn rename(
     file: &Path,
     name: &str,
     picked: &crate::files::file_io::PickedFingerprints,
 ) -> Result<PathBuf, ShownText> {
     let name = valid_collection_name(name)?;
-    // Under the collection's lock, as every edit of it: another window's edit lands before or
-    // after the rename, never in between, where it would make the old name again.
+    // Another window's edit lands before or after the rename, never in between, where it would make
+    // the old name again.
     #[allow(clippy::disallowed_methods)] // a collection's own lock, as edit
     let _held = crate::files::file_io::file_lock(file);
     // Another program may have put another file at the name while the question was open.
     let checked = (picked.still_the_one_picked(file))
         .map_err(|e| tf!("Could not rename the collection: {e}", e))?;
     let new = file.with_file_name(format!("{name}.gqv"));
-    // Never over one of that name, also one another window makes between the look and the
-    // rename. A new name that differs only in case is the collection itself on a disk that
-    // ignores case, so it goes through a hidden name, as a folder does. A collection left
-    // there is listed under that name, as the list shows every .gqv in the folder.
+    // Never over one of that name, also one another window makes between the look and the rename. A
+    // new name that differs only in case is the collection itself on a disk that ignores case, so
+    // it goes through a hidden name, as a folder does. A collection left there is listed under that
+    // name.
     use crate::files::file_io::{StepOutcome, Through};
     let renamed = match crate::images::save::names_fold_together(file, &new) {
         false => crate::files::file_io::rename_never_over(checked, &new),
@@ -797,14 +742,13 @@ pub fn rename(
 }
 
 /// Makes `change` to the plain list `file` as the window that shows it has it. A list that no
-/// window shows any more has nothing to change, as it is read anew when it is opened again.
-/// Returns the error of reading the file, unless the file is gone, which the listing shows.
-// shortcut: the list's file is read again for each edit, in the writer thread, so that the
-// window keeps no copy of its entries until it makes an order of its own (a move, a rename or
-// an entry put back), and then one copy until another place is listed; keep the copy from the
-// start if edits of lists of 500,000 entries grow slow.
+/// window shows has nothing to change. A file that is gone is no error, as the listing shows it.
+// shortcut: the list's file is read again for each edit, in the writer thread, so that the window
+// keeps no copy of its entries until it makes an order of its own (a move, a rename or an entry put
+// back), and then one copy until another place is listed; keep the copy from the start if edits of
+// lists of 500,000 entries grow slow.
 fn edit_window_list(file: &Path, change: impl FnOnce(&mut Vec<PathBuf>)) -> std::io::Result<()> {
-    // The file is read without the lock, which is never held while the disk is waited for.
+    // Without the lock, which is never held while the disk is waited for.
     let now = match entries_by_real_path(file) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         now => now?,
@@ -815,11 +759,9 @@ fn edit_window_list(file: &Path, change: impl FnOnce(&mut Vec<PathBuf>)) -> std:
     Ok(())
 }
 
-/// Returns the entries of a collection for a listing. A `.gqv` is read as its file says, as
-/// every change the window makes is written to it. A plain list is read as its file says now,
-/// with the window's own changes laid over it (`WindowList::laid_over`), by real path. So
-/// F5 and Auto Refresh show what a script or a music player wrote to the list since, and an
-/// entry the window took out stays out. Before, a list was never read again after it opened.
+/// The entries of a collection for a listing. Every change the window makes to a `.gqv` is in its
+/// file. A plain list is read with the window's own changes laid over it, so F5 and Auto Refresh
+/// show what a script wrote since, and an entry the window took out stays out.
 pub fn load_with_window_changes(file: &Path) -> std::io::Result<Vec<PathBuf>> {
     if !is_list(file) {
         return load(file);
@@ -831,10 +773,9 @@ pub fn load_with_window_changes(file: &Path) -> std::io::Result<Vec<PathBuf>> {
     })
 }
 
-/// Starts the changes of `window` to the plain list `file` anew, because the list is opened
-/// again: the changes made when it was shown before are dropped, as File → Open shows the list
-/// as its file has it. Nothing happens for a `.gqv`. It runs in the writer thread for the
-/// user's folders, after the edits asked for before it.
+/// Drops the changes made to the plain list `file` when it was shown before, as File → Open shows
+/// the list as its file has it. It runs in the writer thread for the user's folders, after the
+/// edits asked for before it.
 pub fn start_window_list(window: usize, file: &Path) {
     if is_list(file) {
         let file = file.to_path_buf();
@@ -844,10 +785,9 @@ pub fn start_window_list(window: usize, file: &Path) {
     }
 }
 
-/// Lets the changes of `window` to every plain list but `open`, the collection it shows, go,
-/// so that they do not outlive the list they were made to. A plain list `open` that has no
-/// changes kept starts with none. It runs in the writer thread for the user's folders, after
-/// the edits asked for before it, so an edit of the list left is made or dropped whole.
+/// Lets go the changes of `window` to every plain list but `open`. It runs in the writer thread for
+/// the user's folders, after the edits asked for before it, so an edit of the list left is made or
+/// dropped whole.
 pub fn keep_window_list_of(window: usize, open: Option<&Path>) {
     let open = open.filter(|f| is_list(f)).map(Path::to_path_buf);
     crate::files::file_io::write_later_in_user_folders(move || {
@@ -859,7 +799,6 @@ pub fn keep_window_list_of(window: usize, open: Option<&Path>) {
     });
 }
 
-/// Returns the entries of the collection in `file`, each by its real path (`by_real_path`).
 fn entries_by_real_path(file: &Path) -> std::io::Result<Vec<PathBuf>> {
     let entries = load(file)?;
     Ok((by_real_path(&entries).into_iter())
@@ -869,8 +808,8 @@ fn entries_by_real_path(file: &Path) -> std::io::Result<Vec<PathBuf>> {
 
 pub fn load(file: &Path) -> std::io::Result<Vec<PathBuf>> {
     let text = crate::images::decode::read_limited(file)?;
-    // A list's entries relative to it start from its folder as an absolute path: `glimt
-    // show.m3u` in its own folder gave "" as that folder, and every entry was left out.
+    // `glimt show.m3u` in its own folder gives "" as that folder otherwise, and every entry is left
+    // out.
     let file = std::path::absolute(file)?;
     Ok(match is_list(&file) {
         true => parse_list(&text, file.parent().unwrap_or(Path::new("/"))),
@@ -878,9 +817,9 @@ pub fn load(file: &Path) -> std::io::Result<Vec<PathBuf>> {
     })
 }
 
-/// The paths of a plain list, those relative to it joined to `base`, its folder; each once.
-/// Lines may be quoted, end in CR, or be file:// URIs, as players write them; a URI of another
-/// computer is left out.
+/// The paths of a plain list, those relative to it joined to `base`, its folder; each once. Lines
+/// may be quoted, end in CR, or be file:// URIs, as players write them; a URI of another computer
+/// is left out.
 fn parse_list(text: &[u8], base: &Path) -> Vec<PathBuf> {
     let mut seen = std::collections::HashSet::new();
     (text.split(|&b| b == b'\n'))
@@ -902,15 +841,11 @@ fn parse_list(text: &[u8], base: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Returns the text of a plain list of `paths`, absolute paths, saved in the folder
-/// `list_folder`, and how many paths were left out. The first line says which Glimt saved it.
-/// A path in the folder is written relative to it, so that the list and its images can be moved
-/// together, and any other path is written absolute. A `..` step would be read back from the
-/// path the list is opened by, as written (`parse_list`), and through a symbolic link that is
-/// another folder than the one it was worked out from. A line that `parse_list` would read as
-/// another path or as a comment (a name that starts or ends with a space, or starts with # or
-/// a quote) is written in quotes, which `parse_list` takes off after it trims the line. A path
-/// with a line break cannot be written on a line, and is left out.
+/// The text of a plain list of `paths`, absolute paths, saved in `list_folder`, and how many were
+/// left out, as a path with a line break cannot be written on a line. A path in the folder is
+/// written relative to it, so that the list and its images can be moved together, and any other
+/// absolute: a `..` step read back through a symbolic link is another folder. A line that
+/// `parse_list` would read as another path or as a comment is written in quotes.
 pub(crate) fn list_text(paths: &[PathBuf], list_folder: &Path) -> (Vec<u8>, usize) {
     let mut text = format!("# Saved by Glimt {}\n", env!("CARGO_PKG_VERSION")).into_bytes();
     let list_folder = lexically_normal(list_folder);
@@ -938,9 +873,8 @@ pub(crate) fn list_text(paths: &[PathBuf], list_folder: &Path) -> (Vec<u8>, usiz
     (text, left_out)
 }
 
-/// `path` with its `.` and `..` worked out as written, without looking at the disk: the same
-/// image named "../Pictures/a.jpg" in a list is "/home/u/Pictures/a.jpg", the key its stars are
-/// kept by when it is shown from its folder.
+/// `path` with its `.` and `..` worked out as written, without looking at the disk:
+/// "../Pictures/a.jpg" in a list is "/home/u/Pictures/a.jpg", the key its stars are kept by.
 fn lexically_normal(path: &Path) -> PathBuf {
     use std::path::Component;
     let mut out = PathBuf::new();
@@ -954,12 +888,11 @@ fn lexically_normal(path: &Path) -> PathBuf {
     out
 }
 
-/// A URI's path with its %XX escapes undone.
 pub fn percent_decoded(uri: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(uri.len());
     let mut i = 0;
     while i < uri.len() {
-        // Two hex digits: from_str_radix alone takes "+4" too.
+        // from_str_radix alone takes "+4" too.
         let hex = (uri.get(i + 1..i + 3))
             .filter(|h| h.iter().all(u8::is_ascii_hexdigit))
             .and_then(|h| std::str::from_utf8(h).ok());
@@ -977,11 +910,9 @@ pub fn percent_decoded(uri: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Makes `change` to the open collection in `file`, and words what went wrong for the user. A
-/// plain list (.m3u, .txt) is the user's own and is never written, so the change is made to
-/// the list as this window has it (`WINDOW_LISTS`), which each listing lays over the file. A
-/// file renamed or moved to the trash in another window since it was opened is not made again
-/// under its old name. This is the one way an operation edits the open collection.
+/// The one way an operation edits the open collection. A change to a plain list (.m3u, .txt), which
+/// is never written, is made to the list as this window has it (`WINDOW_LISTS`). A file renamed or
+/// trashed in another window is not made again.
 pub(crate) fn edit_open_collection(
     file: &Path,
     change: impl FnOnce(&mut Vec<PathBuf>),
@@ -1001,12 +932,10 @@ pub(crate) fn edit_open_collection(
     })
 }
 
-/// Make `change` to the collection in `file` as it is on disk now, under its lock: each window
-/// writes only its own change (images taken out, renamed, put in order), never its whole list,
-/// so what other windows changed meanwhile stays. With `IfMissing::Create` a file not there yet
-/// starts empty. With `LeaveMissing` that is a NotFound error, so a collection renamed or trashed
-/// elsewhere is not made again. One that cannot be read is never written over: what it holds
-/// would be lost.
+/// Makes `change` to the collection in `file` as it is on disk now, under its lock: each window
+/// writes only its own change, so what other windows changed stays. With `IfMissing::Create` a file
+/// not there yet starts empty, and with `LeaveMissing` that is a NotFound error. One that cannot be
+/// read is never written over.
 pub fn edit(
     file: &Path,
     if_missing: IfMissing,
@@ -1014,11 +943,11 @@ pub fn edit(
 ) -> std::io::Result<()> {
     #[allow(clippy::disallowed_methods)] // edit_shared cannot refuse to make one that went
     let _held = crate::files::file_io::file_lock(file);
-    // A script or a music player may write the file after it is read here, and its change is
-    // then not written over (`replace_what_was_read`).
+    // A script or a music player may write the file after it is read here, and its change is then
+    // not written over (`replace_what_was_read`).
     let read = crate::files::file_io::fingerprint_if_there(file)?;
     // Through a link, the list is read from the file the link points to, which the link's own
-    // fingerprint does not show. That file's is taken too, and looked at again before the write.
+    // fingerprint does not show.
     let target_read = crate::files::file_io::fingerprint_of_file_read(file);
     let (text, was_new) = match crate::images::decode::read_limited(file) {
         Err(e) if if_missing == IfMissing::Create && e.kind() == std::io::ErrorKind::NotFound => {
@@ -1026,9 +955,8 @@ pub fn edit(
         }
         read => (read?, false),
     };
-    // The change sees each entry by its real path, the name the list and every operation give
-    // the file. An entry named through a link was else never found: Remove left it in the file,
-    // and a reorder put it last. An entry the change leaves is written as the user spelled it.
+    // The change sees each entry by its real path, the name every operation gives the file. An
+    // entry the change leaves is written as the user spelled it.
     let written = parse(&text);
     let (mut all, spelled): (Vec<PathBuf>, std::collections::HashMap<PathBuf, &PathBuf>) =
         (by_real_path(&written).into_iter())
@@ -1036,24 +964,24 @@ pub fn edit(
             .unzip();
     let before = all.clone();
     change(&mut all);
-    // Nothing changed (an unrelated folder renamed): the file stays as it is.
+    // Such as an unrelated folder renamed: the file stays as it is.
     if all == before {
         return Ok(());
     }
     let mut all: Vec<PathBuf> = (all.into_iter())
         .map(|p| spelled.get(&p).map_or(p, |&w| w.clone()))
         .collect();
-    // A name that a line cannot hold is refused here, whatever the change: an add, an entry
-    // that follows a move, or a new order. The entry is checked as it is written, so an entry
-    // through a link to a folder whose name holds a line break is kept.
+    // Refused here whatever the change: an add, an entry that follows a move, or a new order. The
+    // entry is checked as it is written, so one through a link to a folder whose name holds a line
+    // break is kept.
     if let Some(left_out) = crate::files::config::keep_those_that_fit_on_a_line(&mut all) {
         crate::files::file_io::save_failed(left_out);
     }
     // Written whole or not at all; a new one never lands over a collection another window made
     // meanwhile. What else the file held (Geeqie's #geometry line) goes back in.
     let out = to_text(&all, &non_entry_lines(&text));
-    // A collection opened from a downloaded folder may be a link to another file of the user's.
-    // The link itself is replaced, so the file it points to is never written over.
+    // A collection opened from a downloaded folder may be a link to another file of the user's. The
+    // link itself is replaced, so that file is never written over.
     match was_new {
         true => crate::files::file_io::create_file(file, out),
         false => {
@@ -1067,12 +995,9 @@ pub fn edit(
     }
 }
 
-/// Gives each of a collection's `entries` its real path (`listing::real_path`), the name the
-/// list and the marks, stars and `--remote select` know the file by, with the entry as written.
-/// An image named twice, also through a link, is given once. Each folder is looked up once, so a
-/// collection of 500,000 images in a few folders costs a few lookups. Each lookup waits for the
-/// disk, so this runs only in a background thread: the look-up when a collection opens, the
-/// listing, the writer thread for an edit, and the read of the saved order.
+/// Each of `entries` by its real path, the name the list, the marks and `--remote select` know the
+/// file by, with the entry as written. An image named twice, also through a link, is given once.
+/// Each folder is looked up once, and waits for the disk, so this runs only in a background thread.
 pub fn by_real_path(entries: &[PathBuf]) -> Vec<(PathBuf, &PathBuf)> {
     let mut folders: std::collections::HashMap<&Path, PathBuf> = Default::default();
     let mut seen = HashSet::new();
@@ -1088,11 +1013,10 @@ pub fn by_real_path(entries: &[PathBuf]) -> Vec<(PathBuf, &PathBuf)> {
         .collect()
 }
 
-/// The lines of a collection that are not Glimt's to write: neither the header and the end
-/// marker it writes itself, nor an image's path, which it writes from its list. Geeqie's own
-/// lines (#geometry, its comments) stay as they were when Glimt edits one of its collections.
-/// Only lines starting with `#` are kept: a collection that is a link to another file of the
-/// user's would else copy that file's text into the collection written in the link's place.
+/// The lines of a collection that are not Glimt's to write, such as Geeqie's #geometry and
+/// comments, which stay when Glimt edits the file. Only lines starting with `#` are kept: a
+/// collection that is a link to another file of the user's would else copy that file's text into
+/// the one written in the link's place.
 fn non_entry_lines(text: &[u8]) -> Vec<&[u8]> {
     let ours = |line: &[u8]| {
         line.is_empty()
@@ -1106,7 +1030,7 @@ fn non_entry_lines(text: &[u8]) -> Vec<&[u8]> {
         .collect()
 }
 
-/// Add `paths` to `all`, leaving out those it has; how many were added.
+/// Leaves out those `all` has. Returns how many were added.
 pub fn add(all: &mut Vec<PathBuf>, paths: &[PathBuf]) -> usize {
     // A set, as Select All in a large folder adds hundreds of thousands at once.
     let mut have: HashSet<PathBuf> = all.iter().cloned().collect();
@@ -1116,16 +1040,13 @@ pub fn add(all: &mut Vec<PathBuf>, paths: &[PathBuf]) -> usize {
 }
 
 /// Puts the entries of `all` that `ours`, a window's list, holds in the order of `ours`, in the
-/// places those entries had. An entry the window does not list keeps its place: one on a disk
-/// that is not mounted, a file gone for a moment, or one added elsewhere since. Before, each
-/// such entry was put after all the others, so a move of one image sent an entry the user
-/// placed first, and never moved, to the end of the file. An entry only in `ours` (taken out
-/// elsewhere) is left out.
-///
-/// shortcut: two windows that change one collection's order within the moment before the
-/// other's watcher listed it end in the later window's order (a decided limit, docs/adr/0007); no
-/// entry is lost. Writing a move as the relative change (an entry placed by its neighbour) would
-/// keep both orders, if two windows ever reorder one collection often.
+/// places those entries had. An entry the window does not list keeps its place: one on a disk that
+/// is not mounted, or one added elsewhere since. An entry only in `ours` (taken out elsewhere) is
+/// left out.
+/// shortcut: two windows that change one collection's order within the moment before the other's
+/// watcher listed it end in the later window's order (a decided limit, docs/adr/0007); no entry is
+/// lost. Writing a move as the relative change (an entry placed by its neighbour) would keep both
+/// orders, if two windows ever reorder one collection often.
 pub fn reorder(all: &mut [PathBuf], ours: &[PathBuf]) {
     let placed: HashSet<&PathBuf> = ours.iter().collect();
     let there: HashSet<&PathBuf> = all.iter().filter(|p| placed.contains(p)).collect();
@@ -1138,9 +1059,7 @@ pub fn reorder(all: &mut [PathBuf], ours: &[PathBuf]) {
     }
 }
 
-/// Adds `added`, photos that no job log holds back, to the collection in `file`, leaving out
-/// those it has. A collection not there yet is made with `IfMissing::Create`, and is a NotFound
-/// error with `LeaveMissing`, as `edit` says.
+/// Leaves out those the collection has. For one not there yet, `if_missing` is as in `edit`.
 pub(crate) fn append(
     file: &Path,
     added: &EntriesFreeToChange,
@@ -1158,8 +1077,7 @@ pub(crate) fn append(
 
 /// Geeqie's format: comment lines start with #, a path is in double quotes.
 fn parse(text: &[u8]) -> Vec<PathBuf> {
-    // A file listed twice (in a .gqv edited by hand) is one image: shown, deleted and found
-    // among duplicates once.
+    // A file listed twice (in a .gqv edited by hand) is one image.
     let mut seen = std::collections::HashSet::new();
     text.split(|&b| b == b'\n')
         .filter_map(|line| {
@@ -1193,12 +1111,9 @@ fn to_text(paths: &[PathBuf], other: &[&[u8]]) -> Vec<u8> {
     text
 }
 
-/// Returns the new order of a list of `n` after `action` moves the `picked` places among the
-/// `shown` ones, the rows as the user sees them, in list order. Each picked image moves one row
-/// earlier or later, passing one shown image that is not picked and never another picked one,
-/// or all go to the start or end of the rows, among themselves in the order they had. Before,
-/// the moves were worked out over the whole list, so under a search an image passed one the
-/// search hid, and a key press showed no change.
+/// The new order of a list of `n` after `action` moves the `picked` places among the `shown` ones,
+/// the rows as the user sees them. Each picked image passes one shown image that is not picked, or
+/// all go to the start or end of the rows, in the order they had.
 pub(crate) fn moved(
     n: usize,
     shown: &[usize],
@@ -1227,8 +1142,7 @@ pub(crate) fn moved(
         }
         _ => {}
     }
-    // The shown images take the places that shown images had, in their new order. An image the
-    // search hides stays where it is.
+    // An image the search hides stays where it is.
     let mut order: Vec<usize> = (0..n).collect();
     for (&slot, file) in shown.iter().zip(rows) {
         order[slot] = file;
@@ -1236,8 +1150,8 @@ pub(crate) fn moved(
     order
 }
 
-/// The new order of a list of `n` after the `picked` places are dragged before place `to` (`n`:
-/// to the end), among themselves in the order they had.
+/// The new order of a list of `n` after the `picked` places are dragged before place `to` (`n`: to
+/// the end), in the order they had.
 pub(crate) fn dropped(n: usize, picked: &HashSet<usize>, to: usize) -> Vec<usize> {
     let (first, mut rest): (Vec<usize>, Vec<usize>) = (0..n).partition(|i| picked.contains(i));
     let at = rest.iter().take_while(|&&i| i < to).count();
@@ -1247,8 +1161,6 @@ pub(crate) fn dropped(n: usize, picked: &HashSet<usize>, to: usize) -> Vec<usize
 
 #[cfg(test)]
 mod tests {
-    /// A collection renamed to another case of its name on a disk that ignores case has its
-    /// new name, through a hidden one, and only that name is left.
     /// Risk: the rename is refused as a collection of that name being there already (#381).
     #[test]
     fn a_collection_renamed_to_another_case_on_a_folding_disk_has_its_new_name() {
@@ -1272,10 +1184,8 @@ mod tests {
         assert_eq!(names, ["Trip.gqv"]);
     }
 
-    /// A collection that is a link, whose target another program writes between Glimt's read
-    /// and its write, is not written: the change since the read would be lost from the list
-    /// Glimt shows. Before, only the link's own fingerprint was looked at, which such a write
-    /// does not change.
+    /// Risk: only the link's own fingerprint is looked at, and what another program wrote to its
+    /// target is lost from the list.
     #[test]
     fn a_linked_collection_changed_meanwhile_is_not_written() {
         let dir = crate::support::test_support::temp_dir();
@@ -1296,8 +1206,6 @@ mod tests {
         assert!(kept.contains("other.png"), "{kept}");
     }
 
-    /// Move Collection to Trash, answered after another file took the collection file's name,
-    /// leaves that file where it is.
     #[test]
     fn a_collection_trashed_after_its_question_leaves_another_file_alone() {
         use crate::support::test_support::{app_on, run_background_until};
@@ -1317,10 +1225,7 @@ mod tests {
         assert!(std::fs::read_to_string(&gqv).unwrap().contains("another"));
     }
 
-    /// A collection's row dragged from outside the selection is selected alone afterwards, as a
-    /// click on it would leave it. The selected images that the search hid stayed selected with it,
-    /// though the rest of the selection was let go. When only hidden selected images were selected,
-    /// they stayed, and the dragged row was not selected.
+    /// As a click on the row would, also when only hidden images were selected.
     #[test]
     fn a_row_dragged_from_outside_the_selection_lets_the_hidden_selected_go() {
         use std::collections::{BTreeSet, HashSet};
@@ -1354,8 +1259,7 @@ mod tests {
         crate::files::file_io::wait_for_queued_writes();
     }
 
-    /// Rename Collection renames the collection it asked about, also when a script opened
-    /// another one while the dialog was open, and the window then keeps showing the other one.
+    /// A script opened another one while the dialog was open, which the window then keeps showing.
     #[test]
     fn rename_collection_acts_on_the_one_it_asked_about() {
         let dir = crate::support::test_support::temp_dir();
@@ -1378,8 +1282,6 @@ mod tests {
         assert_eq!(app.folder.collection(), Some(home.as_path()));
     }
 
-    /// Rename Collection leaves alone a collection that another file has taken the name of
-    /// while the question was open. Before, the other file was renamed.
     #[test]
     fn rename_collection_leaves_another_file_at_the_name_alone() {
         let dir = crate::support::test_support::temp_dir();
@@ -1396,8 +1298,7 @@ mod tests {
         assert!(trip.is_file() && !dir.join("summer.gqv").exists());
     }
 
-    /// Rename Collection renames in the background, so a collection's lock that waits never
-    /// holds the window, and the window then shows the collection under its new name.
+    /// Risk: a collection's lock that waits holds the window.
     #[test]
     fn renames_a_collection_in_the_background() {
         let dir = crate::support::test_support::temp_dir();
@@ -1405,9 +1306,9 @@ mod tests {
         std::fs::write(&trip, "#GQview collection\n#end\n").unwrap();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
         crate::support::test_support::open_now(&mut app, &ctx, trip.clone());
-        // Another window's edit holds the lock until the window has acted, or for two seconds
-        // when the window waits for it. It is let go at once after, because the writer thread
-        // that waits for it is shared with the other tests.
+        // Another window's edit holds the lock until the window has acted, or for two seconds when
+        // the window waits for it. It is let go at once after, because the writer thread that waits
+        // for it is shared with the other tests.
         let held = crate::files::file_io::file_lock(&trip).unwrap();
         let (release, released) = std::sync::mpsc::channel::<()>();
         crate::support::threads::spawn_in_a_test(move || {
@@ -1431,7 +1332,6 @@ mod tests {
         ));
     }
 
-    /// Add to Collection writes the collection in the background and tells how many it added.
     #[test]
     fn adds_to_a_collection_in_the_background() {
         let dir = crate::support::test_support::temp_dir();
@@ -1454,9 +1354,7 @@ mod tests {
         assert_eq!(super::load(&file).unwrap(), [a]);
     }
 
-    /// An add holds its files until it is written, so that a Rename Many or a Move of them
-    /// started meanwhile is refused. Its entry, written after their names had followed, would
-    /// else name another photo.
+    /// Risk: the entry is written after a Rename Many moved the names, and names another photo.
     #[test]
     fn an_add_holds_its_files_until_it_is_written() {
         let dir = crate::support::test_support::temp_dir();
@@ -1485,10 +1383,8 @@ mod tests {
         assert!(app.are_free_to_change(std::slice::from_ref(&a)));
     }
 
-    /// An add waits only for what moves the names of its files (R3-1). It is taken while the
-    /// list is not yet checked, while keywords are written to other files, while a Copy of its
-    /// files runs and while another add of them runs, which 0.115's first hold refused, and it is
-    /// refused while a Move of them runs, and while work that is not a job moves their names.
+    /// Not for an unchecked list, keywords written to other files, a Copy of its files or another
+    /// add of them.
     #[test]
     fn an_add_waits_only_for_what_moves_its_files() {
         use crate::files::jobs::JobWrites;
@@ -1543,8 +1439,8 @@ mod tests {
                 .is_some_and(|t| t.contains("Still working"))
         );
         drop(moving);
-        // Work that moves names and is not a job refuses it too (R5-1): the finish of a Rename
-        // Many cut short can swap names, and an entry written after would name the other photo.
+        // Work that moves names and is not a job refuses it too: the finish of a Rename Many cut
+        // short can swap names.
         app.notice.clear();
         let (go, wait) = std::sync::mpsc::channel::<()>();
         let moves_names = crate::files::file_ops::Names::Moved;
@@ -1570,9 +1466,7 @@ mod tests {
         }));
     }
 
-    /// A file whose name has a line break is refused at the add with a notice, and the others
-    /// are added. A collection keeps a name on a line, so it was counted as added and then left
-    /// out of the file without a word.
+    /// Risk: it is counted as added and then left out of the file without a word.
     #[test]
     fn a_name_with_a_line_break_is_refused_at_the_add() {
         let dir = crate::support::test_support::temp_dir();
@@ -1604,8 +1498,6 @@ mod tests {
         assert_eq!(super::parse(&text), [dir.join("c.png")]);
     }
 
-    /// Move Collection to Trash asks first, as a folder's move to the trash does, and the
-    /// question names the collection it asked about.
     #[test]
     fn trashing_a_collection_asks_first() {
         let dir = crate::support::test_support::temp_dir();
@@ -1618,8 +1510,6 @@ mod tests {
         assert!(file.is_file());
     }
 
-    /// Editing a collection Geeqie wrote keeps Geeqie's own lines: its #geometry line was
-    /// dropped the first time Glimt took an image out.
     #[test]
     fn an_edit_keeps_geeqies_lines() {
         let dir = crate::support::test_support::temp_dir();
@@ -1637,9 +1527,6 @@ mod tests {
         assert!(!text.contains("/a.jpg") && text.ends_with("#end\n"));
     }
 
-    /// A collection that another program writes between the edit's read and its write keeps
-    /// what that program wrote, and the edit fails. Before, the edit wrote over it with the list
-    /// it had read.
     #[test]
     fn an_edit_never_writes_over_a_change_made_after_its_read() {
         let dir = crate::support::test_support::temp_dir();
@@ -1658,8 +1545,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&file).unwrap(), theirs);
     }
 
-    /// A collection that is a link is replaced by the edited list, and the file the link points
-    /// to stays as it was.
+    /// The link itself is replaced.
     #[test]
     fn an_edit_never_writes_through_a_link() {
         let dir = crate::support::test_support::temp_dir();
@@ -1681,9 +1567,8 @@ mod tests {
         assert!(!std::fs::read_to_string(&file).unwrap().contains("secret"));
     }
 
-    /// An edit finds an entry named through a link by its real path, the name the list gives
-    /// it, and writes the entries it leaves as the user spelled them. Compared as written, the
-    /// entry was never found: Remove left it in the file, and a reorder put it last.
+    /// Risk: Remove leaves the entry in the file, and a reorder puts it last. The entries left are
+    /// written as the user spelled them.
     #[test]
     fn an_edit_finds_an_entry_named_through_a_link() {
         let dir = crate::support::test_support::temp_dir();
@@ -1718,8 +1603,6 @@ mod tests {
         assert_eq!(super::load(&file).unwrap(), &order[1..]);
     }
 
-    /// A list opened by a path relative to where Glimt was started keeps its relative entries:
-    /// `glimt show.m3u` in its own folder showed none of them.
     #[test]
     fn a_list_opened_by_a_relative_path_keeps_its_entries() {
         let dir = std::path::PathBuf::from(format!("glimt-test-list-{}", std::process::id()));
@@ -1731,9 +1614,7 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// An entry written through a link above a folder (/home on /var/home) follows the folder
-    /// when it is renamed, by the real path the rename names it with. The entry's folder was
-    /// gone, so its path was only made absolute, kept the link's name and never matched.
+    /// Such as /home on /var/home: the rename names the folder by its real path.
     #[test]
     fn an_entry_through_a_link_follows_its_folder_renamed() {
         let dir = crate::support::test_support::temp_dir();
@@ -1762,8 +1643,7 @@ mod tests {
         assert_eq!(super::load(&file).unwrap(), [base.join("new/a.jpg")]);
     }
 
-    /// A window's order: images only in the file (added elsewhere) go last, those taken out
-    /// elsewhere stay out.
+    /// Images only in the file (added elsewhere) go last, those taken out elsewhere stay out.
     #[test]
     fn reorders_what_is_there() {
         let p = |names: &[&str]| -> Vec<PathBuf> { names.iter().map(PathBuf::from).collect() };
@@ -1772,9 +1652,7 @@ mod tests {
         assert_eq!(all, p(&["/c", "/a", "/b", "/new"]));
     }
 
-    /// An entry the window does not list (on a disk not mounted) keeps its place in the file
-    /// when another is moved first, or the list is sorted. Before, it went to the end, and each
-    /// later move kept it there, also after the disk came back.
+    /// Risk: an entry on a disk not mounted goes to the end of the file at each move.
     #[test]
     fn entries_the_window_does_not_list_keep_their_place() {
         let p = |names: &[&str]| -> Vec<PathBuf> { names.iter().map(PathBuf::from).collect() };
@@ -1788,9 +1666,6 @@ mod tests {
 
     use std::path::PathBuf;
 
-    /// A plain list: relative to its folder (also with ..) or absolute, quoted or not, file://
-    /// URIs (of this computer), comments, blank lines and CR, each image once and in the order
-    /// written.
     #[test]
     fn reads_plain_lists() {
         let text = b"#EXTM3U\r\nb.jpg\r\n\n  \"sub/a b.jpg\"\n/abs/c.png\n\
@@ -1814,7 +1689,6 @@ mod tests {
         assert!(!super::is_list(std::path::Path::new("x.gqv")));
     }
 
-    /// Plain lists broken in thousands of ways: read without a panic.
     #[test]
     fn survives_broken_lists() {
         let seed = b"#EXTM3U\nb.jpg\n\"sub/a.jpg\"\nfile:///x%2Fy%zz.jpg\n";
@@ -1823,14 +1697,13 @@ mod tests {
         }
     }
 
-    /// Returns the fingerprint of the collection `file`, as Rename Collection takes it.
+    /// As Rename Collection takes it.
     fn picked(file: &std::path::Path) -> crate::files::file_io::PickedFingerprints {
         let picked = crate::files::file_io::PickedFiles::new(vec![file.to_path_buf()]);
         picked.wait_for_fingerprints().1
     }
 
-    /// A rename waits for an edit under way in another window, so the edit lands in the file
-    /// before the rename, not in a new file of the old name.
+    /// Risk: another window's edit lands in a new file of the old name.
     #[test]
     fn rename_waits_for_an_edit() {
         let dir = crate::support::test_support::temp_dir();
@@ -1850,7 +1723,7 @@ mod tests {
         assert!(!file.exists() && new.exists());
     }
 
-    /// Renamed in its own folder, never over another collection or to a name that is no file.
+    /// Never over another collection or to a name that is no file.
     #[test]
     fn renames_in_place() {
         let dir = crate::support::test_support::temp_dir();
@@ -1878,15 +1751,14 @@ mod tests {
         let text = super::to_text(&paths, &[]);
         assert!(text.starts_with(b"#GQview collection\n"));
         assert_eq!(super::parse(&text), paths);
-        // As Geeqie writes it, with its geometry line; relative paths and a second line of the
-        // same file are left out.
+        // As Geeqie writes it, with its geometry line; relative paths and a second line of the same
+        // file are left out.
         let geeqie =
             b"#GQview collection\n#geometry: 0 0 400 300\n\"/p/1.jpg\"\n\"rel.jpg\"\n\"/p/1.jpg\"\n#end\n";
         assert_eq!(super::parse(geeqie), [PathBuf::from("/p/1.jpg")]);
-        // Added to: a new one is made, also in a folder not there yet (a new install), and one
-        // that cannot be read is left as it is.
+        // A new one is made, also in a folder not there yet (a new install), and one that cannot be
+        // read is left as it is.
         let own = crate::support::test_support::temp_dir();
-        // Not there yet.
         let dir = own.join("new");
         let file = dir.join("a.gqv");
         let free = |paths: &[PathBuf]| super::EntriesFreeToChange {
@@ -1945,8 +1817,7 @@ mod tests {
         assert!(unreadable.symlink_metadata().unwrap().is_symlink());
     }
 
-    /// Two windows' changes to one collection both stay: one takes an image out, the other
-    /// renames another; a gone collection is not made again.
+    /// One takes an image out, the other renames another. A gone collection is not made again.
     #[test]
     fn keeps_what_other_windows_changed() {
         let p = |s: &str| PathBuf::from(s);
@@ -1991,8 +1862,7 @@ mod tests {
         assert!(!gone.exists());
     }
 
-    /// A saved collection that cannot be written after its images moved is told, as every
-    /// failed save is. Before, it kept the old names, and the user was not told.
+    /// Risk: it keeps the old names, and the user is not told.
     #[test]
     fn a_saved_collection_that_cannot_follow_its_files_is_told() {
         use std::os::unix::fs::PermissionsExt;
@@ -2011,9 +1881,7 @@ mod tests {
         assert!(told.iter().any(|e| e.contains(&name)), "{told:?}");
     }
 
-    /// An entry that follows its file moved to a name with a line break, which a line of the
-    /// collection cannot hold, is taken out with a notice. Before, it was left out of the file
-    /// without a word.
+    /// A line of the collection cannot hold it. Risk: it is left out of the file without a word.
     #[test]
     fn an_entry_moved_to_a_name_with_a_line_break_is_told() {
         let dir = super::collections_dir().unwrap();
@@ -2036,9 +1904,7 @@ mod tests {
         assert!(told.iter().any(|e| e.contains("line break")), "{told:?}");
     }
 
-    /// An entry written through a link to a folder whose name holds a line break is kept when
-    /// another entry is taken out, as the entry is written as it was spelled. Before, it was
-    /// refused for the line break in its real path, and taken out of the file with a notice.
+    /// The entry is written as it was spelled, whatever its real path.
     #[test]
     fn an_entry_through_a_link_to_a_name_with_a_line_break_is_kept() {
         let dir = crate::support::test_support::temp_dir();
@@ -2063,7 +1929,6 @@ mod tests {
         assert_eq!(now, [kept]);
     }
 
-    /// Collection files broken in thousands of ways: read without a panic.
     #[test]
     fn survives_broken_files() {
         let paths = [PathBuf::from("/a b/c.jpg"), PathBuf::from("/x/\"q\".png")];
@@ -2072,11 +1937,7 @@ mod tests {
         }
     }
 
-    /// F5 reads a plain list's file again: an entry a script added since shows, and one it took
-    /// out goes, while an entry the window took out stays out and the window's order stays.
-    /// Before, a list was listed from the window's own list and never read again, so neither
-    /// F5 nor Auto Refresh showed the script's change, and Delete acted on a file the list no
-    /// longer named.
+    /// Risk: Delete acts on a file that the list no longer names.
     #[test]
     fn a_plain_list_read_again_shows_its_files_change_and_keeps_the_windows() {
         use crate::support::test_support::{app_on, run_background_until};
@@ -2122,9 +1983,8 @@ mod tests {
         );
     }
 
-    /// The window keeps only its changes to a plain list, not the list's entries, and only
-    /// while it shows the list. Before, two full copies of every list it had shown stayed for
-    /// the life of the process, 70 MB for a list of 500,000 photos.
+    /// Risk: copies of every list shown stay for the life of the process, 70 MB for one of 500,000
+    /// photos.
     #[test]
     fn the_changes_to_a_plain_list_go_with_the_list() {
         use crate::support::test_support::{open_now, run_background_until};
@@ -2153,8 +2013,7 @@ mod tests {
         assert!(!super::lock_even_if_poisoned(&super::WINDOW_LISTS).contains_key(&list));
     }
 
-    /// A move of an image that the search hides, here the shown image with nothing selected,
-    /// is refused, and says so. Before, Move First did nothing and said nothing.
+    /// Here the shown image with nothing selected. Risk: Move First does nothing and says nothing.
     #[test]
     fn a_move_of_an_image_the_search_hides_is_refused() {
         use crate::ui::actions::Action;
@@ -2190,10 +2049,8 @@ mod tests {
         assert_eq!(app.notice.text(), Some(hides.as_str()));
     }
 
-    /// Move Earlier under a search moves the image one row as the rows show it, past the image
-    /// shown before it, and an image the search hides keeps its place. A search that shows
-    /// another order than the collection's refuses the move, and says so. Before, the image
-    /// passed the hidden one, and the rows showed no change until a second press.
+    /// The image passes the one shown before it, and an image the search hides keeps its place. A
+    /// search that shows another order than the collection's refuses the move.
     #[test]
     fn a_move_under_a_search_moves_a_row_as_shown() {
         use crate::ui::actions::Action;
@@ -2239,8 +2096,7 @@ mod tests {
         crate::files::file_io::wait_for_queued_writes();
     }
 
-    /// Images of a collection that are moved go one place each, never past another moved one,
-    /// and to the start or the end in their own order.
+    /// Never past another moved one, and to the start or the end in their own order.
     #[test]
     fn moves_in_a_collection() {
         use super::{Action, moved};
@@ -2273,9 +2129,8 @@ mod tests {
             moved(0, &[], &set(&[]), Action::MoveLater),
             Vec::<usize>::new()
         );
-        // [a1, x, a2] under a search that shows a1 and a2: a2 passes a1, the row before it, and
-        // x, which the search hides, keeps its place. Before, a2 passed x alone, and the rows
-        // still read a1, a2.
+        // [a1, x, a2] under a search that shows a1 and a2: a2 passes a1, the row before it, and x
+        // keeps its place.
         assert_eq!(
             moved(3, &[0, 2], &set(&[2]), Action::MoveEarlier),
             [2, 1, 0]
@@ -2290,10 +2145,8 @@ mod tests {
         assert_eq!(dropped(6, &picked, 2), [0, 1, 2, 5, 3, 4]);
     }
 
-    /// A list saved through a symbolic link to a folder reads back as the same images however
-    /// it is opened. Before, the base was the link's path, and an image outside the list's
-    /// folder was written with `..` steps from it, which read back from the real path named
-    /// another folder. An image in the list's folder stays relative to it.
+    /// Risk: an image outside the list's folder is written with `..` steps from the link, which
+    /// read back from the real path name another folder.
     #[test]
     fn a_list_saved_through_a_link_reads_back_by_either_path() {
         use crate::support::test_support::run_background_until;
@@ -2322,10 +2175,8 @@ mod tests {
         );
     }
 
-    /// A list that Save List As writes reads back as the same files through Glimt's own
-    /// reader: relative to the list in its folder, absolute outside it, and with names that a
-    /// plain line would read as another name or a comment. A name with a line break is left
-    /// out and counted.
+    /// Also names that a plain line would read as another name or a comment. A name with a line
+    /// break is left out and counted.
     #[test]
     fn a_saved_list_reads_back_as_the_same_files() {
         use std::os::unix::ffi::OsStrExt;
