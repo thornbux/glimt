@@ -1,5 +1,5 @@
-//! Edit → Preferences: one window of every setting, in sections, saved when one changes (when
-//! a slider is let go). The settings themselves are `Config`'s (config.rs).
+//! Edit → Preferences: one window of every setting, in sections. The settings themselves are
+//! `Config`'s (config.rs).
 
 use crate::files::config::{
     CPU_LEVELS, FADES, FULL_SCREEN_INFO_TEMPLATE, MAX_SLIDESHOW_DELAY, MEMORY_LEVELS,
@@ -18,9 +18,8 @@ use eframe::egui;
 use std::path::Path;
 
 // The texts of each section that the search field looks in, its title first. The test
-// `the_search_knows_every_text` keeps them the same as the texts the section shows. The
-// choices that a section draws from a table are found through the same table
-// (`sections_shown`).
+// `the_search_knows_every_text` keeps them the same as the texts the section shows. The choices
+// that a section draws from a table are found through the same table (`sections_shown`).
 const LOOK: &[&str] = &[
     "Look",
     "Background behind the image",
@@ -45,8 +44,7 @@ const LOOK: &[&str] = &[
     "size of the menus, lists and text",
 ];
 
-/// The choice of the language box that follows the system's language, found by the search in
-/// English and as shown (`language_names`).
+/// The search finds it in English and as shown (`language_names`).
 const AUTOMATIC_LANGUAGE: &str = "Automatic (system language)";
 
 const KEYBOARD: &[&str] = &[
@@ -187,24 +185,22 @@ const START: &[&str] = &[
     "Start in the last used folder",
 ];
 
-/// The Preferences window: open or not, its search, and the action whose key is being chosen.
 #[derive(Default)]
 pub(crate) struct Preferences {
-    /// Edit → Preferences is open.
     open: bool,
-    /// Preferences changed while the pointer is down: saved when it is let go.
+    /// Changed while the pointer is down: saved when it is let go.
     has_unsaved: bool,
-    /// The search field of Preferences: only the sections with these words show.
+    /// Only the sections with these words show.
     query: String,
-    /// Preferences was just opened: its search field takes the keys.
+    /// Preferences was just opened.
     search_takes_focus: bool,
-    /// The action whose key is being chosen in Preferences: the next key press goes to it.
+    /// The next key press goes to it.
     key_being_chosen_for: Option<Action>,
 }
 
 impl Preferences {
-    /// Opens Preferences with an empty search, because a search from last time would hide
-    /// settings without saying why. The search field takes the keys.
+    /// With an empty search, because a search from last time would hide settings without saying
+    /// why.
     pub(crate) fn show(&mut self) {
         self.open = true;
         self.query.clear();
@@ -217,13 +213,12 @@ impl Preferences {
 }
 
 impl crate::App {
-    /// Edit → Preferences: every setting, saved when one changes; Esc closes it.
     pub(crate) fn preferences_window(&mut self, ctx: &egui::Context) {
         let mut open = self.preferences.open;
         // Esc closes Preferences (shortcuts are off while it is open), and a search is cleared
         // first. A dialog on top, a popup (a combo box) or another text field takes the Esc
-        // instead, to close the popup or leave the field. A focused checkbox does not, so one
-        // Esc closes Preferences for a user who moves with Tab.
+        // instead. A focused checkbox does not, so one Esc closes Preferences for a user who moves
+        // with Tab.
         let search_id = egui::Id::unique("preferences search");
         let search_had_focus =
             ctx.memory(|m| m.has_focus(search_id) || m.had_focus_last_frame(search_id));
@@ -265,7 +260,6 @@ impl crate::App {
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     // Plain settings set `changed`; the config is saved once at the end.
                     let mut changed = false;
-                    // The look first, where it is found (also under View → Theme).
                     if shown[0] {
                         changed |= self.look_settings(ui, ctx);
                     }
@@ -327,28 +321,26 @@ impl crate::App {
                 });
             });
         self.preferences.open = open;
-        // Saved once a slider is let go, not in every frame it is dragged. Outside the window,
-        // so that an Esc that closes it during a drag still saves.
+        // Saved once a slider is let go, not in every frame it is dragged. Outside the window, so
+        // that an Esc that closes it during a drag still saves.
         if !open || !ctx.input(|i| i.pointer.any_down()) {
             self.save_unsaved_preferences();
         }
-        // A key is chosen only while its row is drawn. Closing the window or the header ends
-        // the choosing, so a key pressed later in another field is not taken for the action.
+        // Closing the window or the header ends the choosing, so a key pressed later in another
+        // field is not taken for the action.
         if !keys_drawn {
             self.preferences.key_being_chosen_for = None;
         }
     }
 
-    /// Saves the settings that Preferences changed while the pointer was down, if any. A quit
-    /// during a drag calls it too.
+    /// A quit during a drag calls it too.
     pub(crate) fn save_unsaved_preferences(&mut self) {
         if std::mem::take(&mut self.preferences.has_unsaved) {
             self.config.save();
         }
     }
 
-    /// Preferences: the look, first where it is found (also under View → Theme): the theme,
-    /// the language, contrast, the size of the interface, the background and the bars.
+    /// Also under View → Theme.
     fn look_settings(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) -> bool {
         let mut changed = false;
         section(ui, theme::icon::PALETTE, tr(LOOK[0]));
@@ -415,7 +407,6 @@ impl crate::App {
         changed
     }
 
-    /// Preferences: the slideshow's delay, order, subfolders, repeat and fade.
     pub(crate) fn slideshow_settings(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) -> bool {
         let mut changed = false;
         ui.show_weak(tr(
@@ -454,8 +445,6 @@ impl crate::App {
         changed
     }
 
-    /// Preferences: rotation by EXIF and saving it, the background, enlarging, zoom, the wheel and
-    /// the pointer in full screen.
     pub(crate) fn image_settings(&mut self, ui: &mut egui::Ui) -> bool {
         let mut changed = false;
         let mut rotate = self.config.auto_rotate;
@@ -510,7 +499,6 @@ impl crate::App {
         changed
     }
 
-    /// Preferences → Look: the colour behind the image.
     fn background_setting(&mut self, ui: &mut egui::Ui) -> bool {
         let mut changed = false;
         ui.horizontal(|ui| {
@@ -543,7 +531,6 @@ impl crate::App {
         changed
     }
 
-    /// Preferences → Image: the histogram and animations.
     fn histogram_settings(&mut self, ui: &mut egui::Ui) -> bool {
         let mut changed = false;
         ui.horizontal(|ui| {
@@ -563,7 +550,6 @@ impl crate::App {
         changed
     }
 
-    /// Preferences: fuzzy or regular expression search.
     pub(crate) fn search_settings(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) -> bool {
         let mut changed = false;
         ui.show_label(tr("Search field above the file list:"));
@@ -584,8 +570,6 @@ impl crate::App {
         changed
     }
 
-    /// Preferences: thumbnails, icons, the folder tree, subfolders, marks, the histogram and
-    /// animations.
     pub(crate) fn list_settings(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) -> bool {
         let mut show = self.config.thumbnails;
         if checkbox(ui, &mut show, tr("Show thumbnails in the file list (T)")).changed() {
@@ -607,8 +591,8 @@ impl crate::App {
         if checkbox(ui, &mut sub, tr("Include subfolders when Glimt starts")).changed() {
             self.set_subfolders_at_start(ctx, sub);
         }
-        // The settings above save themselves through their setters, so only the marks' are
-        // left to the caller. A `cfg!` keeps `changed` changed in a build without marks.
+        // The settings above save themselves through their setters, so only the marks' are left to
+        // the caller. A `cfg!` keeps `changed` changed in a build without marks.
         let mut changed = false;
         if cfg!(feature = "marks") {
             let c = &mut self.config;
@@ -647,8 +631,8 @@ impl crate::App {
         changed
     }
 
-    /// Draws a checkbox of a setting that a View action turns on and off, and changes it
-    /// through that action's `toggle_setting`, so it does what the menu does besides.
+    /// For a setting that a View action turns on and off, changed through that action's
+    /// `toggle_setting`, so it does what the menu does besides.
     fn toggle_box(&mut self, ui: &mut egui::Ui, on: bool, action: Action, text: ShownText) {
         let mut on = on;
         if checkbox(ui, &mut on, text).changed() {
@@ -656,8 +640,7 @@ impl crate::App {
         }
     }
 
-    /// Preferences → Memory use: Low, Medium or High set the settings below it at once; other
-    /// values are Custom.
+    /// Low, Medium or High set the settings below it at once; other values are Custom.
     pub(crate) fn memory_settings(&mut self, ui: &mut egui::Ui) -> bool {
         let c = &self.config;
         let now = (
@@ -737,7 +720,6 @@ impl crate::App {
         changed
     }
 
-    /// Preferences → CPU use: power saving, balanced or full.
     pub(crate) fn cpu_settings(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.show_label(tr("CPU use:"));
@@ -754,8 +736,7 @@ impl crate::App {
         });
     }
 
-    /// Colour management, as in Geeqie's View → Color Management and in Preferences: on or off,
-    /// the profile of images without one, whether an image's own counts, and the screen profile.
+    /// As in Geeqie's View → Color Management. The menu shows these too.
     pub(crate) fn colour_settings(&mut self, ui: &mut egui::Ui) {
         let mut cm = self.config.color_management;
         if checkbox(ui, &mut cm, tr("Colour management")).changed() {
@@ -825,8 +806,6 @@ impl crate::App {
         });
     }
 
-    /// Preferences: file details, the activity line, the saved file lists, and saving and
-    /// cleaning the shared thumbnail cache.
     pub(crate) fn cache_settings(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) -> bool {
         let mut changed = false;
         let c = &mut self.config;
@@ -872,7 +851,7 @@ impl crate::App {
             self.thumbs.save_to_cache(c.save_thumbnails);
             changed = true;
         }
-        // Geeqie's cache maintenance: thumbnails of files that are gone.
+        // Geeqie's cache maintenance.
         if crate::ui::menus::button(ui, tr("Remove thumbnails of deleted files"))
             .tip(tr(
                 "In ~/.cache/thumbnails; kept for disks that are not plugged in",
@@ -881,9 +860,8 @@ impl crate::App {
         {
             let (tx, ctx) = (self.notice_sender.clone(), ctx.clone());
             let awaited = self.decoding.images_awaited().clone();
-            // Its notice tells when it ends.
-            // A look at a thumbnail's file on a share that stopped answering waits for ever, and
-            // the user can go on meanwhile.
+            // Its notice tells when it ends. A look at a thumbnail's file on a share that stopped
+            // answering waits for ever, and the user can go on meanwhile.
             threads::spawn(Busy::NoPointer(Unwaited::LookUp), move || {
                 let _ = tx.send(remove_orphaned_thumbnails_told(&awaited));
                 ctx.request_repaint();
@@ -892,7 +870,6 @@ impl crate::App {
         changed
     }
 
-    /// Preferences: the toolbar, folder path, search field, info panel and full-screen info.
     pub(crate) fn bar_settings(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) -> bool {
         let mut changed = false;
         self.toggle_box(
@@ -923,9 +900,8 @@ impl crate::App {
         changed
     }
 
-    /// Draws the thumbnail sizes as radio buttons, and sets the size clicked. Preferences and
-    /// View → Thumbnail Size both show these, so the two always offer the same sizes. Its name
-    /// ends in _setting, so the search of Preferences finds the sizes.
+    /// Preferences and View → Thumbnail Size both show these. Its name ends in _setting, so the
+    /// search of Preferences finds the sizes.
     pub(crate) fn thumbnail_size_setting(&mut self, ui: &mut egui::Ui) {
         let mut size = self.config.thumbnail_size;
         for (n, name) in [(0, tr("Small")), (1, tr("Medium")), (2, tr("Large"))] {
@@ -935,13 +911,11 @@ impl crate::App {
         }
     }
 
-    /// Preferences → File list: the info panel.
     fn info_panel_setting(&mut self, ui: &mut egui::Ui) {
         let exif = tr("Show the info panel (Ctrl+K; reads a little from each image shown)");
         self.toggle_box(ui, self.config.info_panel, Action::InfoPanel, exif);
     }
 
-    /// Preferences → Image: the full screen info and its template.
     fn info_settings(&mut self, ui: &mut egui::Ui) -> bool {
         let mut changed = false;
         let label = tr("Show image info in full screen (I)");
@@ -976,8 +950,6 @@ impl crate::App {
         changed
     }
 
-    /// Preferences: refreshing, the folder and window at start, remote control, the screen saver
-    /// and the window title.
     pub(crate) fn window_settings(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) -> bool {
         let (mut changed, mut clear) = (false, false);
         let c = &mut self.config;
@@ -1021,14 +993,12 @@ impl crate::App {
         changed
     }
 
-    /// Preferences → File list: the folder read again when its files change.
     fn refresh_setting(&mut self, ui: &mut egui::Ui) -> bool {
         let refresh = tr("Refresh the folder when files change");
         checkbox(ui, &mut self.config.auto_refresh, refresh).changed()
     }
 
-    /// Preferences → Keyboard shortcuts: every action with a key, which can be changed (the next
-    /// key press) or reset to Geeqie's.
+    /// Every action with a key, which can be changed (the next key press) or reset to Geeqie's.
     pub(crate) fn key_settings(&mut self, ui: &mut egui::Ui, query: &str) {
         if let Some(action) = self.preferences.key_being_chosen_for {
             let pressed = ui.input(pressed_key);
@@ -1039,8 +1009,7 @@ impl crate::App {
                         mac_cmd: false,
                         ..mods
                     };
-                    // Said when another action has the key: the new one takes it, and the other
-                    // no longer answers to it.
+                    // The new action takes the key, and the other no longer answers to it.
                     let taken: Vec<ShownText> = (shortcuts().iter())
                         .filter(|s| s.0 != action && actions::same_keys(s, &(action, mods, key)))
                         .map(|s| s.0.label())
@@ -1108,7 +1077,6 @@ impl crate::App {
         });
     }
 
-    /// Preferences: confirmations, the Delete key and the trash.
     pub(crate) fn delete_settings(&mut self, ui: &mut egui::Ui) -> bool {
         let mut changed = false;
         let c = &mut self.config;
@@ -1129,7 +1097,6 @@ impl crate::App {
         changed
     }
 
-    /// Preferences: videos in the list and the player.
     #[cfg(feature = "video")]
     pub(crate) fn video_settings(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) -> bool {
         let mut changed = false;
@@ -1151,11 +1118,9 @@ impl crate::App {
     }
 }
 
-/// Returns the key pressed this frame with its modifiers, for a key being chosen, or `None`
-/// while none is. A modifier on its own is not the key, so the one pressed with it is waited
-/// for. Ctrl+C and Ctrl+X count as keys too, though egui-winit sends them as Copy and Cut
-/// events. Those events mean Ctrl+C and Ctrl+X even from the Copy and Cut keys, with no
-/// modifier held, as `App::shortcut` reads them.
+/// For a key being chosen. A modifier on its own is not the key, so the one pressed with it is
+/// waited for. egui-winit sends Ctrl+C and Ctrl+X as Copy and Cut events, which mean those keys
+/// even with no modifier held, as `App::shortcut` reads them.
 fn pressed_key(i: &egui::InputState) -> Option<(egui::Key, egui::Modifiers)> {
     use egui::Key as K;
     i.events.iter().find_map(|e| match e {
@@ -1182,7 +1147,6 @@ fn pressed_key(i: &egui::InputState) -> Option<(egui::Key, egui::Modifiers)> {
     })
 }
 
-/// A section of Preferences: its icon in the accent colour and its title, over a line.
 fn section(ui: &mut egui::Ui, icon: &'static str, title: ShownText) {
     ui.add_space(8.0);
     ui.horizontal(|ui| {
@@ -1195,9 +1159,8 @@ fn section(ui: &mut egui::Ui, icon: &'static str, title: ShownText) {
     ui.separator();
 }
 
-/// Whether a section with these texts (English, the title first) and `more` (as shown) has
-/// every word of the lowercase `query`, in English or in the language shown; always without
-/// a search. Only a few hundred short texts, and only while there is a search.
+/// Every word of the lowercase `query`, in English or in the language shown; always without a
+/// search. `texts` are English, the title first, and `more` as shown.
 fn section_matches(query: &str, texts: &[&'static str], more: &[String]) -> bool {
     if query.trim().is_empty() {
         return true;
@@ -1217,9 +1180,8 @@ fn section_matches(query: &str, texts: &[&'static str], more: &[String]) -> bool
     query.split_whitespace().all(|w| all.contains(w))
 }
 
-/// Returns the actions the keyboard section lists: every action built in, once. Those with a
-/// default key come first, in the order of `SHORTCUTS`, and the others follow, as each can be
-/// given a key of its own. The section's rows and its search both read this list.
+/// Every action built in, once. Those with a default key come first, in the order of `SHORTCUTS`.
+/// The section's rows and its search both read this list.
 fn key_actions() -> Vec<Action> {
     let mut actions: Vec<Action> = Vec::new();
     for &action in (SHORTCUTS.iter().map(|s| &s.0)).chain(ALL) {
@@ -1230,23 +1192,20 @@ fn key_actions() -> Vec<Action> {
     actions
 }
 
-/// Returns whether the widget `id` is a text field, which keeps a state of its own in egui's
-/// memory once it has been drawn.
+/// A text field keeps a state of its own in egui's memory once it has been drawn.
 fn is_text_field(ctx: &egui::Context, id: egui::Id) -> bool {
     egui::TextEdit::load_state(ctx, id).is_some()
 }
 
-/// The codes of the languages that Preferences offers: "" for the system's language, then
-/// English and each translation.
+/// "" for the system's language, then English and each translation.
 fn language_codes() -> impl Iterator<Item = &'static str> {
     ["", lang::ENGLISH]
         .into_iter()
         .chain(lang::LANGUAGES.iter().map(|l| l.0))
 }
 
-/// Returns the name that Preferences shows for the language `code`. Each language is named in
-/// itself, so one can find the way back from a language one does not read. Returns `code`
-/// itself for a code that no language has.
+/// Each language is named in itself, so one can find the way back from a language one does not
+/// read. Returns `code` itself for a code that no language has.
 fn language_name(code: &str) -> ShownText {
     match code {
         "" => tr(AUTOMATIC_LANGUAGE),
@@ -1256,8 +1215,7 @@ fn language_name(code: &str) -> ShownText {
     }
 }
 
-/// Returns the name of the language `code` in English and as Preferences shows it, the same
-/// for a language named in itself. The search finds the choice by either.
+/// In English and as Preferences shows it, the same for a language named in itself.
 fn language_names(code: &str) -> [String; 2] {
     let english = match code {
         "" => AUTOMATIC_LANGUAGE,
@@ -1267,9 +1225,8 @@ fn language_names(code: &str) -> [String; 2] {
     [english.to_owned(), language_name(code).to_string()]
 }
 
-/// Which sections of Preferences have a text the search `query` (lower case) finds, in the
-/// order they show: the look, keys, image, slideshow, file list, deleting, colour, memory,
-/// video and start. `theme_names` are the themes that the look offers.
+/// The sections with a text the search `query` (lower case) finds, in the order they show: the
+/// look, keys, image, slideshow, file list, deleting, colour, memory, video and start.
 fn sections_shown(query: &str, theme_names: &[String]) -> [bool; 10] {
     let shows = |texts: &[&'static str], more: &[String]| section_matches(query, texts, more);
     // The search finds a choice of a table by its English name and by the name shown.
@@ -1289,8 +1246,8 @@ fn sections_shown(query: &str, theme_names: &[String]) -> [bool; 10] {
         .chain(CPU_LEVELS.iter().flat_map(|l| [l.0, l.1]))
         .flat_map(both)
         .collect();
-    // These are only the actions the section lists. A search for one that is not built in
-    // would find none of its rows, and the section would then show every action.
+    // Only the actions the section lists. A search for one that is not built in would find none of
+    // its rows, and the section would then show every action.
     let actions: Vec<String> = (key_actions().iter())
         .flat_map(|a| [a.english().to_owned(), a.label().to_string()])
         .collect();
@@ -1308,9 +1265,8 @@ fn sections_shown(query: &str, theme_names: &[String]) -> [bool; 10] {
     ]
 }
 
-/// Removes the thumbnails of deleted files, and returns the notice that tells how many. A
-/// second click while one removal runs is told too, as nothing else would show it. The looks
-/// on a share wait for the images `awaited` first.
+/// Returns the notice that tells how many. A second click while one removal runs is told too, as
+/// nothing else would show it. The looks on a share wait for the images `awaited` first.
 fn remove_orphaned_thumbnails_told(awaited: &crate::model::listing::ImagesAwaited) -> ShownText {
     match thumbs::remove_orphaned_thumbnails(awaited) {
         Some((removed, seen)) => tf!(
@@ -1331,18 +1287,18 @@ mod tests {
     /// What a piece of code shows, for the search to find.
     #[derive(Default)]
     struct Drawn {
-        /// The texts of its `tr("…")` and `tf!("…")` calls, and the literals of the arrays its
-        /// `for` loops draw.
+        /// Of its `tr("…")` and `tf!("…")` calls, and the literals of the arrays its `for` loops
+        /// draw.
         texts: Vec<String>,
-        /// The tables, or the functions that give them, that its other `for` loops draw.
+        /// Or the functions that give them, that its other `for` loops draw.
         tables: Vec<String>,
-        /// The arguments of `tr` and `tf!` that are no literal, no section's title and no item
-        /// of a `for` loop, so that no table is known to hold their texts.
+        /// The arguments of `tr` and `tf!` that are no literal, no section's title and no item of a
+        /// `for` loop, so that no table is known to hold their texts.
         unknown: Vec<String>,
     }
 
-    /// Finds what `code` shows, and what the settings methods it calls show (theirs, not what
-    /// those do: `self.list` is not a setting).
+    /// Also what the settings methods it calls show (theirs, not what those do: `self.list` is not
+    /// a setting).
     fn texts(code: &str, out: &mut Drawn) {
         let sources = [include_str!("preferences.rs"), include_str!("menus.rs")];
         let literals = crate::support::source_rules::literals(code);
@@ -1409,11 +1365,9 @@ mod tests {
         }
     }
 
-    /// The loops of `code`, each as the names its pattern binds and the code that it takes its
-    /// items from, with a leading `&` left out: a `for` loop wherever it stands on its line, and
-    /// a closure given to `for_each` (`TABLE.iter().for_each(|(a, b)| …)`). Before, only a `for`
-    /// at the start of a line was found, so a table drawn through `for_each` was in no list
-    /// (#165).
+    /// Each as the names its pattern binds and the code that it takes its items from, with a
+    /// leading `&` left out: a `for` loop wherever it stands on its line, and a closure given to
+    /// `for_each` (`TABLE.iter().for_each(|(a, b)| …)`, #165).
     fn for_loops(code: &str) -> Vec<(Vec<String>, String)> {
         let is_word = |c: char| c.is_alphanumeric() || c == '_';
         let names_in = |pattern: &str| -> Vec<String> {
@@ -1465,9 +1419,8 @@ mod tests {
         loops
     }
 
-    /// Returns the name of the table that `source`, the items of a loop in `code`, comes from:
-    /// a constant (`FADES.iter()` is FADES), or the function that gives it (`key_actions()`),
-    /// also through a name bound to one (`let names = self.theme_names(ctx);`).
+    /// A constant (`FADES.iter()` is FADES), or the function that gives the items
+    /// (`key_actions()`), also through a name bound to one (`let names = self.theme_names(ctx);`).
     fn table_of(source: &str, code: &str) -> String {
         let path: String = (source.chars())
             .take_while(|c| c.is_alphanumeric() || *c == '_' || *c == ':')
@@ -1492,9 +1445,8 @@ mod tests {
             .to_owned()
     }
 
-    /// The texts a piece of code shows: after `return` too, not a longer name's or a notice's.
-    /// A loop's texts are found through its table, and a text given to tr that no table holds
-    /// is told.
+    /// After `return` too, not a longer name's or a notice's. A loop's texts are found through its
+    /// table, and a text given to tr that no table holds is told.
     #[test]
     fn texts_finds_the_calls_shown() {
         let code = r#"if a { return tr("A"); } ui.show_label(tr("B")); ui.show_weak(tf!("C {x}", x));
@@ -1521,11 +1473,8 @@ mod tests {
         assert_eq!(out.unknown, ["text"]);
     }
 
-    /// Each section's list has every text the section shows, and no other, and each table
-    /// that the section draws its choices from is among the words that `sections_shown` finds
-    /// it by. Before, the choices drawn from tables (the fades, the rendering intents, the
-    /// profiles, the themes and the languages) were in no list, and a search for one found
-    /// nothing.
+    /// Each section's list has every text the section shows, and no other, and each table that the
+    /// section draws its choices from is among the words that `sections_shown` finds it by.
     #[test]
     fn the_search_knows_every_text() {
         let src = include_str!("preferences.rs");
@@ -1539,8 +1488,8 @@ mod tests {
         let sections = [
             LOOK, KEYBOARD, IMAGE, SLIDESHOW, FILE_LIST, DELETING, COLOUR, MEMORY, VIDEO, START,
         ];
-        // The code of the words that `sections_shown` gives each section besides its list:
-        // every statement that binds the name the section's `shows` is given.
+        // The code of the words that `sections_shown` gives each section besides its list: every
+        // statement that binds the name the section's `shows` is given.
         let start = src.find("fn sections_shown(").unwrap();
         let shown_fn = &src[start..start + src[start..].find("\n}\n").unwrap()];
         let arms: Vec<&str> = (shown_fn.lines())
@@ -1583,10 +1532,8 @@ mod tests {
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
-    /// A search finds a choice drawn from a table, in English and as shown: a rendering
-    /// intent, a profile, a fade, a theme and a language. Each once found nothing. The English
-    /// words find them in every language the window is shown in. Before, a search for
-    /// "automatic" found the language's choice only in an English window.
+    /// In English and as shown. The English words find them in every language the window is shown
+    /// in.
     #[test]
     fn the_search_finds_the_choices_of_tables() {
         let themes = ["Nord".to_owned()];
@@ -1628,8 +1575,7 @@ mod tests {
         assert!(section_matches("each image at most", MEMORY, &[]));
     }
 
-    /// Esc in Preferences clears a search first and closes the window the next time; with no
-    /// search, or one of only spaces, it closes at once.
+    /// With no search, or one of only spaces, it closes at once.
     #[test]
     fn escape_clears_the_preferences_search_then_closes() {
         use eframe::egui::{Event, Key, RawInput};
@@ -1665,8 +1611,7 @@ mod tests {
         assert!(app.preferences.open);
     }
 
-    /// A setting changed during a drag is saved when Esc closes Preferences before the
-    /// pointer is let go. It was lost, as only the window's own closure saved it.
+    /// Risk: Esc closes Preferences before the pointer is let go, and the setting is lost.
     #[test]
     fn a_change_during_a_drag_is_saved_when_preferences_closes() {
         use eframe::egui::{Event, Key, PointerButton, RawInput, pos2};
@@ -1696,8 +1641,7 @@ mod tests {
         assert!(!app.preferences.open && !app.preferences.has_unsaved);
     }
 
-    /// The keyboard section lists every action built in, also one without a default key, so
-    /// that each can be given a key of its own. Before, it listed only those of `SHORTCUTS`.
+    /// Also one without a default key.
     #[test]
     fn every_action_built_in_can_be_given_a_key() {
         let listed = super::key_actions();
@@ -1706,10 +1650,8 @@ mod tests {
         }
     }
 
-    /// Esc in another field of Preferences, such as the custom window title, only leaves the
-    /// field, and Esc in an open combo box only closes it. Both once closed Preferences too.
-    /// Esc on a checkbox that Tab moved to closes Preferences at once, as a checkbox does not
-    /// take the Esc. It once needed a second Esc.
+    /// Esc in a field only leaves it, and Esc in an open combo box only closes it. Esc on a
+    /// checkbox that Tab moved to closes Preferences at once.
     #[test]
     fn escape_in_a_field_or_popup_keeps_preferences_open() {
         use eframe::egui::{self, Event, Key, RawInput};
@@ -1769,8 +1711,8 @@ mod tests {
         );
     }
 
-    /// A search for an action that is not built in, such as Play Video without video, does
-    /// not open the keyboard section, which would then list every action.
+    /// Risk: a search for an action that is not built in, such as Play Video without video, opens
+    /// the keyboard section, which then lists every action.
     #[test]
     fn the_search_finds_only_listed_actions() {
         let listed = super::key_actions();
@@ -1780,9 +1722,8 @@ mod tests {
         }
     }
 
-    /// Ctrl+C and Ctrl+X can be chosen as keys, though egui-winit sends them as Copy and Cut
-    /// events instead of key presses. The Copy and Cut keys send the same events with no
-    /// modifier held, and they are chosen as Ctrl+C and Ctrl+X, as `App::shortcut` reads them.
+    /// egui-winit sends them as Copy and Cut events instead of key presses, and so does it for the
+    /// Copy and Cut keys, with no modifier held.
     #[test]
     fn ctrl_c_and_ctrl_x_can_be_chosen() {
         for (held, event, key) in [
@@ -1799,8 +1740,7 @@ mod tests {
         }
     }
 
-    /// Choosing a key ends when its row is no longer drawn: with the Keyboard shortcuts header
-    /// closed, and with Preferences closed.
+    /// With the Keyboard shortcuts header closed, and with Preferences closed.
     #[test]
     fn choosing_a_key_ends_with_its_row() {
         let dir = crate::support::test_support::temp_dir();

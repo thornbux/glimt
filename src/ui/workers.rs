@@ -19,17 +19,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError, mpsc};
 
 impl crate::App {
-    /// What the frame does with the background work and the rest of the desktop: it takes the
-    /// answers (`receive_answers`), and then what needs a frame: dropped files, the focus, the
-    /// clipboard, the busy pointer, the sizes and listings to start, the slideshow's step and the
-    /// failed writes to show. The remote commands are taken in `logic` (main.rs) instead.
+    /// Takes the answers (`receive_answers`), and then does what needs a frame. The remote commands
+    /// are taken in `logic` (main.rs) instead.
     pub(crate) fn poll_background(&mut self, ctx: &egui::Context) {
         self.decoding
             .set_max_side(ctx.input(|i| i.max_texture_side) as u32);
         self.receive_answers(ctx);
-        // A write found a name that another file has taken since the folder was read, and left
-        // that file alone. The folder is read again, and the marks, which showed the change
-        // before it was written.
+        // A write found a name that another file has taken since the folder was read, and left that
+        // file alone. The marks showed the change before it was written, so they are read again
+        // too.
         if self.folder.take_list_is_old() {
             #[cfg(feature = "marks")]
             self.marks.read_again();
@@ -40,8 +38,8 @@ impl crate::App {
         }
         self.sum_selection_size(ctx);
         self.sum_match_size(ctx);
-        // --slideshow: once the folder is read, so that random order picks from all of it, or
-        // while its tree is read in parts, which the slideshow plays as they come.
+        // --slideshow: once the folder is read, so that random order picks from all of it, or while
+        // its tree is read in parts, which the slideshow plays as they come.
         let listed = !self.folder.is_listing() || self.folder.reads_tree_in_parts();
         if self.slideshow.starts_now(listed) {
             self.start_slideshow(ctx);
@@ -56,10 +54,9 @@ impl crate::App {
         }
         let changed = self.folder.changed_on_disk() && self.config.auto_refresh;
         // While a delete, a move or a rename takes files out of the folders shown, each file that
-        // goes is a change, and the list already follows the job. So the changes wait for its
-        // end, which draws a frame. F5, and what an operation asks for (`Folder::read_again`),
-        // read at once. Before, a long delete on a share had its tree read again and again, and
-        // each read made the delete slower (#418).
+        // goes is a change, and the list already follows the job. So the changes wait for its end,
+        // which draws a frame: a tree on a share read again and again would make the delete slower
+        // (#418). F5, and what an operation asks for (`Folder::read_again`), read at once.
         match self.folder.rest_of_the_change(changed) {
             Some(left) if !left.is_zero() => ctx.request_repaint_after(left),
             Some(_) if !self.a_job_works_in_the_places_shown() => self.folder.read_the_changes(),
@@ -74,11 +71,10 @@ impl crate::App {
         if let Some(all) = self.folder.take_together() {
             self.open_folders(ctx, all);
         }
-        // The failed writes go last, under the notice of this frame, so that no other notice
-        // hides them. They stay under the later notices until they have been on the screen
-        // long enough.
-        // A failure that forgot a close that waited makes the close's notice untrue, as the
-        // window stays open, so that notice goes, also when it came in this frame.
+        // The failed writes go last, under the notice of this frame, and stay under the later
+        // notices until they have been on the screen long enough. A failure that forgot a close
+        // that waited makes the close's notice untrue, so that notice goes, also when it came in
+        // this frame.
         if self.window.is_close_notice_untrue() {
             self.notice.clear_if_it_tells_of_a_close();
         }
@@ -86,13 +82,9 @@ impl crate::App {
         self.notice.show_failed_writes(failed);
     }
 
-    /// Takes every answer that background threads and the desktop sent: decoded images and
-    /// thumbnails, the place looked up, the folder listing, the mount, saves, reports, the
-    /// window's name and the file dialog's answer. `receive_remote` calls this first, and
-    /// `logic` calls that also while the window is minimized or hidden and runs no `ui`. So a
-    /// busy pointer that an answer holds goes then too, and a `--remote` command that waits
-    /// for the work (`--wait`, a select, `name`) is answered. Before, these were taken only in
-    /// `ui`, and such a command to a hidden window got no answer until it was shown again.
+    /// Every answer that background threads and the desktop sent. `logic` calls this too, while the
+    /// window is minimized or hidden and runs no `ui`, so a busy pointer that an answer holds goes
+    /// then too, and a `--remote` command that waits for the work is answered.
     pub(crate) fn receive_answers(&mut self, ctx: &egui::Context) {
         if let Some(note) = crate::files::file_io::take_other_names_note() {
             self.notice.give(note);
@@ -128,16 +120,14 @@ impl crate::App {
         self.make_new_sidecars(ctx);
     }
 
-    /// Takes the marks file read again, and runs a search by marks or stars again when the
-    /// marks changed, by this window or another. This is the one place a search follows them,
-    /// so a term anywhere in the query (`sunset stars:3`, `-mark:1`) and every way of changing
-    /// marks (a key, a Lightroom import, another window) show the new matches.
+    /// Runs a search by marks or stars again when the marks changed, by this window or another.
+    /// This is the one place a search follows them.
     #[cfg(feature = "marks")]
     fn receive_marks(&mut self, ctx: &egui::Context) {
         self.marks.receive();
         let changed = self.marks.take_changed();
-        // Select Mark selected by the marks held before the read, which came back with others.
-        // It selects again only when the user has not changed the selection meanwhile.
+        // Select Mark selected by the marks held before the read, which came back with others. It
+        // selects again only when the user has not changed the selection meanwhile.
         let select_again = match self.marks.is_reading() {
             true => None,
             false => self.list.take_selected_by_mark().filter(|_| changed),
@@ -150,7 +140,7 @@ impl crate::App {
         }
     }
 
-    /// The desktop's look and screen profile, once read, and the colour profiles set.
+    /// The desktop's look and screen profile, and the colour profiles set.
     fn receive_desktop(&mut self, ctx: &egui::Context) {
         let (look, screen) = self.desktop_settings.receive();
         if look {
@@ -162,9 +152,8 @@ impl crate::App {
         self.receive_profile_changes(ctx);
     }
 
-    /// Takes what file operations finished: their jobs and the files they touch are let go (an
-    /// `exif:` or `date:` search then reads the files it waited for), and the saves that worked
-    /// or failed are taken. `guard_close` decides a close that waits for the files.
+    /// The jobs that ended and the files they touch are let go, and the saves that worked or failed
+    /// are taken. `guard_close` decides a close that waits for the files.
     pub(crate) fn receive_file_work(&mut self, ctx: &egui::Context) {
         // The keywords are written, so a search in the index reads the files it waited for.
         if self.file_operations.drop_ended_jobs()
@@ -179,27 +168,24 @@ impl crate::App {
         }
     }
 
-    /// Takes every answer that can tell of a failed write: the error that
-    /// `file_io::save_failed` told from any thread, the notices and failures that background
-    /// threads sent, and the turns saved. This is the one place they are taken, and
-    /// `guard_close` calls it, so each failure is seen before the window closes. It also takes
-    /// the warnings of edits made without their lock, which are shown but are not failures.
+    /// Every answer that can tell of a failed write. This is the one place they are taken, and
+    /// `guard_close` calls it, so each failure is seen before the window closes. It also takes the
+    /// warnings of edits made without their lock, which are no failures.
     pub(crate) fn take_saves(&mut self, ctx: &egui::Context) {
         // `save_failed` and `send_failed_write` printed theirs already.
         if let Some(error) = crate::files::file_io::take_save_error() {
             self.window.keep_failed_write(error);
         }
-        // An edit that went on without its lock was made, so its warning is not a failed write:
-        // a `--wait` answers done, and a close that waited for the edit goes on. It stays under
-        // every notice until a frame has drawn it, so that the notice of the same work ("Saved")
-        // or a failed write of the same frame does not hide it.
+        // The edit was made, so its warning is not a failed write: a `--wait` answers done, and a
+        // close that waited for the edit goes on. It stays under every notice until a frame has
+        // drawn it.
         for warning in crate::files::file_io::take_lock_warnings() {
             self.notice.keep_until_drawn(warning);
             ctx.request_repaint();
         }
         while let Ok(told) = self.notices.try_recv() {
-            // The texts and errors of a `Told::Several` are shown together, as one notice.
-            // Given one after the other, each took the place of the one before.
+            // The texts and errors of a `Told::Several` are shown together, as one notice, so none
+            // takes the place of the one before.
             let (mut texts, mut errors, mut each) = (Vec::new(), Vec::new(), vec![told]);
             while let Some(told) = each.pop() {
                 match told {
@@ -226,8 +212,7 @@ impl crate::App {
         }
     }
 
-    /// The window's focus: this Glimt becomes the one `--remote` talks to, and marks another
-    /// window made meanwhile are read.
+    /// This Glimt becomes the one `--remote` talks to.
     fn follow_focus(&mut self, ctx: &egui::Context) {
         let focus = ctx.input(|i| i.viewport().focused.unwrap_or(false));
         let gained = self.window.set_focused(focus);
@@ -242,7 +227,7 @@ impl crate::App {
         }
     }
 
-    /// A file or folder dropped on the window opens there, as File → Open would.
+    /// As File → Open would.
     fn open_dropped_file(&mut self, ctx: &egui::Context) {
         let dropped = ctx.input(|i| {
             let mut paths = i.raw.dropped_files.iter().map(|f| f.path().to_path_buf());
@@ -253,7 +238,7 @@ impl crate::App {
         }
     }
 
-    /// A Lightroom catalog read: the import dialog opens.
+    /// The import dialog opens.
     fn receive_lightroom(&mut self) {
         match self.lightroom_catalog_answer.take() {
             Took::Nothing => {}
@@ -270,14 +255,13 @@ impl crate::App {
                 self.finish_rename_many(ctx, job, result)
             }
             Took::Answer((None, ..)) | Took::Nothing => {}
-            // The thread broke, which `run_in_background` told as a failed write, because the
-            // names may be half done.
+            // The thread broke, which `run_in_background` told as a failed write, because the names
+            // may be half done.
             Took::Gone => {
                 if let Some(dropped) = self.send_waiting_sidecar_writes(ctx, None) {
                     self.tell_failed_write(dropped);
                 }
-                // A listing held while the rename ran may have been read in the middle of it,
-                // so the folder is read again, as the rename's report would have had it read.
+                // A listing held while the rename ran may have been read in the middle of it.
                 self.start_listing(ctx);
             }
         }
@@ -286,14 +270,13 @@ impl crate::App {
         }
     }
 
-    /// A background thread ended without its answer (it panicked on something): told, so the
-    /// user knows why `what` did not come, instead of a pointer or a dialog waiting for ever.
+    /// The thread panicked: told, so the user knows why `what` did not come.
     pub(crate) fn tell_background_stopped(&mut self, what: ShownText) {
         self.notice
             .give_error(tf!("{what} stopped unexpectedly", what));
     }
 
-    /// Busy pointer while the folder is read (also sorted anew), a share mounted, work done in
+    /// Shows the busy pointer: the folder is read (also sorted anew), a share mounted, work done in
     /// the background, or the shown image still decoded.
     pub(crate) fn working(&self) -> bool {
         let decoding = !self.list.files().is_empty()
@@ -302,8 +285,8 @@ impl crate::App {
         decoding || self.working_besides_image()
     }
 
-    /// `working` but for the shown image's decode, which a full-screen slideshow waits on at
-    /// every image not preloaded.
+    /// Without the shown image's decode, which a full-screen slideshow waits on at every image not
+    /// preloaded.
     pub(crate) fn working_besides_image(&self) -> bool {
         self.folder.is_listing()
             || self.folder.is_mounting()
@@ -311,12 +294,10 @@ impl crate::App {
     }
 }
 
-/// The thumbnail workers, one for each core of which CPU use lets `thumb_threads(workers)`
-/// take jobs: so scrolling the list never delays the shown image. They are a pool that replaces
-/// a worker stuck on a share that stopped answering (`spawn_worker_pool`). On a share each
-/// thumbnail waits first for the images `awaited`
-/// (`ReadsFirst::before_work_nobody_waits_for`), because a thumbnail reads its file whole, as
-/// much as the image awaited.
+/// One for each core, of which CPU use lets `thumb_threads(workers)` take jobs. They are a pool
+/// that replaces a worker stuck on a share that stopped answering (`spawn_worker_pool`). On a share
+/// each thumbnail waits first for the images `awaited`, because it reads its file whole, as much as
+/// the image awaited.
 #[allow(clippy::type_complexity)] // the two channels' types, each used once, read best whole
 pub(crate) fn spawn_thumbnailers(
     ctx: &egui::Context,
@@ -352,11 +333,10 @@ pub(crate) fn spawn_thumbnailers(
         |(path, listed, _): &(PathBuf, PathBuf, u64)| {
             Some((thumbnail_set_aside_by(path, listed)?, path.clone()))
         },
-        // A job goes by its file, as the decoders' do, because a listing (a tree's next part)
-        // moves the files while the jobs wait.
+        // A job goes by its file, because a listing (a tree's next part) moves the files while the
+        // jobs wait.
         move |(path, _, n): (PathBuf, PathBuf, u64)| {
-            // A thumbnail scrolled away is not made, also when it scrolled away while the
-            // thumbnail waited at the gate.
+            // Also when it scrolled away while the thumbnail waited at the gate.
             let is_wanted = || {
                 (lock_even_if_poisoned(&on_screen).iter()).any(|v| v.binary_search(&path).is_ok())
             };
@@ -382,15 +362,11 @@ pub(crate) fn spawn_thumbnailers(
     (thumb_jobs, thumbs_done)
 }
 
-/// Returns the folder a thumbnail of `path` is set aside by while a worker is stuck there
-/// (`spawn_worker_pool`): in a tree (Include Subfolders), `listed`, the folder opened, or the
-/// mount of a share mounted inside the tree that holds the file (`listing::mount_point`), and
-/// in a collection or several folders, listed under "/", the file's own folder. Returns `None`
-/// when the file's folder holds a link, which may lead elsewhere than the share that stopped
-/// answering. Before, a local file beside a link into a stalled share waited for that share,
-/// and a tree's local files waited for a stalled share mounted inside it (#264). Before, too, a
-/// tree was set aside by each subfolder, so thumbnails from more than `MOST_STUCK` subfolders
-/// of a stalled share gave up every worker (#154).
+/// The folder a thumbnail is set aside by while a worker is stuck there (`spawn_worker_pool`): in a
+/// tree `listed`, the folder opened, so that a stalled share gives up one worker and not one for
+/// each subfolder (#154), or the mount of a share mounted inside the tree (#264). In a collection
+/// or several folders, listed under "/", it is the file's own folder. `None` when that folder holds
+/// a link, which may lead elsewhere than the share that stopped answering.
 fn thumbnail_set_aside_by(path: &std::path::Path, listed: &std::path::Path) -> Option<PathBuf> {
     let folder = path.parent()?;
     if listing::holds_links(folder) {
@@ -410,8 +386,7 @@ fn thumbnail_set_aside_by(path: &std::path::Path, listed: &std::path::Path) -> O
 mod tests {
     use crate::support::test_support::{app_on, contract_folder};
 
-    /// The thumbnails of a folder of plain files are set aside by that folder, and those of a
-    /// folder that holds a link to a file are never set aside, as the listing found the link.
+    /// Those of a folder of plain files are set aside by that folder.
     #[test]
     fn thumbnails_beside_a_link_are_never_set_aside() {
         use crate::model::listing::{Types, list_folder};
@@ -436,10 +411,8 @@ mod tests {
         );
     }
 
-    /// The thumbnails of a tree (Include Subfolders) are set aside by the folder opened, so a
-    /// stalled share gives up one worker however many subfolders the thumbnails come from. Those
-    /// of a collection, listed under "/", go by their own folders. Before, each subfolder gave
-    /// up a worker of its own, until `MOST_STUCK` were stuck (#154).
+    /// Risk: each subfolder of a stalled share gives up a worker of its own, until `MOST_STUCK` are
+    /// stuck (#154).
     #[test]
     fn a_trees_thumbnails_are_set_aside_by_the_folder_opened() {
         use std::path::{Path, PathBuf};
@@ -457,10 +430,7 @@ mod tests {
         );
     }
 
-    /// In a tree with a share mounted inside it, the share's thumbnails are set aside by its
-    /// mount and the others by the folder opened, so a stalled share holds back only its own.
-    /// Before, the whole tree's thumbnails were set aside by the folder opened, and its local
-    /// files waited for the share (#264).
+    /// Risk: the tree's local files wait for a stalled share mounted inside it (#264).
     #[test]
     fn a_share_inside_a_tree_sets_aside_only_its_own_thumbnails() {
         use crate::files::new_names::test_mount;
@@ -474,11 +444,8 @@ mod tests {
         test_mount(&nas, None);
     }
 
-    /// A minimized window runs `logic` but no `ui`, and takes there every answer of the
-    /// background work, such as the bytes a delete freed, so their busy pointer goes. Before,
-    /// only `ui` took most of them, and the pointer stayed until the window was shown again.
-    /// `poll_background` takes no answer of its own beside `receive_answers`, so a new one is
-    /// taken in `logic` too.
+    /// A minimized window runs `logic` but no `ui`. Risk: the busy pointer stays until the window
+    /// is shown again.
     #[test]
     fn answers_that_need_no_frame_are_taken_without_one() {
         let dir = contract_folder();
@@ -499,13 +466,9 @@ mod tests {
         assert_eq!(answers_taken_in(&sources), Vec::<String>::new());
     }
 
-    /// The check above finds an answer taken by type, not by the name of the call: through a
-    /// part's method of any name that takes from a `Receiving`, from a `Receiver` with
-    /// `try_iter`, or from a slot behind a mutex, however deep, but not through a method that
-    /// takes nothing or a take that needs the frame. Before, a take was found by a few names on
-    /// `poll_background`'s own lines, so `self.x.answer()` or `.try_iter()` passed (#188). Those
-    /// names are still found there, as a take of a flag or a slot (`self.x.take_done()`), and a
-    /// function that `receive_answers` reaches is passed over only in its own file.
+    /// A take is found by type, however deep: from a `Receiving`, from a `Receiver` with
+    /// `try_iter`, or from a slot behind a mutex, but not a take that needs the frame. On
+    /// `poll_background`'s own lines it is found by name too, as a take of a flag or a slot (#188).
     #[test]
     fn finds_every_spelling_of_an_answer_taken() {
         let text = "pub(crate) struct Receiving {\n    x: u8,\n}\n\
@@ -546,14 +509,12 @@ mod tests {
         assert_eq!(answers_taken_in(&sources), found);
     }
 
-    /// Returns the calls of `App::poll_background` in `sources` that take an answer of
-    /// background work, however deep: a call that reaches a take of a `Receiving`, of a
-    /// standard `Receiver`, or a `take` whose receiver's type is not known (a slot behind a
-    /// mutex); and, on its own lines, a call whose
-    /// name says it takes (`.take_…(`, `.take()`, `.receive…(`, `.wait(`, `.next()`), as an
-    /// answer left in a flag or a static is taken so. The takes that need the frame are left
-    /// out: the clipboard's image, a listing started for a list gone old, the folders opened
-    /// together, and the failed writes shown last.
+    /// The calls of `App::poll_background` in `sources` that take an answer of background work: a
+    /// call that reaches a take of a `Receiving`, of a standard `Receiver`, or a `take` whose
+    /// receiver's type is not known (a slot behind a mutex); and, on its own lines, a call whose
+    /// name says it takes (`.take_…(`, `.take()`, `.receive…(`, `.wait(`, `.next()`). The takes
+    /// that need the frame are left out: the clipboard's image, a listing started for a list gone
+    /// old, the folders opened together, and the failed writes shown last.
     fn answers_taken_in(sources: &[(String, String)]) -> Vec<String> {
         const RECEIVERS_TAKES: [&str; 4] = [".recv(", "try_recv(", ".recv_timeout(", ".try_iter("];
         const TAKES_BY_NAME: [&str; 6] = [
@@ -569,8 +530,8 @@ mod tests {
             (owner == "Receiving" && ["take", "next", "wait", "wait_next"].contains(&name))
                 || RECEIVERS_TAKES.iter().any(|t| code.contains(t))
         };
-        // What `receive_answers` reaches takes its answers in `logic` too, so it is not
-        // followed into from another call.
+        // What `receive_answers` reaches takes its answers in `logic` too, so it is not followed
+        // into from another call.
         use crate::support::source_rules::{calls_reaching, code_lines, functions_reached_from};
         let mut in_receive_answers = functions_reached_from(sources, "App", "receive_answers");
         in_receive_answers.retain(|(_, owner, name)| {
@@ -609,11 +570,7 @@ mod tests {
         taken
     }
 
-    /// A failed write stays on screen when another notice comes in the same frame, and that
-    /// notice is shown above it, but not a notice of a frame before. Before, the failure was
-    /// given first, and the notice took its place at once. Later the notice was taken away for
-    /// the failure, so Add to Collection's "added" was never shown when the collection's write
-    /// failed (#301).
+    /// A notice of the same frame is shown above it (#301), but not a notice of a frame before.
     #[test]
     fn a_failed_write_is_not_hidden_by_a_later_notice() {
         let dir = contract_folder();
@@ -625,8 +582,8 @@ mod tests {
         let shown = format!("3 files moved\n{failed}");
         assert_eq!(app.notice.text(), Some(shown.as_str()));
         assert_eq!(app.notice.error_texts(), [failed]);
-        // A notice of a frame before, which was shown already, is taken away for the failure,
-        // which would otherwise read as part of it.
+        // A notice of a frame before, which was shown already, is taken away for the failure, which
+        // would otherwise read as part of it.
         app.notice.give("Saved a.png".into());
         app.poll_background(&ctx);
         app.tell_failed_write("Could not save the marks: test");
@@ -639,8 +596,7 @@ mod tests {
         );
     }
 
-    /// Two failed writes of one frame are two messages, each with its own heading. Before, they
-    /// were joined into one text, and the second was drawn as the first one's detail.
+    /// Risk: the second is drawn as the first one's detail.
     #[test]
     fn failed_writes_of_one_frame_are_messages_of_their_own() {
         let dir = contract_folder();
@@ -651,12 +607,8 @@ mod tests {
         assert_eq!(app.notice.messages().len(), 2);
     }
 
-    /// The warning of an edit without its lock stays under every notice of the frame that takes
-    /// it, the "Saved" of the same work, a failed write and a key's notice after them among
-    /// them, and under a notice soon after that frame is drawn. Before, it was given as a plain
-    /// notice, and the notice that came with it in the same frame took its place before it was
-    /// ever shown. Later it was kept for one drawn frame, and a notice some milliseconds after
-    /// hid it, as it did a failed write.
+    /// It stays under every notice of the frame that takes it, and under a notice soon after that
+    /// frame is drawn.
     #[test]
     fn a_lock_warning_is_not_hidden_by_a_notice_of_the_same_frame() {
         let dir = contract_folder();
@@ -681,8 +633,8 @@ mod tests {
         app.notice.give("A key's notice".into());
         let shown = app.notice.text().unwrap_or_default().to_owned();
         assert!(shown.contains("Could not lock"), "hidden later: {shown:?}");
-        // A frame drew them, and a notice soon after still shows them. Only one that comes
-        // when they have been on the screen long enough to read takes their place.
+        // A frame drew them, and a notice soon after still shows them. Only one that comes when
+        // they have been on the screen long enough to read takes their place.
         let drawn = std::time::Instant::now();
         app.notice.frame_drawn(drawn);
         app.notice.give("A notice soon after".into());

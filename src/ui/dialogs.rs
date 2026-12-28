@@ -23,41 +23,35 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
 /// How long the question to delete for good what the trash refused is on screen before Enter
-/// answers it. It opens by itself, when the folder has been read again, so an Enter pressed for
-/// something else at that moment must not delete files for good unseen.
+/// answers it. It opens by itself, so an Enter pressed for something else at that moment must not
+/// delete files for good unseen.
 const ENTER_IGNORED_FOR: f64 = 0.5;
 
-/// The system's folder of colour profiles, where the file dialog for a profile starts when the
-/// user has none of their own.
+/// Where the file dialog for a colour profile starts when the user has none of their own.
 const SYSTEM_PROFILES: &str = "/usr/share/color/icc";
 
-/// What zenity puts between the folders picked in Open Several Folders. A folder's name may hold
-/// a line break, but a full path as zenity prints it never holds "//", so this cannot be part of
-/// a path, and a name with a line break is not split.
+/// What zenity puts between the folders picked in Open Several Folders. A folder's name may hold a
+/// line break, but a full path as zenity prints it never holds "//".
 const FOLDERS_SEPARATOR: &[u8] = b"\n//\n";
 
-/// In a test, the folder that the file chooser answers with, or `None` for Cancel. A test never
-/// opens a real chooser.
+/// In a test, the folder that the file chooser answers with, or `None` for Cancel.
 #[cfg(test)]
 static CHOOSER_PICKS: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
 
-/// What a file dialog (zenity or kdialog) was opened for.
+/// What a file dialog was opened for.
 pub(crate) enum Pick {
     /// A file to show, in its folder.
     OpenFile,
-    /// A folder to show.
     OpenFolder,
-    /// Several folders to show as one list.
+    /// To show as one list.
     Folders,
     /// A folder with the images of every folder below it.
     Recursive,
-    /// Open a collection: the dialog starts in the collections folder.
     Collection,
     CopyTo(PickedFiles),
     MoveTo(PickedFiles),
-    /// Where to save the PDF of these images.
     SavePdf(PrintJob),
-    /// A folder for the sort manager.
+    /// For the sort manager.
     SortFolder,
     /// An ICC profile for the screen.
     ScreenProfile,
@@ -65,35 +59,32 @@ pub(crate) enum Pick {
     InputProfile,
     /// A Lightroom Classic catalog to import.
     Lightroom,
-    /// The folder to put a backup of Glimt's own files in.
+    /// A backup of Glimt's own files.
     BackUp,
-    /// Where to save frame (or page) number .1 of the file .0, as PNG, turned as the view
-    /// showed it (.2).
+    /// Frame (or page) number .1 of the file .0, as PNG, turned as the view showed it (.2).
     SaveFrame(PathBuf, usize, save::CopyAs),
-    /// Save As: where to save the copy .1 of the file .0, starting at the name .2.
+    /// The copy .1 of the file .0, starting at the name .2.
     SaveAs(PickedFiles, save::CopyAs, PathBuf),
-    /// The folder for every frame (or page) of the file .0, as PNG files turned as the view
-    /// showed it (.1).
+    /// Every frame (or page) of the file .0, as PNG files turned as the view showed it (.1).
     ExportFrames(PathBuf, save::CopyAs),
-    /// Copy for Sharing: the folder for the copies of these images, which keep the tags named,
-    /// and get a new name when theirs is taken if .2.
+    /// Copies of these images, which keep the tags named, and get a new name when theirs is taken
+    /// if .2.
     CopyForSharing(
         PickedFiles,
         std::collections::HashSet<String>,
         crate::features::copy_for_sharing::Naming,
     ),
-    /// Where to save this list of the files that a Rename Many cut short left not under the
-    /// names they were to get (`journal::names_left`). Only a name that opens as a plain list
-    /// is taken (`PickedListName`).
+    /// The files that a Rename Many cut short left not under the names they were to get
+    /// (`journal::names_left`). Only a name that opens as a plain list is taken (`PickedListName`).
     SaveNamesLeft(String),
-    /// Where to save these images, the list as it was shown, as a plain list. Only a name that
-    /// opens as a plain list is taken (`PickedListName`).
+    /// The list as it was shown. Only a name that opens as a plain list is taken
+    /// (`PickedListName`).
     SaveList(Vec<PathBuf>),
 }
 
 impl Pick {
-    /// Returns whether the dialog picks a folder, not a file. It follows from what the dialog is
-    /// for, so that no caller can open a dialog of files for a folder, or the reverse.
+    /// It follows from what the dialog is for, so that no caller can open a dialog of files for a
+    /// folder.
     fn wants_folder(&self) -> bool {
         match self {
             Pick::OpenFolder
@@ -119,41 +110,38 @@ impl Pick {
     }
 }
 
-/// What a file dialog answers: the path picked, or `None` when it was cancelled. A name to save
-/// at comes with the fingerprint of the file there when it was picked, or `None` when nothing
-/// was there, so that the save replaces only the file the user let it replace.
+/// The path picked, `None` when cancelled. A name to save at comes with the fingerprint of the file
+/// there when it was picked, so that the save replaces only the file the user let it replace.
 type PickedPath = (Option<PathBuf>, Option<FileFingerprint>);
 
 /// What the one-line text dialog is asking for.
 #[derive(Clone, Copy)]
 pub(crate) enum Prompt {
-    /// A new folder in the folder in `Dialogs::folder_target`.
+    /// In the folder in `Dialogs::folder_target`.
     NewFolder,
-    /// Rename the folder in `Dialogs::folder_target`.
+    /// The folder in `Dialogs::folder_target`.
     RenameFolder,
-    /// Rename the shown image.
+    /// The shown image.
     Rename,
-    /// Rename the selected files with a pattern: * = old name, # = number.
+    /// A pattern for the selected files: * = old name, # = number.
     RenameMany,
-    /// A new collection with the selected files.
+    /// With the selected files.
     NewCollection,
-    /// A new name for the collection file in `Dialogs::folder_target`.
+    /// The collection file in `Dialogs::folder_target`.
     RenameCollection,
-    /// Save the look shown as a theme file of this name.
+    /// The look shown, as a theme file of this name.
     SaveTheme,
-    /// This window's own title, a template as in Preferences.
+    /// A template as in Preferences.
     WindowTitle,
     /// This window's --name, which `--remote` reaches it by.
     WindowName,
 }
 
-/// The files a dialog asks about, by their names and identities in the list, where the list
-/// was, and how many selected files the search hid and the question leaves out.
-/// `App::ask_about_targets` makes it, and a dialog about files opens only with one. So no such
-/// dialog opens without the files its answer acts on. The answer finds them again in the list
-/// of the moment (`App::asked_targets`), but not under a name that another file has taken
-/// meanwhile. The files' fingerprints are taken while it is open (`picked`), so that the answer
-/// leaves alone a file that another has replaced meanwhile.
+/// The files a dialog asks about, by their names and identities in the list, where the list was,
+/// and how many selected files the search hid and the question leaves out. A dialog about files
+/// opens only with one, made by `App::ask_about_targets`. The answer finds them again in the list
+/// of the moment (`App::asked_targets`), and their fingerprints are taken while it is open
+/// (`picked`), so that it leaves alone a file that another has replaced meanwhile.
 pub(crate) struct Asked {
     opened_folder_hash: u64,
     files: Vec<FileId>,
@@ -164,9 +152,8 @@ pub(crate) struct Asked {
 }
 
 impl Asked {
-    /// The files `files` asked about while the list showed what `opened_folder_hash` stands
-    /// for, with `left_out`, the text that tells of the selected files the question leaves out.
-    /// `picked` are the same files by their paths.
+    /// `opened_folder_hash` stands for what the list showed, and `left_out` tells of the selected
+    /// files the question leaves out. `picked` are the same files by their paths.
     pub(crate) fn new(
         opened_folder_hash: u64,
         files: Vec<FileId>,
@@ -183,160 +170,131 @@ impl Asked {
     }
 }
 
-/// Save as Theme's answer when the theme was saved: its name and its file.
+/// Its name and its file.
 type SavedTheme = (String, PathBuf);
 
-/// What is done in the background with the renames of a Rename Many cut short
-/// (`work_on_cut_short`).
+/// What is done in the background with the renames of a Rename Many cut short.
 enum CutShortWork {
     /// The old names put back (true), or the renames finished.
     PutRight(bool),
     /// The names left as they are, and the plans removed.
     LeaveNames,
-    /// The list of the files not under the names they were to get (`journal::names_left`)
-    /// saved at the name picked.
+    /// The list of the files not under the names they were to get, saved at the name picked.
     SaveList(String, collections::PickedListName),
 }
 
-/// The small dialogs: a name asked for, a delete or a folder's trashing confirmed, and the file
-/// chooser.
 #[derive(Default)]
 pub(crate) struct Dialogs {
-    /// Open text dialog and the text typed so far.
+    /// With the text typed so far.
     prompt: Option<(Prompt, String)>,
-    /// The text the dialog opened with. An answer left as it was does nothing, because the
-    /// name shown is not always the name on disk: bytes that are not UTF-8 are shown as a
-    /// replacement character, and the answer is trimmed of the spaces a name may start or end
-    /// with.
+    /// An answer left as it was does nothing, because the name shown is not always the name on
+    /// disk: bytes that are not UTF-8 are shown as a replacement character, and the answer is
+    /// trimmed of the spaces a name may start or end with.
     opened_with: String,
-    /// The delete confirmation is open, for a move to the trash or a delete for good.
     confirm_delete: Option<Removal>,
-    /// The type of the network or cloud mount whose files the trash refused, when the delete
-    /// for good asked about is instead of a move to the trash.
+    /// The type of the network or cloud mount whose files the trash refused, when the question is
+    /// to delete them for good instead.
     trash_refused: Option<ShownText>,
-    /// When the delete dialog was first drawn, in egui's input time.
+    /// In egui's input time.
     delete_dialog_opened_at: Option<f64>,
-    /// What a folder or collection dialog acts on, kept from when it asked: the folder to rename
-    /// or, with `is_confirming_folder_trash`, to trash, the folder New Folder makes its folder
-    /// in, or the collection file to rename. A script that opens another folder or collection
-    /// while the dialog is open does not change it.
+    /// The folder or collection file that a dialog acts on, kept from when it asked. A script that
+    /// opens another one while the dialog is open does not change it.
     folder_target: Option<PathBuf>,
-    /// The folder to rename or to trash, with its device and inode taken while the dialog is
-    /// open, so that the answer leaves alone another folder put at its path meanwhile.
+    /// The folder to rename or to trash, with its device and inode taken while the dialog is open,
+    /// so that the answer leaves alone another folder put at its path meanwhile.
     picked_folder: Option<PickedFiles>,
     is_confirming_folder_trash: bool,
-    /// The collection file whose move to the trash is being confirmed. It is kept from when
-    /// Move Collection to Trash asked, with its fingerprint, so the answer acts on that
-    /// collection and leaves alone another file put at its name meanwhile.
+    /// The collection file whose move to the trash is being confirmed, with its fingerprint from
+    /// when it was asked, so the answer leaves alone another file put at its name meanwhile.
     confirm_collection: Option<PickedFiles>,
-    /// The Check Sidecars window, while open.
     check_sidecars: Option<crate::features::check_sidecars::CheckSidecars>,
-    /// The new sidecars of the folder opened last, which no dialog shows.
+    /// Of the folder opened last. No dialog shows them.
     new_sidecars: crate::features::new_sidecars::NewSidecars,
-    /// Answer from an open file dialog (zenity or kdialog).
     file_dialog: Option<Pick>,
-    /// The path picked, and the fingerprints of the files a Move To or Copy To picked. The busy
-    /// pointer stays until the answer is handled.
+    /// The busy pointer stays until the answer is handled.
     picked_path: Receiving<(PickedPath, Working)>,
-    /// Save as Theme's answer while its file is written.
+    /// While the theme's file is written.
     saved_theme: Receiving<(SavedTheme, Working)>,
-    /// The files a dialog asks about, by their names in the list, where the list was
-    /// (`ask_about_targets`), and how many selected files the search hid and the question
-    /// leaves out. The dialog names them, and its answer acts on them, wherever a refresh put
-    /// them. What it leaves out is kept as said when it asked, so that a selection changed
+    /// What the question leaves out is kept as said when it asked, so that a selection changed
     /// while it is open does not change it.
     asked: Option<Asked>,
-    /// The type of the FAT or exFAT file system that Rename Many renames on, looked up once as
-    /// the dialog opens, so that its preview can warn without reading the mount table in every
-    /// frame. It is `None` on any other file system, and until the look-up has answered.
+    /// The FAT or exFAT file system that Rename Many renames on, looked up once as the dialog
+    /// opens, so that its preview can warn. `None` on any other file system, and until the look-up
+    /// has answered.
     fat_file_system_type: Option<String>,
-    /// The look-up of `fat_file_system_type`, in the background, because the mount table is
-    /// read for it and the files' folder is looked at.
+    /// In the background, because the mount table is read for it.
     fat_file_system_answer: Receiving<Option<String>>,
-    /// File → Copy for Sharing's dialog, while it is open.
     copy_for_sharing: Option<SharingDialog>,
-    /// The files that Open With Default App asks about before it opens them, or none while it
-    /// does not ask.
+    /// What Open With Default App asks about, none while it does not ask.
     files_to_open: Vec<PathBuf>,
 }
 
 impl Dialogs {
-    /// The Check Sidecars window, for its own module, the action that opens it and what closes it.
     pub(crate) fn check_sidecars(
         &mut self,
     ) -> &mut Option<crate::features::check_sidecars::CheckSidecars> {
         &mut self.check_sidecars
     }
 
-    /// The new sidecars of the folder opened last, for their own module.
     pub(crate) fn new_sidecars(&mut self) -> &mut crate::features::new_sidecars::NewSidecars {
         &mut self.new_sidecars
     }
 
-    /// `new_sidecars`, for a test that only looks.
+    /// For a test that only looks.
     #[cfg(test)]
     pub(crate) fn new_sidecars_seen(&self) -> &crate::features::new_sidecars::NewSidecars {
         &self.new_sidecars
     }
 
-    /// Takes the type of the file system that Rename Many renames on, once its look-up in the
-    /// background has answered.
     fn receive_fat_file_system_type(&mut self) {
         if let Took::Answer(kind) = self.fat_file_system_answer.take() {
             self.fat_file_system_type = kind;
         }
     }
 
-    /// Opens the text dialog `prompt`, with `text` typed in already. A dialog about files
-    /// opens through `ask_about` instead, which takes the files it asks about.
+    /// A dialog about files opens through `ask_about` instead.
     fn ask(&mut self, prompt: Prompt, text: String) {
         self.opened_with.clone_from(&text);
         self.prompt = Some((prompt, text));
     }
 
-    /// Whether `text`, as typed, is what the dialog `prompt` opened with. Rename Many's is
-    /// a pattern to apply, not a name already there, so it is never unchanged.
+    /// What the dialog opened with. Rename Many's is a pattern to apply, so it is never unchanged.
     fn is_unchanged(&self, prompt: Prompt, text: &str) -> bool {
         !matches!(prompt, Prompt::RenameMany) && text == self.opened_with
     }
 
-    /// Opens the text dialog `prompt` about the files `asked`, with `text` typed in already.
     pub(crate) fn ask_about(&mut self, asked: Asked, prompt: Prompt, text: String) {
         self.asked = Some(asked);
         self.ask(prompt, text);
     }
 
-    /// Asks for the name of the theme to save the look shown as.
     pub(crate) fn ask_theme_name(&mut self) {
         self.ask(Prompt::SaveTheme, String::new());
     }
 
-    /// Asks for this window's own title, with `title` typed in already.
     pub(crate) fn ask_window_title(&mut self, title: String) {
         self.ask(Prompt::WindowTitle, title);
     }
 
-    /// Asks for this window's --name, with `name` typed in already.
     pub(crate) fn ask_window_name(&mut self, name: String) {
         self.ask(Prompt::WindowName, name);
     }
 
-    /// Opens the Copy for Sharing dialog `dialog`, or keeps it open after a frame drew it.
+    /// Also keeps it open after a frame drew it.
     pub(crate) fn show_sharing(&mut self, dialog: SharingDialog) {
         self.copy_for_sharing = Some(dialog);
     }
 
-    /// The Copy for Sharing dialog, taken to be drawn, or `None` when it is not open.
+    /// Taken to be drawn.
     pub(crate) fn take_sharing(&mut self) -> Option<SharingDialog> {
         self.copy_for_sharing.take()
     }
 
-    /// Asks whether to open `files`, each in its default application.
+    /// Each in its default application.
     pub(crate) fn ask_open_files(&mut self, files: Vec<PathBuf>) {
         self.files_to_open = files;
     }
 
-    /// Asks whether to delete the files `asked`, to the trash or for good as `removal` says.
     pub(crate) fn confirm_delete(&mut self, asked: Asked, removal: Removal) {
         self.asked = Some(asked);
         self.confirm_delete = Some(removal);
@@ -344,15 +302,14 @@ impl Dialogs {
         self.delete_dialog_opened_at = None;
     }
 
-    /// Has the question just asked also say `none_left`: of how many groups no file is left.
+    /// The question just asked also says of how many groups no file is left.
     pub(crate) fn tell_none_left(&mut self, none_left: Option<ShownText>) {
         if let Some(asked) = &mut self.asked {
             asked.none_left = none_left;
         }
     }
 
-    /// Asks whether to delete the files `asked` for good, because the trash refused them on a
-    /// network or cloud mount of type `kind`.
+    /// The trash refused them on a network or cloud mount of type `kind`.
     pub(crate) fn confirm_delete_instead(&mut self, asked: Asked, kind: ShownText) {
         self.asked = Some(asked);
         self.confirm_delete = Some(Removal::ForGood);
@@ -360,30 +317,25 @@ impl Dialogs {
         self.delete_dialog_opened_at = None;
     }
 
-    /// Whether Rename or a delete is asking about the files on screen.
     pub(crate) fn asks_about_files(&self) -> bool {
         self.prompt.is_some() || self.confirm_delete.is_some()
     }
 
-    /// Returns how many selected files the search hid and the question leaves out, as said when
-    /// it was asked, or `None` when it leaves none out.
+    /// As said when it was asked.
     pub(crate) fn asked_left_out(&self) -> Option<&ShownText> {
         self.asked.as_ref()?.left_out.as_ref()
     }
 
-    /// Returns the files asked about, which the dialog names while it is open.
     pub(crate) fn asked_files(&self) -> &[FileId] {
         self.asked.as_ref().map_or(&[], |asked| &asked.files)
     }
 
-    /// The files asked about, taken for the answer to act on: where the list was, the files by
-    /// their names and identities, and the files picked. Returns `None` when no dialog asked
-    /// about files.
+    /// For the answer to act on: where the list was, the files by their names and identities, and
+    /// the files picked.
     pub(crate) fn take_asked(&mut self) -> Option<(u64, Vec<FileId>, PickedFiles)> {
         (self.asked.take()).map(|a| (a.opened_folder_hash, a.files, a.picked))
     }
 
-    /// Asks for a new name for the folder `dir`.
     pub(crate) fn ask_rename_folder(&mut self, dir: &Path) {
         let name = dir.file_name().unwrap_or_default().to_string_lossy();
         self.ask(Prompt::RenameFolder, name.into_owned());
@@ -391,13 +343,12 @@ impl Dialogs {
         self.picked_folder = Some(PickedFiles::new(vec![dir.to_path_buf()]));
     }
 
-    /// Asks for the name of a new folder in the folder `dir`.
     pub(crate) fn ask_new_folder(&mut self, dir: &Path) {
         self.ask(Prompt::NewFolder, String::new());
         self.folder_target = Some(dir.to_path_buf());
     }
 
-    /// Asks for a new name for the collection `file`, which is taken with its fingerprint.
+    /// Taken with its fingerprint.
     pub(crate) fn ask_rename_collection(&mut self, file: &Path) {
         let name = file.file_stem().unwrap_or_default().to_string_lossy();
         self.ask(Prompt::RenameCollection, name.into_owned());
@@ -405,32 +356,28 @@ impl Dialogs {
         self.picked_folder = Some(PickedFiles::new(vec![file.to_path_buf()]));
     }
 
-    /// Asks whether to move the collection `file` to the trash.
     pub(crate) fn ask_trash_collection(&mut self, file: &Path) {
         self.confirm_collection = Some(PickedFiles::new(vec![file.to_path_buf()]));
     }
 
-    /// Asks whether to move the folder `dir` to the trash.
     pub(crate) fn ask_trash_folder(&mut self, dir: &Path) {
         self.folder_target = Some(dir.to_path_buf());
         self.picked_folder = Some(PickedFiles::new(vec![dir.to_path_buf()]));
         self.is_confirming_folder_trash = true;
     }
 
-    /// The folder the answer acts on, taken.
     pub(crate) fn take_folder(&mut self) -> Option<PathBuf> {
         self.folder_target.take()
     }
 
-    /// The folder that the answer to rename or trash it acts on, taken with its device and inode
-    /// at the question, or the collection that Rename Collection asked about, with its
-    /// fingerprint. Returns `None` when no such question was asked.
+    /// With its device and inode, or a collection's fingerprint, at the question. `None` when no
+    /// such question was asked.
     pub(crate) fn take_picked_folder(&mut self) -> Option<PickedFiles> {
         self.folder_target = None;
         self.picked_folder.take()
     }
 
-    /// In a test, waits until the folder asked about has its device and inode taken.
+    /// Until its device and inode are taken, in a test.
     #[cfg(test)]
     pub(crate) fn wait_until_folder_taken(&mut self) {
         if let Some(picked) = &mut self.picked_folder {
@@ -438,7 +385,7 @@ impl Dialogs {
         }
     }
 
-    /// The folder an answer acts on, without a dialog, for a test of the answer alone.
+    /// Without a dialog, for a test of the answer alone.
     #[cfg(test)]
     pub(crate) fn act_on_folder(&mut self, dir: PathBuf) {
         self.picked_folder = Some(PickedFiles::new(vec![dir.clone()]));
@@ -447,8 +394,8 @@ impl Dialogs {
 }
 
 impl crate::App {
-    /// Asks for Rename Many's pattern for the files `asked`. The file system of the first
-    /// file's folder is looked up once, in the background, for the preview of its new name.
+    /// The file system of the first file's folder is looked up in the background, for the preview
+    /// of its new name.
     pub(crate) fn ask_rename_many(&mut self, asked: Asked) {
         let first = (asked.files.first()).map(|f| self.folder.dir().join(f.name()));
         let folder = first
@@ -467,11 +414,11 @@ impl crate::App {
             .ask_about(asked, Prompt::RenameMany, "*_###".into());
     }
 
-    /// Run zenity's (or kdialog's) file dialog in its own thread so the window does not freeze.
+    /// In a thread of its own, so the window does not freeze.
     pub(crate) fn pick(&mut self, ctx: &egui::Context, purpose: Pick) {
         use std::os::unix::ffi::OsStringExt;
-        // One at a time: only one answer is waited for, and a second dialog's would replace the
-        // first's, whose copy or move would then never happen.
+        // One at a time: a second dialog's answer would replace the first's, whose copy or move
+        // would then never happen.
         if self.dialogs.file_dialog.is_some() {
             self.notice.give_error(tr("A file dialog is open already"));
             return;
@@ -514,8 +461,8 @@ impl crate::App {
         let is_profile = matches!(purpose, Pick::ScreenProfile | Pick::InputProfile);
         threads::spawn(Busy::ShownBy(ShownBy::TheChoosersAnswer), move || {
             if make_start_first {
-                // Not told: the chooser starts in another folder then, and a collection saved
-                // into this one tells its own failure.
+                // Not told: the chooser starts in another folder then, and a collection saved into
+                // this one tells its own failure.
                 drop(std::fs::create_dir_all(&start));
             }
             let start = match is_profile && !crate::files::file_io::is_surely_dir(&start) {
@@ -523,10 +470,9 @@ impl crate::App {
                 false => start,
             };
             let output = run_chooser(&title, &start, (save, folder, several));
-            // From the chooser's answer until the window has taken it, the work counts: the
-            // look at a name picked to save at, and then the answer, which carries this
-            // pointer on. Before, the look's own pointer went one statement before the
-            // answer made one, and `--remote … --wait` could answer in between.
+            // From the chooser's answer until the window has taken it, the work counts, so that
+            // `--remote … --wait` does not answer in between: the look at the name picked, and then
+            // the answer, which carries this pointer on.
             let pointer = tx.pointer();
             let picked = match output {
                 Err(e) => {
@@ -541,9 +487,8 @@ impl crate::App {
                     Some(PathBuf::from(std::ffi::OsString::from_vec(o.stdout)))
                 }
             };
-            // What is at a name to save at, which the chooser asked to replace. The save
-            // replaces only that file, or, when nothing was there, never a file that came
-            // since.
+            // The save replaces only the file the chooser asked to replace, or, when nothing was
+            // there, never a file that came since.
             let at_pick = match &picked {
                 Some(path) if save => fingerprint(path),
                 _ => None,
@@ -555,12 +500,10 @@ impl crate::App {
         self.dialogs.picked_path = Receiving::of(rx);
     }
 
-    /// Returns where the file dialog for `purpose` starts: the folder shown, or for a file to
-    /// save, its name beside the image it is made from.
+    /// The folder shown, or for a file to save, its name beside the image it is made from.
     fn dialog_start(&self, purpose: &Pick) -> PathBuf {
         match purpose {
-            // A name for the file to save: the first image's as a PDF, beside it. In a
-            // collection, several folders or with subfolders the folder shown is not the
+            // In a collection, several folders or with subfolders the folder shown is not the
             // image's.
             Pick::SavePdf(job) => (job.paths.first()).map_or_else(
                 || self.folder.dir().join("print.pdf"),
@@ -574,8 +517,8 @@ impl crate::App {
             Pick::SaveAs(_, _, start) => start.clone(),
             Pick::SaveNamesLeft(_) => self.folder.dir().join("rename-many-left.txt"),
             Pick::SaveList(_) => self.folder.dir().join("list.txt"),
-            // Made first in the dialog's thread (`pick`): the file dialog cannot start in a
-            // folder that is not there.
+            // Made first in the dialog's thread (`pick`): the file dialog cannot start in a folder
+            // that is not there.
             Pick::Collection => (collections::collections_dir())
                 .unwrap_or_default()
                 .join(""),
@@ -590,10 +533,9 @@ impl crate::App {
         }
     }
 
-    /// Saves the look shown as the theme `text` in the user's themes folder, in the thread of
-    /// Glimt's own files, as a home on a share that stopped answering would hold the window. A
-    /// close waits for it there, and a failure is told as a failed write (`save_failed`), so a
-    /// close does not hide it. The theme saved is taken by `receive_saved_theme`.
+    /// In the thread of Glimt's own files, as a home on a share that stopped answering would hold
+    /// the window. A close waits for it there, and a failure is told as a failed write.
+    /// `receive_saved_theme` takes the theme saved.
     fn save_theme(&mut self, ctx: &egui::Context, text: &str) {
         // Never in the place of a built-in theme, which a file of its name would hide for good.
         let file = match theme::own_themes_dir() {
@@ -619,8 +561,7 @@ impl crate::App {
         crate::files::file_io::write_later(move || {
             // Not told: without the folder the theme's write below fails, and is told.
             drop(std::fs::create_dir_all(file.parent().unwrap_or(&file)));
-            // Whole or not at all: a full disk left half a theme, whose name was then taken. And
-            // never over a theme there, hand-edited perhaps.
+            // Whole or not at all, and never over a theme there, hand-edited perhaps.
             match crate::files::file_io::create_file(&file, bytes) {
                 Ok(()) => drop(tx.send((text, file))),
                 Err(e) => save_failed(tf!(
@@ -642,11 +583,10 @@ impl crate::App {
         self.dialogs.saved_theme = Receiving::of(rx);
     }
 
-    /// Takes the answer of Save as Theme. The theme saved is the one in use from then on, and
-    /// the theme files are read again for it.
+    /// The theme saved is the one in use from then on.
     pub(crate) fn receive_saved_theme(&mut self, ctx: &egui::Context) {
-        // The busy pointer stays until the answer is handled.
-        // Only a theme saved is answered. A failure, also a panic, was told by the writer.
+        // The busy pointer stays until the answer is handled. A failure, also a panic, was told by
+        // the writer.
         let Took::Answer(((text, file), _pointer)) = self.dialogs.saved_theme.take() else {
             return;
         };
@@ -659,12 +599,11 @@ impl crate::App {
         ));
     }
 
-    /// The file dialog's answer, for what it was opened for.
     pub(crate) fn receive_picked(&mut self, ctx: &egui::Context) {
         // The busy pointer stays until the answer is handled.
         let ((picked, at_pick), _pointer) = match self.dialogs.picked_path.take() {
             Took::Answer(answer) => answer,
-            // A dialog whose thread ended without an answer is over too: the next may open.
+            // The thread ended without an answer: the next dialog may open.
             Took::Gone => return self.dialogs.file_dialog = None,
             Took::Nothing => return,
         };
@@ -732,7 +671,7 @@ impl crate::App {
         }
     }
 
-    /// A share mounted, or why not: its folder opens, or the error or a login is asked for.
+    /// Opens its folder, or tells the error, or asks for a login.
     pub(crate) fn receive_mount(&mut self, ctx: &egui::Context) {
         let done = match self.folder.take_mounted() {
             Took::Nothing => return,
@@ -740,12 +679,12 @@ impl crate::App {
             Took::Answer(done) => done,
         };
         {
-            // "Connecting to …" goes: the folder, the error or the login takes its place.
+            // "Connecting to …" goes.
             self.notice.clear();
             match done {
                 (Ok(path), _) => self.visit(ctx, path),
                 (Err(Some(e)), _) => self.notice.give_error(e),
-                // Ask for the login; the user name defaults to this one, as gio's does.
+                // The user name defaults to this one, as gio's does.
                 (Err(None), login) => {
                     let user = std::env::var("USER").unwrap_or_default();
                     self.folder.ask_login(Login {
@@ -758,8 +697,6 @@ impl crate::App {
         }
     }
 
-    /// Asks for a name: a new folder, a new name for a folder or file, Rename Many's pattern, a new
-    /// collection, a theme to save.
     pub(crate) fn prompt_dialog(&mut self, ctx: &egui::Context) {
         if let Some((prompt, mut text)) = self.dialogs.prompt.take() {
             let title = match prompt {
@@ -826,11 +763,9 @@ impl crate::App {
         }
     }
 
-    /// Renames the collection Rename Collection asked about to `text`. It is done in the writer
-    /// thread for the user's folders, after this window's edits of the collection, because the
-    /// rename waits for the collection's lock, and a share that stopped answering would hold
-    /// the window. A collection that another file has taken the name of since the question
-    /// keeps its name. `collection_renamed` makes the window follow it.
+    /// In the writer thread for the user's folders, after this window's edits of the collection,
+    /// because the rename waits for the collection's lock. A collection that another file has taken
+    /// the name of since the question keeps its name.
     fn rename_collection(&mut self, ctx: &egui::Context, text: &str) {
         let Some(picked) = self.dialogs.take_picked_folder() else {
             return;
@@ -855,8 +790,7 @@ impl crate::App {
         });
     }
 
-    /// Makes the window follow the collection `old`, which was renamed to `new`, when it still
-    /// shows that collection.
+    /// When the window still shows that collection.
     pub(crate) fn collection_renamed(&mut self, ctx: &egui::Context, old: &Path, new: PathBuf) {
         if self.folder.collection() == Some(old) {
             self.folder.collection_renamed(new);
@@ -865,21 +799,18 @@ impl crate::App {
         }
     }
 
-    /// The text dialog was answered with `text` as typed. An answer left as the dialog opened
-    /// with does nothing, as Cancel: a file's name with bytes that are not UTF-8, or with a
-    /// space at its end, was otherwise renamed to the name shown, trimmed.
+    /// An answer left as the dialog opened with does nothing, as Cancel (`Dialogs::opened_with`).
     pub(crate) fn take_prompt_answer(&mut self, ctx: &egui::Context, prompt: Prompt, text: &str) {
         if !self.dialogs.is_unchanged(prompt, text) {
             self.act_on_prompt_answer(ctx, prompt, text.trim());
         }
     }
 
-    /// Window → Set Window Name… was answered with `name`. The notice says why when the name is
-    /// not taken.
+    /// The notice says why when the name is not taken.
     fn name_window(&mut self, ctx: &egui::Context, name: &str) {
-        // The name typed is told in the user's language. The other reasons come from the
-        // system, rarely, and are the English ones that `--remote name` prints too.
-        // Whether it fits the socket's path is looked up with the rest in the background.
+        // Told in the user's language. The other reasons come from the system, rarely, and are the
+        // English ones that `--remote name` prints too. Whether it fits the socket's path is looked
+        // up in the background.
         if !name.is_empty() && !crate::features::remote::valid_name(name) {
             let why = tr(
                 "Could not name this window: a name holds letters, digits, - and _, \
@@ -891,7 +822,7 @@ impl crate::App {
         self.set_window_name(ctx, name, asked_by);
     }
 
-    /// The text dialog was answered with `text`, trimmed.
+    /// `text` is trimmed.
     pub(crate) fn act_on_prompt_answer(&mut self, ctx: &egui::Context, prompt: Prompt, text: &str) {
         if let Prompt::WindowTitle = prompt {
             return self.set_window_title(ctx, text);
@@ -900,7 +831,7 @@ impl crate::App {
             return self.name_window(ctx, text);
         }
         if let Prompt::NewCollection = prompt {
-            // The images it asked about, wherever a refresh put them, not the selection now.
+            // The images it asked about, not the selection now.
             let Some((found, _)) = self.asked_targets() else {
                 return;
             };
@@ -923,7 +854,6 @@ impl crate::App {
         if let Prompt::RenameFolder = prompt {
             return self.rename_folder(ctx, text);
         }
-        // The files asked about, with their fingerprints taken while the dialog was open.
         let (mut picked, mut selected) = (None, None);
         if matches!(prompt, Prompt::Rename | Prompt::RenameMany) {
             let Some((found, asked)) = self.asked_targets() else {
@@ -960,12 +890,12 @@ impl crate::App {
             _ => self.folder.dir().join(text),
         };
         match prompt {
-            // In the background, as a share that stopped answering would hold the window until
-            // create_dir returns; `folder_made` reads the folder again.
+            // In the background, as a share that stopped answering would hold the window.
+            // `folder_made` reads the folder again.
             Prompt::NewFolder => {
                 // A folder made at the old name of a Rename Folder cut short would make a later
-                // start take the renamed folder for still there, and the marks kept under that
-                // name would then not follow its files.
+                // start take the renamed folder for still there, and its marks would not follow its
+                // files.
                 if !self.are_free_of_jobs_cut_short(std::slice::from_ref(&target)) {
                     return;
                 }
@@ -995,8 +925,8 @@ impl crate::App {
             | Prompt::RenameFolder
             | Prompt::WindowTitle
             | Prompt::WindowName => {}
-            // As Rename Many: in its thread, never over a file or another file's sidecar
-            // there; `renamed` puts the list right.
+            // As Rename Many: in its thread, never over a file or another file's sidecar there;
+            // `renamed` puts the list right.
             Prompt::Rename => {
                 if let Some(picked) = picked {
                     let file = self.listed_file(self.list.shown());
@@ -1006,10 +936,10 @@ impl crate::App {
         }
     }
 
-    /// Renames cut short by a crash or a power cut: put the old names back, or finish them, in
-    /// the background; Later asks again at the next start. When a repair was refused (another
-    /// program changed a photo), it also offers to save or copy the list of the files not under
-    /// the names they were to get, and then to leave the names as they are.
+    /// Renames cut short by a crash or a power cut: put the old names back, or finish them, or ask
+    /// again at the next start. When a repair was refused (another program changed a photo), it
+    /// also offers to save or copy the list of the files not under the names they were to get, and
+    /// then to leave the names as they are.
     pub(crate) fn cut_short_dialog(&mut self, ctx: &egui::Context) {
         let cut_short = self.file_operations.cut_short();
         if cut_short.is_empty() {
@@ -1087,9 +1017,8 @@ impl crate::App {
         }
     }
 
-    /// Does `work` with the renames cut short in the background, with every name they touch
-    /// held back from other work. Nothing starts while other work holds one of those names, and
-    /// the plans are then asked about again.
+    /// With every name the renames touch held back from other work. Nothing starts while other work
+    /// holds one of those names, and the plans are then asked about again.
     fn work_on_cut_short(&mut self, ctx: &egui::Context, work: CutShortWork) {
         // Asked before the plans are taken: one held back is asked about again.
         let held_back_files: Vec<PathBuf> = (self.file_operations.cut_short().iter())
@@ -1098,8 +1027,8 @@ impl crate::App {
         if !self.are_free_to_change(&held_back_files) {
             return;
         }
-        // Taken before the plans are, which lets go of it: a plan that is asked about again gets
-        // it back.
+        // Taken before the plans are, which lets go of it: a plan that is asked about again gets it
+        // back.
         let list = (self.file_operations.names_left())
             .map_or_else(String::new, |(list, _)| list.to_owned());
         let plans = match work {
@@ -1131,7 +1060,6 @@ impl crate::App {
         });
     }
 
-    /// The user name, domain and password for a network folder that asks for them.
     pub(crate) fn login_dialog(&mut self, ctx: &egui::Context) {
         if let Some(mut login) = self.folder.take_login() {
             let mut connect = false;
@@ -1140,8 +1068,8 @@ impl crate::App {
                 crate::ui::menus::framed_buttons(ui);
                 ui.show_label(tf!("Log in to {uri}", uri = escaped_name(&login.uri)));
                 egui::Grid::new("login fields").show(ui, |ui| {
-                    // Sized outright: in the grid of a modal, desired_width left them a few
-                    // letters wide.
+                    // Sized outright: in the grid of a modal, desired_width left them a few letters
+                    // wide.
                     let size = egui::vec2(220.0, ui.spacing().interact_size.y);
                     let field = |text| egui::TextEdit::singleline(text);
                     ui.show_label(tr("User:"));
@@ -1175,9 +1103,8 @@ impl crate::App {
         }
     }
 
-    /// Returns what the delete dialog names: the one file it asks about, or how many. These are
-    /// the files asked about, not the selection now, which a refresh or a script may have
-    /// changed while the dialog was open.
+    /// The one file it asks about, or how many: not the selection now, which may have changed while
+    /// the dialog was open.
     fn delete_dialog_subject(&self) -> ShownText {
         match self.dialogs.asked_files() {
             [file] => tf!("\"{name}\"", name = self.name_shown(file.name())),
@@ -1185,7 +1112,6 @@ impl crate::App {
         }
     }
 
-    /// Asks before files go to the trash or are deleted for good.
     pub(crate) fn confirm_delete_dialog(&mut self, ctx: &egui::Context) {
         if let Some(removal) = self.dialogs.confirm_delete {
             let what = self.delete_dialog_subject();
@@ -1245,7 +1171,6 @@ impl crate::App {
         }
     }
 
-    /// Asks before a folder goes to the trash.
     pub(crate) fn confirm_folder_dialog(&mut self, ctx: &egui::Context) {
         if self.dialogs.is_confirming_folder_trash {
             let target = self.dialogs.folder_target.as_deref();
@@ -1282,7 +1207,7 @@ impl crate::App {
         }
     }
 
-    /// Asks before a collection's file goes to the trash, as before a folder. Its images stay.
+    /// The collection's images stay.
     pub(crate) fn confirm_collection_dialog(&mut self, ctx: &egui::Context) {
         let picked = self.dialogs.confirm_collection.as_ref();
         let Some(file) = picked.and_then(|p| p.paths().first()).cloned() else {
@@ -1317,8 +1242,8 @@ impl crate::App {
         }
     }
 
-    /// Asks before Open With Default App opens more files than it opens without asking, as
-    /// Nautilus asks, because each file starts a program of its own.
+    /// Asks before Open With Default App opens many files, because each starts a program of its
+    /// own.
     pub(crate) fn confirm_open_dialog(&mut self, ctx: &egui::Context) {
         let n = self.dialogs.files_to_open.len();
         if n == 0 {
@@ -1348,14 +1273,13 @@ impl crate::App {
         }
     }
 
-    /// Returns whether Preferences or a modal dialog is open. The keys then go there, not to
-    /// the shortcuts.
+    /// Preferences or a modal dialog. The keys then go there, not to the shortcuts.
     pub(crate) fn dialog_open(&self) -> bool {
         self.preferences.is_open() || self.modal_open()
     }
 
-    /// Returns whether a modal dialog is open, which takes Esc before anything under it. This
-    /// is the one list of them, and Preferences leaves Esc to it.
+    /// It takes Esc before anything under it. This is the one list of them, and Preferences leaves
+    /// Esc to it.
     pub(crate) fn modal_open(&self) -> bool {
         self.dialogs.confirm_delete.is_some()
             || self.dialogs.confirm_collection.is_some()
@@ -1370,15 +1294,10 @@ impl crate::App {
             || !self.file_operations.cut_short().is_empty()
     }
 
-    /// Returns whether `key`, Enter or Esc, gives the default answer of what is open, and takes
-    /// the key when it does. Only a new press answers, not the repeat of a key held down. It
-    /// answers only while no widget has the keyboard focus, nor had it as the last frame ended,
-    /// and only without Ctrl or Alt, which leave the key to the user's own shortcuts.
-    /// A button with the focus then answers with its own click, as egui clicks it on Enter. A
-    /// text field keeps its keys too: egui takes its focus away at the start of the frame Esc
-    /// is pressed in, so only the last frame's focus shows that Esc was meant for the field.
-    /// The image area's focus does not count, because it holds the focus for a screen reader.
-    /// Every dialog and window reads its Enter or Esc here, never from the input as a whole
+    /// Whether `key`, Enter or Esc, gives the default answer of what is open. The key is taken when
+    /// it does. Only a new press without Ctrl or Alt answers, and only while no widget has the
+    /// keyboard focus (`focus_held`), as a focused button answers Enter with its own click. Every
+    /// dialog and window reads its Enter or Esc here
     /// (`source_rules::keys_answer_through_one_place`).
     pub(crate) fn answers(&self, ctx: &egui::Context, key: egui::Key) -> bool {
         if self.focus_held(ctx, |_| true) {
@@ -1394,17 +1313,14 @@ impl crate::App {
         })
     }
 
-    /// Returns whether a widget has the keyboard focus, so that the keys of this frame are its
-    /// own. An open menu or drop-down list has the Esc that closes it, whatever has the focus.
-    /// egui takes a text field's focus away at the start of the frame Esc is pressed in,
-    /// and the field gives it up as it reads Enter, so for a frame with an Enter or Esc press
-    /// the focus the last frame ended with counts too. It counts only for those keys, and only
-    /// when egui says it held the focus then: a widget gone from the window keeps the focus
-    /// until egui notices at the end of a frame, and the next key would be lost to it. The
-    /// image area's focus does not count, because it holds the focus for a screen reader, and
-    /// neither does a widget for which `counts` is false. `answers` and the shortcuts in
-    /// `read_keys` both ask here, so a key is never the widget's for one of them and free for
-    /// the other.
+    /// Whether a widget has the keyboard focus, so that the keys of this frame are its own. An open
+    /// menu or drop-down list has the Esc that closes it. egui takes a text field's focus away at
+    /// the start of the frame Esc is pressed in, and the field gives it up as it reads Enter, so
+    /// for those keys the focus the last frame ended with counts too, but only when egui says it
+    /// held then: a widget gone from the window keeps the focus until the end of a frame. The image
+    /// area does not count, because it holds the focus for a screen reader, and neither does a
+    /// widget for which `counts` is false. `answers` and the shortcuts in `read_keys` both ask
+    /// here.
     pub(crate) fn focus_held(
         &self,
         ctx: &egui::Context,
@@ -1429,18 +1345,16 @@ impl crate::App {
             .any(|f| Some(f) != self.image_area_id && counts(f))
     }
 
-    /// Notes the widget with the keyboard focus as the frame ends, for `answers` in the next.
+    /// For `answers` in the next frame.
     pub(crate) fn note_focus(&self, ctx: &egui::Context) {
         let focused = ctx.memory(|m| m.focused());
         ctx.data_mut(|d| d.insert_temp(focus_before(), focused));
     }
 }
 
-/// Puts the old names of the renames cut short `plans` back (`undo`), or finishes them, and
-/// sends what follows the files to `report_tx`. A plan finished keeps `marks_now`, the marks
-/// that the window knew at the old names as it began. The plans whose repair is refused are
-/// asked about again at once, with the list of their files not under the names they were to
-/// get. Returns what to tell.
+/// Puts the old names of the plans back (`undo`), or finishes them, and sends what follows the
+/// files to `report_tx`. A plan finished keeps `marks_now`, the marks at the old names as it began.
+/// The plans whose repair is refused are asked about again at once. Returns what to tell.
 fn put_cut_short_right(
     plans: Vec<journal::CutShort>,
     (undo, marks_now): (bool, &journal::MarksAtOldNames),
@@ -1459,9 +1373,8 @@ fn put_cut_short_right(
         };
         let l = repaired.left;
         (renamed, left) = (renamed + repaired.renamed, left + l);
-        // Finished: marks and collections follow the files, as after a Rename Many. Put back: a
-        // mark set at a new name while the job ran goes back with its photo. The plan goes once
-        // they are written.
+        // Finished: marks and collections follow the files. Put back: a mark set at a new name
+        // while the job ran goes back with its photo. The plan goes once they are written.
         match (undo, l, repaired.finished) {
             (_, 0, Some(kept)) => renames_done.push(kept),
             (false, 0, None) => moved.extend(rename_plan::pairs(plan.moves())),
@@ -1481,8 +1394,8 @@ fn put_cut_short_right(
         "Rename Many was cut short, and these files are not under the names it was to give \
          them. Each line names a file as it is now, then the name it was to get.",
     );
-    // One report when the steps are done, which also reads the folder again: read before, the
-    // list would show the names of the middle.
+    // One report when the steps are done, as the folder is read again for it: read before, the list
+    // would show the names of the middle.
     let _ = report_tx.send(OperationReport {
         read_again: crate::model::listing_thread::ListingReads::Whole,
         moved: FilesMoved::FromARecord(moved),
@@ -1506,12 +1419,10 @@ fn put_cut_short_right(
     Some(Told::Notice(message))
 }
 
-/// Leaves the files of the renames cut short `plans` under the names they have now. Nothing is
-/// renamed or deleted. The marks and collections follow the renames that were done, through
-/// `report_tx`, from `marks_now`, the marks at the old names as the answer was given, and each
-/// plan goes once they are written (`journal::leave_names`). A plan whose folder cannot be told
-/// now, or that cannot be read, is asked about again at once with `list`, the files not under the
-/// names they were to get, as a refused repair is. Returns what to tell.
+/// Nothing is renamed or deleted. The marks and collections follow the renames that were done, from
+/// `marks_now`, the marks at the old names as the answer was given, and each plan goes once they
+/// are written (`journal::leave_names`). A plan whose folder cannot be told now, or that cannot be
+/// read, is asked about again at once with `list`. Returns what to tell.
 fn leave_names_as_they_are(
     (plans, list): (Vec<journal::CutShort>, String),
     marks_now: &journal::MarksAtOldNames,
@@ -1552,8 +1463,7 @@ fn leave_names_as_they_are(
         cut_short_left: (!asked_again.is_empty()).then_some((asked_again, list)),
         ..Default::default()
     });
-    // Each plan's failure is told, those asked about again first. Before, only the last of each
-    // kind was.
+    // Each plan's failure is told, those asked about again first.
     let mut failures = crate::support::threads::Tellings::default();
     for e in failed_again {
         failures.add(Told::FailedWrite(
@@ -1564,8 +1474,8 @@ fn leave_names_as_they_are(
             .into(),
         ));
     }
-    // A plan that could not be opened or is open in another window stays, and is told, also
-    // beside a plan asked about again.
+    // A plan that could not be opened or is open in another window stays, and is told, also beside
+    // a plan asked about again.
     for e in failed {
         failures.add(Told::FailedWrite(
             tf!(
@@ -1588,9 +1498,8 @@ fn leave_names_as_they_are(
     Some(Told::Notice(tr("The names were left as they are")))
 }
 
-/// Saves `list`, the files that a Rename Many cut short left not under the names they were to
-/// get, at `file`, the name the user picked. Once it is written, `kept` is raised, and the
-/// names may be left as they are. Returns what to tell.
+/// Once `list` is written, `kept` is raised, and the names may be left as they are. Returns what to
+/// tell.
 fn save_names_left(
     list: &str,
     file: &collections::PickedListName,
@@ -1610,8 +1519,7 @@ fn save_names_left(
     })
 }
 
-/// Gives the text field `field` of a dialog the keyboard focus while no widget has it, as the
-/// dialog opens. It is called only for a dialog that stays open: focus given in the frame it
+/// While no widget has the focus. Only for a dialog that stays open: focus given in the frame it
 /// closes would stay on a field that is gone, and take the next key.
 fn focus_on_open(ctx: &egui::Context, field: Option<egui::Id>) {
     if let Some(id) = field
@@ -1621,20 +1529,19 @@ fn focus_on_open(ctx: &egui::Context, field: Option<egui::Id>) {
     }
 }
 
-/// Returns the key in egui's memory under which `note_focus` keeps the last frame's focus.
+/// The key in egui's memory under which `note_focus` keeps the last frame's focus.
 fn focus_before() -> egui::Id {
     egui::Id::unique("glimt focus before this frame")
 }
 
-/// Returns whether Enter ended the typing in the text field `field` this frame. A field's own
-/// Enter is the one Enter read beside `App::answers`, as the field lets the focus go with it.
+/// A field's own Enter is the one Enter read beside `App::answers`, as the field lets the focus go
+/// with it.
 pub(crate) fn entered(field: &egui::Response) -> bool {
     field.lost_focus() && field.ctx.input(|i| i.key_pressed(egui::Key::Enter))
 }
 
-/// Returns a warning for Rename Many's preview when `name`, the first new name, has a
-/// character that the FAT or exFAT file system `fat` of its folder refuses. Returns `None` when
-/// the folder is on another file system, or when the name is allowed there.
+/// For Rename Many's preview, when `name`, the first new name, has a character that the FAT or
+/// exFAT file system `fat` of its folder refuses.
 fn fat_warning(name: &std::ffi::OsStr, fat: Option<&str>) -> Option<ShownText> {
     let kind = fat.filter(|_| name.to_string_lossy().contains(NOT_ON_FAT))?;
     Some(tf!(
@@ -1643,8 +1550,7 @@ fn fat_warning(name: &std::ffi::OsStr, fat: Option<&str>) -> Option<ShownText> {
     ))
 }
 
-/// Runs zenity's file chooser, or kdialog's where zenity is missing, titled `title` and
-/// starting at `start`, to save a file, pick a folder or pick several, and waits for it.
+/// zenity's, or kdialog's where zenity is missing. It waits for the user.
 #[cfg(not(test))]
 fn run_chooser(
     title: &str,
@@ -1671,8 +1577,8 @@ fn run_chooser(
         #[allow(clippy::disallowed_methods)] // waits for the user, in the chooser's own thread
         cmd.output()
     };
-    // KDE desktops often have kdialog but not zenity. Its folder dialog picks one folder only,
-    // also for Open Several Folders.
+    // KDE desktops often have kdialog but not zenity. Its folder dialog picks one folder only, also
+    // for Open Several Folders.
     let kdialog = || {
         let mode = if save {
             "--getsavefilename"
@@ -1696,9 +1602,8 @@ fn run_chooser(
     }
 }
 
-/// Returns the folders that zenity's `answer` names, split at `FOLDERS_SEPARATOR`. Returns
-/// `None` when a part is not a full path, as the answer is then not what was asked for, and
-/// opening its parts could open other folders than those picked.
+/// Split at `FOLDERS_SEPARATOR`. `None` when a part is not a full path, as opening the parts could
+/// then open other folders than those picked.
 fn picked_folders(answer: &[u8]) -> Option<Vec<PathBuf>> {
     use std::os::unix::ffi::OsStringExt;
     if answer.is_empty() {
@@ -1721,7 +1626,7 @@ fn picked_folders(answer: &[u8]) -> Option<Vec<PathBuf>> {
     })
 }
 
-/// Answers as the file chooser would, with the folder of `CHOOSER_PICKS`, or as Cancel.
+/// With the folder of `CHOOSER_PICKS`, or as Cancel.
 #[cfg(test)]
 fn run_chooser(
     _title: &str,
@@ -1743,9 +1648,7 @@ mod tests {
     use crate::support::test_support::app_on;
     use eframe::egui;
 
-    /// Save List As saves what the list shows: under a search, only the matches, in the order
-    /// the rows show them, and the list read back is those files. An image the search hides
-    /// would otherwise go into the list, or the rows' order be lost.
+    /// Risk: an image the search hides goes into the list, or the rows' order is lost.
     #[test]
     fn save_list_as_saves_the_rows_shown_in_their_order() {
         use super::Pick;
@@ -1778,11 +1681,8 @@ mod tests {
         assert!(text.ends_with(&format!("\n{c}\n{a}\n")), "{text}");
     }
 
-    /// A list is written only at a name that opens as a plain list, by Save List As and by the
-    /// list of the names a Rename Many cut short left alike, as the chooser answers both. Before,
-    /// the names-left list replaced an image (whose sidecar and stars then stayed on the text)
-    /// or a `.gqv` collection, and Save List As did so before 0.104 (#329).
-    /// Risk: a list writer that takes the chooser's name unchecked writes over a user's file.
+    /// Risk: a list writer that takes the chooser's name unchecked writes over a user's image or
+    /// collection (#329).
     #[test]
     fn a_list_is_saved_only_at_a_name_that_is_a_list() {
         use super::Pick;
@@ -1814,9 +1714,7 @@ mod tests {
         }
     }
 
-    /// Save List As is refused, and says why, while the folder is read: a list saved then held
-    /// only the images found so far, and was told as saved. Once the listing ends it opens the
-    /// chooser again.
+    /// Risk: a list of only the images found so far is told as saved.
     #[test]
     fn save_list_as_waits_until_the_folder_is_read() {
         use super::Pick;
@@ -1842,10 +1740,7 @@ mod tests {
         ));
     }
 
-    /// The folders picked in Open Several Folders are split only where zenity put them apart,
-    /// so a folder whose name holds a line break opens as itself. Before, the answer was split
-    /// at every line break, and a folder named "trip" and a line break and "etc" opened the
-    /// folder "trip" beside it and "etc" in the current folder.
+    /// Risk: a folder named "trip" and a line break and "etc" opens the folder "trip" beside it.
     #[test]
     fn a_line_break_in_a_picked_folder_does_not_split_it() {
         use std::path::PathBuf;
@@ -1866,8 +1761,7 @@ mod tests {
         assert_eq!(picked(b"etc"), None);
     }
 
-    /// What the file chooser answers, damaged in any way, is split without a panic, and each
-    /// folder taken from it is a full path.
+    /// Each folder taken from a damaged answer is a full path.
     #[test]
     fn survives_broken_folder_answers() {
         for bytes in crate::support::test_support::broken(b"/x/trip\netc\n//\n/y\n//\n/") {
@@ -1877,10 +1771,8 @@ mod tests {
         }
     }
 
-    /// A repair of a Rename Many cut short that is refused (another program changed a photo)
-    /// is asked about again at once, with the list of the files not under the names they were
-    /// to get. The list can be saved, and then the names left as they are: the plan goes, and
-    /// nothing is renamed. Before, the dialog came back at every start with no way out.
+    /// The list of names can be saved, and then the names left as they are. Risk: the dialog comes
+    /// back at every start with no way out.
     #[test]
     fn a_refused_repair_is_asked_about_again_with_a_way_out() {
         use crate::files::journal;
@@ -1931,20 +1823,17 @@ mod tests {
         assert!(!p("a.txt").exists());
     }
 
-    /// The start's repair of a Rename Many cut short gives the photo the mark that another
-    /// window set at its new name while the job ran, whether it finishes the renames or puts
-    /// them back, as the window's own end of the job does. An old mark left at the new name by
-    /// a file gone from it never goes on the photo, and a plan of Glimt 0.98, which did not
-    /// write down the marks known at the new names, is put right as before (#311).
-    /// Risk: the start's repair after a kill loses a mark set during Rename Many.
+    /// Whether the start finishes the renames or puts them back (#311). Risk: the start's repair
+    /// after a kill loses a mark set during Rename Many, or puts an old mark left at the new name
+    /// on the photo.
     #[cfg(feature = "marks")]
     #[test]
     fn the_start_gives_a_photo_the_mark_set_at_its_new_name_during_rename_many() {
         use crate::files::journal;
         use crate::support::test_support::run_background_until;
-        // Whether the renames are put back, the marks known at c.png when the job began (`None`
-        // for a plan of Glimt 0.98), the stars set at c.png meanwhile, and the stars of a.png
-        // and c.png at the end.
+        // Whether the renames are put back, the marks known at c.png when the job began (`None` for
+        // a plan of Glimt 0.98), the stars set at c.png meanwhile, and the stars of a.png and c.png
+        // at the end.
         for (undo, known, meanwhile, stars_a, stars_c) in [
             (true, Some((0, 0)), 5, 5, 0),
             (true, Some((0, 4)), 4, 2, 4),
@@ -1994,12 +1883,8 @@ mod tests {
         }
     }
 
-    /// A swap by Rename Many whose plan Glimt 0.114 left with every rename done, and with no
-    /// marks at the old names: the start asks about it rather than following it, and its Finish
-    /// writes the marks it follows from in the plan, so that a start after a kill before the plan
-    /// went follows it again to the same stars.
-    /// Risk: the start followed such a plan from the marks as they were, and a second follow
-    /// after a kill swapped the stars back to the other photo (A-1 of 0.115's audit).
+    /// Its plan holds no marks at the old names, so the start asks about it rather than following
+    /// it. Risk: a second follow after a kill swaps the stars back to the other photo.
     #[cfg(feature = "marks")]
     #[test]
     fn a_swap_left_by_glimt_0_114_is_finished_once_with_its_marks() {
@@ -2071,11 +1956,8 @@ mod tests {
         assert_eq!((stars(&app, "a.png"), stars(&app, "b.png")), (2, 1));
     }
 
-    /// Move To opens the folder chooser before the files picked are looked at, so that a file
-    /// that a share no longer answers about does not keep it from opening. Before, every file
-    /// was looked at first, and one such file kept the chooser, and every later one, from
-    /// opening. A file whose fingerprint did not come in time counts as changed and stays,
-    /// told, and a file looked at in time goes.
+    /// Risk: one file that a share no longer answers about keeps every chooser from opening. A file
+    /// whose fingerprint did not come in time counts as changed and stays, told.
     #[test]
     fn the_chooser_opens_while_a_picked_file_cannot_be_looked_at() {
         use super::{CHOOSER_PICKS, Pick};
@@ -2112,8 +1994,7 @@ mod tests {
         assert!(dir.join("sub/b.png").exists());
     }
 
-    /// A name that a window cannot take is told in a text of its own, which is translated,
-    /// and not with the English reason that `--remote name` prints. The name is kept as it was.
+    /// And not with the English reason that `--remote name` prints. The name is kept as it was.
     #[test]
     fn a_window_name_refused_is_told_in_the_users_language() {
         let dir = crate::support::test_support::temp_dir();
@@ -2125,9 +2006,8 @@ mod tests {
         assert!(include_str!("../../po/no_nb.po").contains(told));
     }
 
-    /// Open With Default App asks before it opens more than five files, each in a program of
-    /// its own, and Esc opens none of them. (Five or fewer would start the programs, so they
-    /// are not tried here.)
+    /// Esc opens none of them. (Five or fewer would start the programs, so they are not tried
+    /// here.)
     #[test]
     fn opening_many_files_in_their_default_applications_asks_first() {
         use crate::ui::actions::Action;
@@ -2161,9 +2041,7 @@ mod tests {
         assert!(app.dialogs.files_to_open.is_empty());
     }
 
-    /// Rename and Rename Many refuse a new name that starts with a dot, which the list hides,
-    /// so the files would vanish from it. Before, `.#` renamed them to `.1.png` and `.2.png`,
-    /// gone from the list. With hidden files shown, such a name is taken.
+    /// Risk: the files vanish from the list.
     #[test]
     fn a_new_name_that_would_be_hidden_is_refused() {
         use super::Prompt;
@@ -2189,9 +2067,7 @@ mod tests {
         assert!(crate::model::listing::refused_name(".a.png", true).is_none());
     }
 
-    /// Rename Many's preview warns when the first new name has a character that the camera card
-    /// of the files refuses. The card's file system is looked up once, in the background, as the
-    /// dialog opens.
+    /// The card's file system is looked up once, in the background, as the dialog opens.
     #[test]
     fn rename_many_warns_of_what_fat_refuses() {
         use crate::files::new_names::test_mount;
@@ -2232,16 +2108,13 @@ mod tests {
         assert_eq!(super::fat_warning(OsStr::new("12:30_001.png"), None), None);
     }
 
-    /// The question to delete for good what the trash refused opens by itself, so an Enter in
-    /// its first moment, meant for something else, does not answer it. Nor does the repeat of
-    /// an Enter held down since then. A new press of Enter answers it once it has been on
-    /// screen for a moment.
+    /// Nor does the repeat of an Enter held down since then.
     #[test]
     fn an_enter_as_the_trash_refused_question_opens_does_not_delete() {
         let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = app_on(&dir);
-        // Only whether the dialog answers is tested here: what it then deletes is
-        // file_ops.rs's `asks_to_delete_for_good_what_the_trash_refused_on_a_network_mount`.
+        // Only whether the dialog answers is tested here: what it then deletes is file_ops.rs's
+        // `asks_to_delete_for_good_what_the_trash_refused_on_a_network_mount`.
         let none = crate::files::file_io::PickedFiles::new(Vec::new());
         let a = crate::model::list::FileId::in_a_test("a.png", None);
         let asked = super::Asked::new(0, vec![a], None, none);
@@ -2285,9 +2158,7 @@ mod tests {
         );
     }
 
-    /// Enter on the button with the keyboard focus answers with that button. With Tab moved to
-    /// "Cancel", Enter cancels and deletes nothing. Before, the dialog also read the Enter from
-    /// the whole input and deleted the file for good. Enter with no focus still deletes.
+    /// Risk: the dialog also reads the Enter from the whole input, and deletes the file for good.
     #[test]
     fn enter_on_a_focused_cancel_deletes_nothing() {
         let dir = crate::support::test_support::temp_dir();
@@ -2351,9 +2222,7 @@ mod tests {
         );
     }
 
-    /// Esc in a text field only leaves the field. egui takes the field's focus away before the
-    /// frame starts, so the window under it (Check Images, a crop, the pan view) was closed too.
-    /// The next Esc, with nothing focused, answers.
+    /// Risk: the window under it (Check Images, a crop, the pan view) closes too.
     #[test]
     fn esc_in_a_text_field_only_leaves_it() {
         let dir = crate::support::test_support::temp_dir();
@@ -2386,8 +2255,7 @@ mod tests {
         assert!(esc(false), "Esc with nothing focused did not answer");
     }
 
-    /// Enter with Ctrl or Alt is no answer, and stays for the user's own shortcut on it. The
-    /// crop and the grid's Enter read only a key without them before.
+    /// It stays for the user's own shortcut.
     #[test]
     fn enter_with_ctrl_or_alt_is_no_answer() {
         let dir = crate::support::test_support::temp_dir();
@@ -2417,9 +2285,8 @@ mod tests {
         assert!(enter(egui::Modifiers::NONE), "Enter did not answer");
     }
 
-    /// Rename, and Rename Folder, answered with the name they opened with rename nothing. The
-    /// name shown is not the name on disk when it has bytes that are not UTF-8 or a space at
-    /// its start or end, and the file was renamed to the name shown.
+    /// Risk: a file whose name has bytes that are not UTF-8, or a space at its end, is renamed to
+    /// the name shown.
     #[test]
     fn an_unchanged_name_renames_nothing() {
         use std::os::unix::ffi::OsStrExt;
@@ -2454,8 +2321,7 @@ mod tests {
         }
     }
 
-    /// New Collection selects the files it asked about through set_selection, so what follows
-    /// a selection (a Shift range's end ends) happens too, not the selection alone.
+    /// Through set_selection, so that what follows a selection happens too.
     #[test]
     fn new_collection_selects_what_it_asked_about() {
         let dir = crate::support::test_support::temp_dir();
@@ -2473,9 +2339,8 @@ mod tests {
             [0, 1]
         );
         assert_eq!(app.list.range_end(), None);
-        // When a search hid one of the files meanwhile, the answer makes nothing, as it would
-        // act on the files left or on the shown image instead. It says so truly, and the
-        // selection stays as it was.
+        // When a search hid one of the files meanwhile, the answer makes nothing, and says so, as
+        // it would act on the files left or on the shown image instead.
         app.run(&ctx, crate::ui::actions::Action::NewCollection);
         app.list.set_matches(Some(vec![1, 2]));
         let other = format!("{name}-hidden");
@@ -2488,7 +2353,7 @@ mod tests {
         let dir_of = crate::model::collections::collections_dir().unwrap();
         assert!(!dir_of.join(format!("{other}.gqv")).exists());
         app.list.set_matches(None);
-        // The collection is written in the background, and removed once it is.
+        // Written in the background, and removed once it is.
         let file = crate::model::collections::collections_dir()
             .unwrap()
             .join(format!("{name}.gqv"));
@@ -2510,8 +2375,7 @@ mod tests {
         std::fs::remove_file(&file).unwrap();
     }
 
-    /// The delete dialog names the files it asked about, also after the selection changed
-    /// while it was open, and its answer acts on those files.
+    /// Also after the selection changed while it was open.
     #[test]
     fn the_delete_dialog_names_the_files_it_asked_about() {
         let dir = crate::support::test_support::temp_dir();
@@ -2529,8 +2393,7 @@ mod tests {
         );
     }
 
-    /// A frame and a PDF are saved beside their image, also in a collection, whose folder is
-    /// not the image's.
+    /// Also in a collection, whose folder is not the image's.
     #[test]
     fn a_frame_is_saved_beside_its_image() {
         let d = crate::support::test_support::temp_dir();
@@ -2548,8 +2411,8 @@ mod tests {
         assert_eq!(start, images.join("a-frame-3.png"));
     }
 
-    /// Draws one frame as the window does, with `key` pressed and let go in it, and `draw` for
-    /// the windows the test needs. Returns the action the keys ran.
+    /// Draws one frame with `key` pressed and let go in it, and `draw` for the windows the test
+    /// needs. Returns the action the keys ran.
     fn frame(
         app: &mut crate::App,
         ctx: &egui::Context,
@@ -2576,9 +2439,7 @@ mod tests {
         action
     }
 
-    /// A key after the widget with the focus is gone runs its shortcut. The last frame's focus
-    /// counted for every key, and egui lets a widget gone keep the focus to the end of a frame,
-    /// so the first key after a dialog closed was lost.
+    /// egui lets a widget gone keep the focus to the end of a frame.
     #[test]
     fn a_key_after_the_focused_widget_is_gone_runs() {
         use crate::ui::actions::Action;
@@ -2597,8 +2458,8 @@ mod tests {
         );
     }
 
-    /// Esc in the Rename prompt closes it, and the next key runs its shortcut. The prompt gave
-    /// its field the focus again in the frame it closed in, so the field took the next key.
+    /// Risk: the prompt gives its field the focus again in the frame it closes in, and the field
+    /// takes the next key.
     #[test]
     fn the_key_after_esc_closed_a_prompt_runs() {
         use crate::ui::actions::Action;
@@ -2622,9 +2483,7 @@ mod tests {
         );
     }
 
-    /// A theme that could not be saved is told as a failed write, which keeps a close that
-    /// waited for it open. Before, its thread held no count of writing, so a close did not wait
-    /// for the theme, and the failure was a plain notice.
+    /// Risk: a close does not wait for the theme.
     #[test]
     fn a_theme_not_saved_is_a_failed_write() {
         let dir = crate::support::test_support::temp_dir();
@@ -2646,8 +2505,6 @@ mod tests {
         std::fs::remove_file(file).unwrap();
     }
 
-    /// Leaving the names of a plan that another window has put right already says that
-    /// nothing was changed here. Before, it said that the names were left as they are.
     #[test]
     fn leaving_names_another_window_put_right_says_nothing_was_changed() {
         let dir = crate::support::test_support::temp_dir();
@@ -2671,12 +2528,9 @@ mod tests {
         assert!(text.contains("Nothing was changed here"), "{text}");
     }
 
-    /// Leaving the names of a plan that another window has open is told as a failure, and the
-    /// plan stays. Before, it said that another window had put the renames right already.
-    /// The plan is named by its own path and read at the end without its lock, because a child
-    /// that another test's thread starts holds a copy of each open file, and with it its lock,
-    /// until it runs its program. A plan just let go of then looked held now and then, and a
-    /// search for plans cut short passed over it.
+    /// The plan is named by its own path and read at the end without its lock, because a child that
+    /// another test's thread starts holds a copy of each open file, and with it its lock, until it
+    /// runs its program.
     #[test]
     fn leaving_names_of_a_plan_open_elsewhere_is_told_as_not_done() {
         use crate::files::job_log::{LogRead, Record, read_job_log_without_lock};
@@ -2714,8 +2568,6 @@ mod tests {
         assert_eq!((job, steps), ("rename", 1));
     }
 
-    /// Leaving the names while their stick is not mounted asks about the plan again at once,
-    /// with the list of the files left, and says so.
     /// Risk: a Leave on a card not mounted leaves the plan neither asked about nor held for the
     /// rest of the session, and another rename takes its photos' names.
     #[test]
@@ -2765,9 +2617,8 @@ mod tests {
         assert_eq!(journal::cut_short_plans(&plans).len(), 1);
     }
 
-    /// Risk: a Leave that asks one plan again drops the failure of another plan it could not
-    /// open, or of all but the last of two such plans, which then wait for the next start
-    /// untold.
+    /// Risk: a Leave that asks one plan again drops the failure of another plan it could not open,
+    /// or of all but the last of two such plans, which then wait for the next start untold.
     #[test]
     fn leaving_names_tells_a_plan_held_elsewhere_beside_one_asked_again() {
         use crate::files::journal;

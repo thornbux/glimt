@@ -8,7 +8,7 @@ use eframe::egui;
 use std::sync::Arc;
 use std::sync::mpsc;
 
-/// Phosphor icons (regular), by code point.
+/// Regular, by code point.
 pub mod icon {
     pub const UP: &str = "\u{e08e}";
     pub const PLAY: &str = "\u{e3d0}";
@@ -61,7 +61,7 @@ pub mod icon {
     pub const CARET_RIGHT: &str = "\u{e13a}"; // caret-right
 }
 
-/// The themes that come with Glimt; "Desktop" sets nothing.
+/// "Desktop" sets nothing.
 pub(crate) const BUILT_IN: [(&str, &str); 6] = [
     ("Desktop", ""),
     ("Light", include_str!("../../themes/Light.theme")),
@@ -78,19 +78,18 @@ pub(crate) const BUILT_IN: [(&str, &str); 6] = [
     ),
 ];
 
-/// The theme for those who ask the desktop for high contrast.
+/// For those who ask the desktop for high contrast.
 pub const HIGH_CONTRAST: &str = "High Contrast";
 
-/// The light theme for low vision, black on white.
+/// For low vision, black on white.
 pub const HIGH_CONTRAST_LIGHT: &str = "High Contrast Light";
 
 /// The contrast ratio by which a striped grid's stripe stands out from the panel and from the
-/// window. egui's own stripe, the theme's faint colour, stood out by 1.04 in Dark and was hardly
-/// seen.
+/// window. egui's own stripe, 1.04 in Dark, is hardly seen.
 const STRIPE_CONTRAST: f32 = 1.1;
 
-/// A theme: what a `.theme` file sets, as `key=value` lines; what it leaves out follows the
-/// desktop (light or dark, accent) or Glimt's defaults.
+/// What a `.theme` file sets, as `key=value` lines; what it leaves out follows the desktop (light
+/// or dark, accent) or Glimt's defaults.
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct Theme {
     pub dark: Option<bool>,
@@ -108,8 +107,8 @@ pub struct Theme {
 }
 
 impl Theme {
-    /// Lines `key=value`; `#` starts a comment; colours as `#rrggbb`. Unknown keys and bad
-    /// values are left out, so an older Glimt reads a newer theme.
+    /// Lines `key=value`; `#` starts a comment; colours as `#rrggbb`. Unknown keys and bad values
+    /// are left out, so an older Glimt reads a newer theme.
     pub fn parse(text: &str) -> Theme {
         let mut t = Theme::default();
         for line in text.lines().map(str::trim) {
@@ -146,9 +145,9 @@ impl Theme {
         t
     }
 
-    /// The theme as a file, every value filled in from what `ctx` shows now, to start a new one.
-    /// Its accent is `accent`, the one the look was made from (`accent_of`), as the selection's
-    /// fill and the links' colour are worked out from it.
+    /// Every value is filled in from what `ctx` shows now, to start a new theme. `accent` is the
+    /// one the look was made from (`accent_of`), as the selection's fill and the links' colour are
+    /// worked out from it.
     pub fn file_from(ctx: &egui::Context, accent: egui::Color32) -> String {
         let (s, dark) = (ctx.style_of(ctx.theme()), ctx.theme() == egui::Theme::Dark);
         let v = &s.visuals;
@@ -175,40 +174,38 @@ impl Theme {
     }
 }
 
-/// What the desktop asks of the look, from the XDG desktop portal.
+/// From the XDG desktop portal.
 #[derive(Clone, Copy, Default)]
 pub struct DesktopLook {
-    /// Dark or light; `None` for no preference.
+    /// `None` for no preference.
     pub dark: Option<bool>,
     pub accent: Option<egui::Color32>,
-    /// High contrast, as GNOME's and KDE's accessibility settings set it.
+    /// As GNOME's and KDE's accessibility settings set it.
     pub high_contrast: bool,
-    /// The size of text, as GNOME's Large Text and text scaling set it.
+    /// As GNOME's Large Text and text scaling set it.
     pub text_scale: Option<f32>,
-    /// How much motion the desktop asks for, as GNOME's Reduce Animation and the portal's
-    /// reduced-motion key set it.
+    /// As GNOME's Reduce Animation and the portal's reduced-motion key set it.
     pub motion: Motion,
 }
 
-/// How much motion the desktop asks for.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Motion {
-    /// The desktop has not answered yet. What would only pulse is left out until it has, so a
-    /// user who asked for less motion never sees it, also while a slow portal is asked.
+    /// The desktop has not answered yet. What would only pulse is left out until it has, so a user
+    /// who asked for less motion never sees it.
     #[default]
     Unknown,
-    /// Motion as usual, also when the desktop answered that it knows neither key.
+    /// Also when the desktop answered that it knows neither key.
     Full,
-    /// Less motion: what would only pulse, such as the activity line, is left out.
+    /// What would only pulse, such as the activity line, is left out.
     Reduced,
 }
 
-/// The themes to choose from, and the user's own theme files, as `read_theme_files` read them.
+/// As `read_theme_files` read them.
 #[derive(PartialEq)]
 pub(crate) struct ThemeFiles {
-    /// The names of the themes: the built-in ones first, then the user's own.
+    /// The built-in ones first, then the user's own.
     names: Vec<String>,
-    /// The user's own themes by their names, also one that hides a built-in theme's file.
+    /// Also one that hides a built-in theme's file.
     own: Vec<(String, Theme)>,
 }
 
@@ -222,13 +219,12 @@ impl Default for ThemeFiles {
     }
 }
 
-/// What the desktop says: its dark style and accent, and its screen profile. It also holds the
-/// user's own theme files, read in the background, because they are in the home folder.
+/// What the desktop says, and the user's own theme files, read in the background, because they are
+/// in the home folder.
 pub(crate) struct DesktopSettings {
-    /// The desktop's dark style and accent colour, once read from the portal.
     look: DesktopLook,
     look_answer: Receiving<DesktopLook>,
-    /// The desktop's screen profile file, once read from colord.
+    /// A file, once read from colord.
     screen_profile: Option<String>,
     screen_profile_answer: Receiving<Option<String>>,
     /// The themes as last read, the read that runs, and when the last one started.
@@ -238,8 +234,8 @@ pub(crate) struct DesktopSettings {
 }
 
 impl DesktopSettings {
-    /// The desktop asked in the background: gdbus takes a moment, and the window shows
-    /// meanwhile and takes the desktop's look after. Its screen profile only if `profile`.
+    /// Asked in the background: gdbus takes a moment, and the window shows meanwhile and takes the
+    /// desktop's look after. Its screen profile only if `profile`.
     pub(crate) fn new(ctx: &egui::Context, profile: bool) -> Self {
         let (tx, rx) = mpsc::channel();
         let repaint = ctx.clone();
@@ -265,9 +261,8 @@ impl DesktopSettings {
         settings
     }
 
-    /// Returns the names of the themes to choose from, as last read. They are read again in
-    /// the background when they were read more than a second ago, so a menu kept open shows a
-    /// theme file made or edited meanwhile.
+    /// As last read. They are read again in the background when that was more than a second ago, so
+    /// a menu kept open shows a theme file made or edited meanwhile.
     pub(crate) fn theme_names(&mut self, ctx: &egui::Context) -> Vec<String> {
         let is_old = (self.theme_files_read_at).is_none_or(|at| at.elapsed().as_secs() >= 1);
         if is_old {
@@ -276,7 +271,7 @@ impl DesktopSettings {
         self.theme_files.names.clone()
     }
 
-    /// Reads the theme files again in the background, unless a read runs already.
+    /// Unless a read runs already.
     pub(crate) fn read_theme_files_again(&mut self, ctx: &egui::Context) {
         if self.theme_files_answer.is_some() {
             return;
@@ -291,8 +286,7 @@ impl DesktopSettings {
         self.theme_files_answer = Receiving::of(rx);
     }
 
-    /// Returns the theme of that name: the user's file if there is one, else the built-in one,
-    /// else "Desktop". The user's files are as last read.
+    /// The user's file if there is one, else the built-in one, else "Desktop".
     pub(crate) fn theme(&self, name: &str) -> Theme {
         match self.theme_files.own.iter().find(|own| own.0 == name) {
             Some((_, theme)) => theme.clone(),
@@ -300,18 +294,16 @@ impl DesktopSettings {
         }
     }
 
-    /// The desktop's dark style, accent colour, contrast and text size.
     pub(crate) fn look(&self) -> DesktopLook {
         self.look
     }
 
-    /// The desktop's screen profile file. Returns `None` until colord has told it, or when it
-    /// has none.
+    /// `None` until colord has told it, or when it has none.
     pub(crate) fn screen_profile(&self) -> Option<&str> {
         self.screen_profile.as_deref()
     }
 
-    /// Asks colord for the desktop's screen profile in the background, unless it is known.
+    /// Of colord, in the background, unless it is known.
     pub(crate) fn ask_screen_profile(&mut self, ctx: &egui::Context) {
         if self.screen_profile.is_none() {
             self.screen_profile_answer =
@@ -319,8 +311,8 @@ impl DesktopSettings {
         }
     }
 
-    /// Takes what the desktop answered, and the theme files read. Returns whether its look
-    /// came or a theme file changed, and whether a screen profile came.
+    /// Returns whether the desktop's look came or a theme file changed, and whether a screen
+    /// profile came.
     pub(crate) fn receive(&mut self) -> (bool, bool) {
         let look = match self.look_answer.take() {
             Took::Answer(look) => Some(look),
@@ -342,9 +334,9 @@ impl DesktopSettings {
         (look.is_some() || themes_changed, screen)
     }
 
-    /// Returns whether every thread that these settings started has answered and its answer
-    /// was taken: the desktop's look, its screen profile and the theme files. A test that counts
-    /// the frames that threads ask for waits for this first, as each answer wakes the window.
+    /// Whether every thread that these settings started has answered and its answer was taken. A
+    /// test that counts the frames that threads ask for waits for this first, as each answer wakes
+    /// the window.
     #[cfg(test)]
     pub(crate) fn is_answered(&self) -> bool {
         self.look_answer.is_none()
@@ -352,23 +344,22 @@ impl DesktopSettings {
             && self.theme_files_answer.is_none()
     }
 
-    /// Sets the motion the desktop asked for, as its answer would, for a test that must not
-    /// depend on the desktop it runs on.
+    /// For a test that must not depend on the desktop it runs on.
     #[cfg(test)]
     pub(crate) fn answer_motion(&mut self, motion: Motion) {
         self.look.motion = motion;
     }
 }
 
-/// The Phosphor icons first (Inter has glyphs of its own at some of their code points), then
-/// Inter, and egui's own fonts after them for the scripts and emoji Inter lacks. The Phosphor
-/// file is cut to its icons, as the full one also has letters:
-/// `pyftsubset Phosphor.ttf --unicodes=U+E000-F8FF --layout-features='' --output-file=...`
+/// The Phosphor icons first (Inter has glyphs of its own at some of their code points), then Inter,
+/// and egui's own fonts after them for the scripts and emoji Inter lacks. The Phosphor file is cut
+/// to its icons, as the full one also has letters: `pyftsubset Phosphor.ttf --unicodes=U+E000-F8FF
+/// --layout-features='' --output-file=...`
 pub fn fonts(ctx: &egui::Context) {
     ctx.set_fonts(font_definitions());
 }
 
-/// The fonts that `fonts` gives the window, in the order of each family.
+/// In the order of each family.
 pub fn font_definitions() -> egui::FontDefinitions {
     let mut fonts = egui::FontDefinitions::default();
     let mut add = |name: &str, bytes: &'static [u8]| {
@@ -392,18 +383,17 @@ pub fn font_definitions() -> egui::FontDefinitions {
     fonts
 }
 
-/// Where more themes go: `$XDG_CONFIG_HOME/glimt/themes`, one `name.theme` file each.
+/// `$XDG_CONFIG_HOME/glimt/themes`, one `name.theme` file each.
 pub fn own_themes_dir() -> Option<std::path::PathBuf> {
     crate::files::config::xdg_dir("XDG_CONFIG_HOME", ".config", "glimt").map(|d| d.join("themes"))
 }
 
-/// Whether `name` is one of the themes built in. Save as Theme refuses it, because a file of
-/// that name would hide the built-in theme for good.
+/// Save as Theme refuses such a name, because its file would hide the built-in theme for good.
 pub fn is_built_in(name: &str) -> bool {
     BUILT_IN.iter().any(|b| b.0 == name)
 }
 
-/// Returns a theme's name as menus show it. A built-in theme's name is in the language in use.
+/// A built-in theme's name is in the language in use.
 pub fn shown_name(name: &str) -> ShownText {
     // A theme of the user's is named by its file, which is shown escaped (#320).
     (BUILT_IN.iter().find(|b| b.0 == name)).map_or_else(
@@ -412,8 +402,7 @@ pub fn shown_name(name: &str) -> ShownText {
     )
 }
 
-/// Returns the themes to choose from and the user's own theme files, read from the user's
-/// themes folder. It waits for the disk, so it is called in a thread of its own.
+/// It waits for the disk, so it is called in a thread of its own.
 fn read_theme_files() -> ThemeFiles {
     let files: Vec<std::path::PathBuf> = (own_themes_dir().and_then(|d| std::fs::read_dir(d).ok()))
         .into_iter()
@@ -440,7 +429,7 @@ fn read_theme_files() -> ThemeFiles {
     }
 }
 
-/// Returns the built-in theme of that name, or "Desktop" when there is none.
+/// "Desktop" when there is none of that name.
 pub fn built_in_theme(name: &str) -> Theme {
     BUILT_IN
         .iter()
@@ -448,12 +437,12 @@ pub fn built_in_theme(name: &str) -> Theme {
         .map_or_else(Theme::default, |b| Theme::parse(b.1))
 }
 
-/// Returns the accent of a look: the theme's own, else the desktop's, else GNOME's blue.
+/// The theme's own, else the desktop's, else GNOME's blue.
 pub(crate) fn accent_of(theme: &Theme, desktop_accent: Option<egui::Color32>) -> egui::Color32 {
     (theme.accent.or(desktop_accent)).unwrap_or(egui::Color32::from_rgb(0x35, 0x84, 0xe4))
 }
 
-/// Show `theme`, with the desktop's light or dark style and accent where it sets none.
+/// With the desktop's light or dark style and accent where `theme` sets none.
 pub fn apply(
     ctx: &egui::Context,
     theme: &Theme,
@@ -478,8 +467,8 @@ fn apply_style(style: &mut egui::Style, dark: bool, accent: egui::Color32, theme
     let pick = |own: Option<egui::Color32>, on_dark: u8, on_light: u8| {
         own.unwrap_or(gray(if dark { on_dark } else { on_light }))
     };
-    // The release tests' and the screenshots' build shows the text cursor without blinking,
-    // so a shot at rest is the same in every run.
+    // The release tests' and the screenshots' build shows the text cursor without blinking, so a
+    // shot at rest is the same in every run.
     #[cfg(feature = "test-hooks")]
     {
         style.visuals.text_cursor.blink = false;
@@ -566,13 +555,11 @@ fn apply_style(style: &mut egui::Style, dark: bool, accent: egui::Color32, theme
     visuals.hyperlink_color = link_colour(accent, visuals);
 }
 
-/// Works out the colour of a striped grid's stripes from the look's own colours. A grid is drawn
-/// on the panel (the info panel) or on a window (the dialogs), so the stripe stands out from both
-/// by `STRIPE_CONTRAST`. It is the background nearer the text, mixed toward the text, as long as
-/// the text on it keeps WCAG AA (4.5). Where the text is too faint for that, as egui's grey text
-/// is on the desktop's dark look, the stripe is the other background mixed away from the text:
-/// toward black when that background is darker than the text, else toward white. That raises
-/// the text's contrast instead, or keeps it where the background is black or white already.
+/// A grid is drawn on the panel or on a window, so the stripe stands out from both by
+/// `STRIPE_CONTRAST`. It is the background nearer the text, mixed toward the text, as long as the
+/// text on it keeps WCAG AA (4.5). Where the text is too faint for that, the stripe is the other
+/// background mixed away from the text, which raises the text's contrast instead, or keeps it where
+/// the background is black or white already.
 fn stripe_fill(visuals: &egui::Visuals) -> egui::Color32 {
     use crate::ui::file_list::contrast;
     use egui::Color32;
@@ -582,8 +569,8 @@ fn stripe_fill(visuals: &egui::Visuals) -> egui::Color32 {
         true => (panel, window),
         false => (window, panel),
     };
-    // Away from the text is the side of the background, not the side the text contrasts more
-    // with: grey text on white contrasts a little more with black, yet a darker stripe lowers it.
+    // Away from the text is the side of the background, not the side the text contrasts more with:
+    // grey text on white contrasts a little more with black, yet a darker stripe lowers it.
     let away = match contrast(further, Color32::BLACK) < contrast(text, Color32::BLACK) {
         true => Color32::BLACK,
         false => Color32::WHITE,
@@ -597,20 +584,18 @@ fn stripe_fill(visuals: &egui::Visuals) -> egui::Color32 {
         .take_while(|&stripe| contrast(text, stripe) >= 4.5)
         .find(stands_out);
     toward_the_text.unwrap_or_else(|| {
-        // A look with no room either way, such as a user's theme whose text is faint on black,
-        // gets black or white on the background's side, which never lowers the text's contrast.
+        // A look with no room either way, such as a user's theme whose text is faint on black, gets
+        // black or white on the background's side, which never lowers the text's contrast.
         (shares().map(|share| further.lerp_to_gamma(away, share)))
             .find(stands_out)
             .unwrap_or(away)
     })
 }
 
-/// Works out the colour of dim text from the look's own colours: a weak label, the hint of a
-/// text field, and the keys and icon of a menu's row. It is the text mixed toward the window,
-/// at most as far as egui's own dim text is, and no further than keeps WCAG AA (4.5) on every
-/// background dim text is drawn on. Those are the panel, a window, a grid's stripe, a text
-/// field, a menu's row under the pointer and the calendar's days. Where the text itself is
-/// fainter than that on one of them, which only a user's theme can be, dim text is the text.
+/// The text mixed toward the window, at most as far as egui's own dim text is, and no further than
+/// keeps WCAG AA (4.5) on every background dim text is drawn on: the panel, a window, a grid's
+/// stripe, a text field, a menu's row under the pointer and the calendar's days. Where the text
+/// itself is fainter than that, which only a user's theme can be, dim text is the text.
 fn weak_text_colour(visuals: &egui::Visuals) -> egui::Color32 {
     use crate::ui::file_list::contrast;
     let text = visuals.text_color();
@@ -630,10 +615,8 @@ fn weak_text_colour(visuals: &egui::Visuals) -> egui::Color32 {
         .unwrap_or(text)
 }
 
-/// Works out the colour of a link from the accent. Links are drawn on the panel (the info
-/// panel's), a window and a grid's stripe, so it is the accent mixed toward black or white,
-/// whichever stands out more from the window, only as far as it needs to keep WCAG AA (4.5) on
-/// each of them.
+/// The accent mixed toward black or white, whichever stands out more from the window, only as far
+/// as it needs to keep WCAG AA (4.5) on the panel, a window and a grid's stripe.
 fn link_colour(accent: egui::Color32, visuals: &egui::Visuals) -> egui::Color32 {
     use crate::ui::file_list::contrast;
     use egui::Color32;
@@ -649,10 +632,9 @@ fn link_colour(accent: egui::Color32, visuals: &egui::Visuals) -> egui::Color32 
         .unwrap_or(toward)
 }
 
-/// Works out the fill of a selected item, a menu's row that is on and selected text from the
-/// accent and the `text` drawn on it, black or white. It is the accent mixed away from the text,
-/// toward black under white text and toward white under black text, only as far as the text
-/// needs to keep WCAG AA (4.5), so that the accent stays the desktop's or the theme's own.
+/// For a selected item, a menu's row that is on and selected text. The accent mixed away from the
+/// `text` drawn on it, black or white, only as far as the text needs to keep WCAG AA (4.5), so that
+/// the accent stays the desktop's or the theme's own.
 fn selection_fill(accent: egui::Color32, text: egui::Color32) -> egui::Color32 {
     use crate::ui::file_list::contrast;
     use egui::Color32;
@@ -666,8 +648,8 @@ fn selection_fill(accent: egui::Color32, text: egui::Color32) -> egui::Color32 {
         .unwrap_or(away)
 }
 
-/// The desktop's dark style, accent colour and contrast, from the XDG desktop portal; `None`
-/// and false where it says nothing. Runs `gdbus`, so it belongs in a background thread.
+/// `None` and false where the portal says nothing. Runs `gdbus`, so it belongs in a background
+/// thread.
 pub fn read_desktop_look() -> DesktopLook {
     let read = |namespace: &str, key: &str| {
         let args = [
@@ -698,10 +680,9 @@ pub fn read_desktop_look() -> DesktopLook {
     }
 }
 
-/// Parses the portal's "reduced-motion", "(<uint32 1>,)" when the desktop asks for less motion,
-/// and GNOME's "enable-animations", "(<false>,)" when animations are off. Returns, when either
-/// asks for less motion, `Motion::Reduced`. A desktop that knows neither key answers nothing,
-/// which is `Motion::Full`.
+/// The portal's "reduced-motion" is "(<uint32 1>,)" when the desktop asks for less motion, and
+/// GNOME's "enable-animations" "(<false>,)" when animations are off. A desktop that knows neither
+/// key answers nothing, which is `Motion::Full`.
 fn parse_motion(reduced_motion: &str, enable_animations: &str) -> Motion {
     if parse_uint32_is_one(reduced_motion) || enable_animations.contains("<false>") {
         Motion::Reduced
@@ -710,8 +691,7 @@ fn parse_motion(reduced_motion: &str, enable_animations: &str) -> Motion {
     }
 }
 
-/// "(<1.25>,)": GNOME's text scaling factor (1.25 for Large Text). Returns `None` elsewhere, or
-/// outside 0.5–3.
+/// "(<1.25>,)" for GNOME's Large Text. `None` elsewhere, or outside 0.5–3.
 fn parse_scale(text: &str) -> Option<f32> {
     let n = text.trim().trim_start_matches("(<").split('>').next()?;
     (n.parse::<f32>().ok()).filter(|s| (0.5..=3.0).contains(s))
@@ -722,8 +702,7 @@ fn parse_contrast(text: &str) -> bool {
     parse_uint32_is_one(text)
 }
 
-/// Returns whether a portal's answer "(<uint32 N>,)" holds 1, as the contrast and the
-/// reduced-motion keys answer when they are on.
+/// "(<uint32 N>,)", as the contrast and the reduced-motion keys answer.
 fn parse_uint32_is_one(text: &str) -> bool {
     text.split("uint32 ")
         .nth(1)
@@ -755,9 +734,7 @@ fn parse_accent(text: &str) -> Option<egui::Color32> {
 
 #[cfg(test)]
 mod tests {
-    /// A theme of the user's is named by its file, which is shown escaped, and a built-in one
-    /// by its translated name (#320).
-    /// Risk: a theme file's name adds a line of its own to the menu or the notice.
+    /// Risk: a theme file's name adds a line of its own to the menu or the notice (#320).
     #[test]
     fn an_own_themes_name_is_shown_escaped() {
         assert_eq!(
@@ -770,9 +747,8 @@ mod tests {
         );
     }
 
-    /// The portal's reduced-motion and GNOME's animations switch each ask for less motion, and
-    /// no answer asks for none.
-    /// Risk: the activity line pulses for a user whose desktop asked for less motion.
+    /// No answer asks for none. Risk: the activity line pulses for a user whose desktop asked for
+    /// less motion.
     #[test]
     fn less_motion_is_read_from_either_key() {
         use super::{Motion, parse_motion};
@@ -789,10 +765,8 @@ mod tests {
         assert!(!super::is_built_in("Mine"));
     }
 
-    /// The desktop settings tell when the threads they started have answered and the answers
-    /// were taken, so that a test that counts the frames threads ask for can wait for them
-    /// first (#309).
-    /// Risk: a test counts frames that a desktop settings thread asks for, and fails now and then.
+    /// Risk: a test counts frames that a desktop settings thread asks for, and fails now and then
+    /// (#309).
     #[test]
     fn desktop_settings_tell_when_their_threads_answered() {
         let ctx = eframe::egui::Context::default();
@@ -806,9 +780,8 @@ mod tests {
         }
     }
 
-    /// The user's own theme files are read in the background, and a theme is taken from what
-    /// was read: the user's file of that name, else the built-in theme, else Desktop's. A
-    /// theme file of the user's is listed after the built-in themes.
+    /// The user's file of that name, else the built-in theme, else Desktop's. A theme file of the
+    /// user's is listed after the built-in themes.
     #[test]
     fn a_theme_is_taken_from_the_files_read() {
         let dir = super::own_themes_dir().unwrap();
@@ -839,14 +812,13 @@ mod tests {
         assert_eq!(settings.theme("none such"), super::Theme::default());
     }
 
-    /// Every character of the UI text (and the comments, which cost nothing) is in Inter or
-    /// Phosphor, or a Latin letter: egui 0.37 stopped bundling the emoji fonts, and a glyph no
-    /// font has is drawn as nothing, as the U+23F7 triangle after "Sort by name" was.
+    /// Inter or Phosphor, or a Latin letter. egui bundles no emoji fonts, and a glyph no font has
+    /// is drawn as nothing.
     #[test]
     fn every_glyph_of_the_ui_text_is_in_a_font_glimt_ships() {
         // What Inter has, of the signs the texts use; the Phosphor icons are U+E000–F8FF.
         const IN_INTER: &str = "©«°±·»¿×–“”„…⁴←↑→↓≈★✓⬆";
-        // Every source file and translation, read from src/ and po/: one added is checked unlisted.
+        // Read from src/ and po/: one added is checked unlisted.
         for (name, text) in crate::support::source_rules::sources() {
             for c in text.chars() {
                 let fine = c.is_ascii()
@@ -862,7 +834,6 @@ mod tests {
         }
     }
 
-    /// The portal's answers broken in thousands of ways: no panic.
     #[test]
     fn survives_broken_desktop_answers() {
         for seed in ["(<uint32 1>,)", "(<(0.93, 0.36, 0.0)>,)", "(<1.25>,)"] {
@@ -910,8 +881,8 @@ mod tests {
             let t = super::Theme::parse(text);
             assert_eq!(t == super::Theme::default(), name == "Desktop", "{name}");
         }
-        // A saved theme reads back as it was shown, also where the selection's fill is darker
-        // than the accent (Dark), as Save as Theme writes the accent the look was made from.
+        // A saved theme reads back as it was shown, also where the selection's fill is darker than
+        // the accent (Dark), as Save as Theme writes the accent the look was made from.
         for name in ["Nord", "Dark"] {
             let (shown, again) = (
                 eframe::egui::Context::default(),
@@ -941,15 +912,10 @@ mod tests {
         );
     }
 
-    /// A link keeps WCAG AA (4.5) on the panel, a window and a grid's stripe in every built-in
-    /// theme on a dark and on a light desktop, and with a desktop's orange or yellow accent. An
-    /// accent that needs it is changed only as far as the link needs (under 5 where it changed).
-    /// The same holds for the text drawn on the selection's fill (a selected item, a menu's row
-    /// that is on, selected text), which egui draws in the theme's override of the text colour
-    /// where there is one, else in the selection's own.
-    /// Risk: a link in GNOME's blue on a light window (3.7) or on a stripe (3.1), white text on
-    /// Dark's or GNOME's blue (3.3, 3.8), or a theme's own text colour on its accent (white on
-    /// High Contrast's gold, 1.4), which could hardly be read.
+    /// WCAG AA (4.5) in every built-in theme on a dark and on a light desktop, and with a desktop's
+    /// orange or yellow accent. An accent that needs it is changed only as far as the link needs
+    /// (under 5 where it changed). The text on the selection's fill is drawn by egui in the theme's
+    /// override of the text colour where there is one, else in the selection's own.
     #[test]
     fn links_and_text_on_the_selection_are_readable_in_every_look() {
         use crate::ui::file_list::contrast;
@@ -995,11 +961,8 @@ mod tests {
         }
     }
 
-    /// A striped grid's stripe stands out from the panel and from the window by
-    /// `STRIPE_CONTRAST`, and the text, the strong text and a button's text on it keep WCAG AA
-    /// (4.5), in every built-in theme on a dark and on a light desktop.
-    /// Risk: the stripes vanish in a theme, as egui's faint colour did in Dark (1.04), or make
-    /// the text on them hard to read.
+    /// By `STRIPE_CONTRAST`, with every text on them at WCAG AA (4.5) or more, in every built-in
+    /// theme on a dark and on a light desktop.
     #[test]
     fn stripes_show_in_every_theme_and_keep_the_text_readable() {
         use crate::ui::file_list::contrast;
@@ -1030,9 +993,7 @@ mod tests {
         }
     }
 
-    /// In a user's theme whose text only just keeps WCAG AA (4.5) on its background, light or
-    /// dark, the stripe never lowers the text's contrast.
-    /// Risk: the stripe taken toward the side the text is on, so #767676 on white falls to 4.06.
+    /// Risk: the stripe is taken toward the side the text is on, so #767676 on white falls to 4.06.
     #[test]
     fn stripes_keep_a_users_faint_text_readable() {
         use crate::ui::file_list::contrast;
@@ -1056,11 +1017,9 @@ mod tests {
         }
     }
 
-    /// Dim text keeps WCAG AA (4.5) on every background it is drawn on, and reads as dimmer than
-    /// the text: the text stands out from the window by at least 1.25 times as much. This holds
-    /// in every built-in theme on a dark and on a light desktop.
-    /// Risk: a weak label, a hint or a menu's keys that cannot be read, as egui's own dim text
-    /// (2.5 to 2.9 in most themes) could not, or dim text that looks like the text.
+    /// WCAG AA (4.5) on every background dim text is drawn on, and the text stands out from the
+    /// window by at least 1.25 times as much, in every built-in theme on a dark and on a light
+    /// desktop.
     #[test]
     fn dim_text_is_readable_and_dimmer_in_every_theme() {
         use crate::ui::file_list::contrast;
@@ -1099,7 +1058,6 @@ mod tests {
         }
     }
 
-    /// Theme files broken in thousands of ways: read without a panic.
     #[test]
     fn survives_broken_themes() {
         let seed = "dark = true\naccent=#88c0d0\nradius=9\ntext=#fff\ntext_size=15\n";

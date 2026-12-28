@@ -1,17 +1,15 @@
-//! Screen readers such as Orca (`cargo build --features accessibility`): eframe's AccessKit
-//! gives them the menus, buttons, lists and dialogs; here the shown image gets a text, read
-//! again each time the user browses, and the notices are read out as they come. Built without
-//! the feature, none of this is in Glimt.
+//! Screen readers such as Orca (`cargo build --features accessibility`): eframe's AccessKit gives
+//! them the menus, buttons, lists and dialogs. Here the shown image gets a text, and the notices
+//! are read out as they come.
 
 use crate::App;
 use crate::support::format::ShownText;
 use eframe::egui;
 
 impl App {
-    /// The shown image for a screen reader: its IPTC alt text, name, place in the list, stars,
-    /// keywords, comment and extended description (which a tool can fill). The image area
-    /// keeps the focus while nothing else has it and no dialog is open, so browsing reads out
-    /// the next image.
+    /// Its IPTC alt text, name, place in the list, stars, keywords, comment and extended
+    /// description. The image area keeps the focus while nothing else has it and no dialog is open,
+    /// so browsing reads out the next image.
     pub fn speak_image(&mut self, ui: &egui::Ui, response: &egui::Response) {
         self.image_area_id = Some(response.id);
         let text = if self.list.files().is_empty() {
@@ -72,8 +70,7 @@ impl App {
         }
     }
 
-    /// The shown image's place in the list as a screen reader says it, such as "3 of 16". A
-    /// search can hide the shown image, which then has no row, so the reader hears that it is
+    /// "3 of 16". A shown image that the search hides has no row, so the reader hears that it is
     /// not among the matches instead of the dash the status bar shows.
     pub(crate) fn spoken_place(&self) -> ShownText {
         use crate::support::format::thousands;
@@ -92,16 +89,15 @@ impl App {
     }
 }
 
-/// Gives a screen reader `notice`, the text shown at the foot of `area`, as a status that it
-/// reads out when the text changes, without moving the focus. The status is there in every
-/// frame, empty while there is no notice, because a screen reader reads a change in a status
-/// it knows, not always one that appears with its text. A notice given again with the same text
-/// is read out again too. Its status then gains or loses a space at its end, because an
-/// unchanged status is not read out.
+/// A status that a screen reader reads out when the text changes, without moving the focus. It is
+/// there in every frame, empty while there is no notice, because a screen reader reads a change in
+/// a status it knows, not always one that appears with its text. When a notice is given again with
+/// the same text, its status gains or loses a space at its end, because an unchanged status is not
+/// read out.
 pub(crate) fn speak_notice(ui: &egui::Ui, area: egui::Rect, notice: &crate::viewer::view::Notice) {
     let id = egui::Id::unique("glimt-notice");
     // Each notice given has a number of its own, which tells a notice given again from the one
-    // already read out, also when the text is the same.
+    // already read out.
     let number = notice.number();
     let (last_number, last_status) = (ui.ctx())
         .data(|d| d.get_temp::<(Option<u64>, ShownText)>(id))
@@ -119,8 +115,8 @@ pub(crate) fn speak_notice(ui: &egui::Ui, area: egui::Rect, notice: &crate::view
         text
     };
     (ui.ctx()).data_mut(|d| d.insert_temp(id, (number, status.clone())));
-    // A line along the area's foot, where the notice shows, and not an empty box, which a
-    // screen reader may leave out as outside what it is in.
+    // A line along the area's foot, where the notice shows, and not an empty box, which a screen
+    // reader may leave out as outside what it is in.
     let at = egui::Rect::from_min_max(
         area.left_bottom() - egui::vec2(0.0, 1.0),
         area.right_bottom(),
@@ -135,8 +131,7 @@ mod tests {
     use crate::support::test_support::app_on;
     use eframe::egui;
 
-    /// The place read out is the row among the matches, and a shown image the search hides is
-    /// said to be outside them, not "– of 3".
+    /// Risk: the place is read out as "– of 3".
     #[test]
     fn a_hidden_image_is_not_among_the_matches() {
         let dir = crate::support::test_support::temp_dir();
@@ -150,8 +145,7 @@ mod tests {
         assert_eq!(app.spoken_place(), "2 of 3");
     }
 
-    /// The grid in the image area reads out the image shown, as the image does, so a move in it
-    /// with the arrows is heard, and each of its cells says which file it is.
+    /// A move in it with the arrows is heard, and each of its cells says which file it is.
     #[test]
     fn the_grid_in_the_image_area_speaks() {
         let dir = crate::support::test_support::temp_dir();
@@ -170,8 +164,8 @@ mod tests {
         assert!(said(egui::Role::ListItem, "b.png"));
     }
 
-    /// A notice is a status that a screen reader reads out as it comes, over the image and over
-    /// the grid in the image area, and the status stays, empty, while there is no notice.
+    /// Over the image and over the grid in the image area. The status stays, empty, while there is
+    /// no notice.
     #[test]
     fn notices_are_read_out() {
         let dir = crate::support::test_support::temp_dir();
@@ -206,8 +200,8 @@ mod tests {
         );
         app.notice.give("Moved 1 file".into());
         assert_eq!(status(&mut app, true), Some(("Moved 1 file".into(), true)));
-        // The same notice given again is read out again: its status changes, but not in the
-        // frames that only show it, and back and forth for each time it is given.
+        // The same notice given again is read out again: its status changes, but not in the frames
+        // that only show it, and back and forth for each time it is given.
         let mut heard = vec!["Moved 1 file".to_owned()];
         for _ in 0..2 {
             app.notice.give("Moved 1 file".into());
@@ -221,8 +215,7 @@ mod tests {
             heard.push(again);
             assert_eq!(status(&mut app, true).map(|s| s.0).as_ref(), heard.last());
         }
-        // A notice given twice before a frame is read out again too. Its text often got the
-        // address of the text it replaced, which was how a notice given again was told before.
+        // A notice given twice before a frame is read out again too.
         app.notice.give("Moved 1 file".into());
         app.notice.give("Moved 1 file".into());
         let (again, _) = status(&mut app, true).unwrap();

@@ -23,34 +23,31 @@ use std::time::Instant;
 /// Where the popup IDs of the menu bar's menus are kept, for `scroll_menu` and `close_menus`.
 pub(crate) const BAR_MENUS: &str = "menu bar menus";
 
-/// The most files that Open With Default App opens without asking first, as many as Nautilus
-/// opens without asking.
+/// As many as Nautilus opens without asking.
 const OPENED_WITHOUT_ASKING: usize = 5;
 
-/// Open With's applications: each one's name and desktop file.
+/// Each application's name and desktop file.
 type Apps = Vec<(String, PathBuf)>;
 
-/// Open With's programs for each file type, read in the background.
 #[derive(Default)]
 pub(crate) struct OpenWith {
-    /// The applications by file extension, or by the whole path for a file without one. An
-    /// entry is asked for once in the background, and then kept with the time it came.
+    /// By file extension, or by the whole path for a file without one. An entry is asked for once
+    /// in the background, and then kept with the time it came.
     apps: HashMap<String, AppsLookup>,
 }
 
-/// One entry of `OpenWith`: the question still running, or its answer and when it came.
+/// The question still running, or its answer and when it came.
 enum AppsLookup {
     Asking(Receiving<Apps>),
     Found(Apps, Instant),
 }
 
 impl OpenWith {
-    /// How long an empty answer is kept. gio may have timed out on a sleeping share, or the
-    /// thread may have panicked, so the question is asked again after this.
+    /// How long an empty answer is kept. gio may have timed out on a sleeping share, or the thread
+    /// may have panicked, so the question is asked again after this.
     const RETRY: std::time::Duration = std::time::Duration::from_secs(60);
 
-    /// Finds the applications for the file type `key` with `ask`, in a thread of its own the
-    /// first time. Returns `None` while that thread runs.
+    /// Asks with `ask`, in a thread of its own the first time. `None` while that thread runs.
     fn apps_for_type(
         &mut self,
         key: &str,
@@ -88,44 +85,33 @@ impl OpenWith {
     }
 }
 
-/// A part of a label of parts (`DrawShown::show_parts`): a shown text in its own format, such
-/// as a key's name drawn as a key cap among plain text.
+/// A shown text in its own format, such as a key's name drawn as a key cap among plain text.
 pub(crate) struct ShownPart {
     pub(crate) text: ShownText,
     pub(crate) format: egui::TextFormat,
-    /// Where the rows start that the part's paragraph wraps onto, in points from the left: the
-    /// hanging indent of a list's item, whose wrapped rows start under its text, not under its
-    /// dash. The part that starts a paragraph sets it for the whole paragraph.
+    /// Where the rows start that the part's paragraph wraps onto, in points from the left: a list's
+    /// item wraps under its text, not under its dash. The part that starts a paragraph sets it for
+    /// the whole paragraph.
     pub(crate) wrap_indent: f32,
 }
 
-/// The ways a shown text is drawn other than a button: a label, a weak, strong or heading label,
-/// a label of parts in their own formats, a tooltip, a combo box's text, a field's hint, a
-/// slider's text, a part of a laid out text, a text painted by hand, a window's title, a
-/// collapsing header and what a screen reader says.
-/// Each takes a `ShownText`, so a raw name or a `String` cannot be drawn, and `clippy.toml`
-/// refuses the egui call each of them makes. egui's `From<String>` and `From<&str>` for
-/// `RichText` and `WidgetText` stay open, as an impl's method has no path that clippy can
-/// refuse, and refusing `From::from` itself would refuse every conversion. So review holds a
-/// `"…".into()` given to an egui widget.
+/// The ways a shown text is drawn other than a button. Each takes a `ShownText`, so a raw name or a
+/// `String` cannot be drawn, and `clippy.toml` refuses the egui call each of them makes. egui's
+/// `From<String>` and `From<&str>` for `RichText` and `WidgetText` stay open, as an impl's method
+/// has no path that clippy can refuse. So review holds a `"…".into()` given to an egui widget.
 pub(crate) trait DrawShown {
-    /// Draws `text` as a label.
     fn show_label(&mut self, text: impl AsRef<ShownText>) -> egui::Response;
-    /// Draws `text` as a label in the weak colour.
     fn show_weak(&mut self, text: impl AsRef<ShownText>) -> egui::Response;
-    /// Draws `text` as a heading.
     fn show_heading(&mut self, text: impl AsRef<ShownText>) -> egui::Response;
-    /// Draws `text` as a label in the strong colour.
     fn show_strong(&mut self, text: impl AsRef<ShownText>) -> egui::Response;
-    /// Draws `text` as a label in the look that `style` gives it, such as a colour, a size or
-    /// the code font (`egui::RichText::code`).
+    /// In the look that `style` gives it, such as a colour, a size or the code font.
     fn show_styled(
         &mut self,
         text: impl AsRef<ShownText>,
         style: impl FnOnce(egui::RichText) -> egui::RichText,
     ) -> egui::Response;
-    /// Draws `parts` one after the other as one label, which wraps at the width there is and
-    /// is read whole to a screen reader.
+    /// One after the other as one label, which wraps at the width there is and is read whole to a
+    /// screen reader.
     fn show_parts(&mut self, parts: &[ShownPart]) -> egui::Response;
 }
 
@@ -169,9 +155,7 @@ impl DrawShown for egui::Ui {
 
 /// A tooltip of a shown text, which egui's own `on_hover_text` would take as any `String`.
 pub(crate) trait ShownTip {
-    /// Shows `text` while the pointer is on the widget.
     fn tip(self, text: impl AsRef<ShownText>) -> egui::Response;
-    /// Shows `text` beside the pointer while it is on the widget.
     fn tip_at_pointer(self, text: impl AsRef<ShownText>) -> egui::Response;
 }
 
@@ -186,9 +170,8 @@ impl ShownTip for egui::Response {
     }
 }
 
-/// The grey text an empty text field shows, as a shown text.
+/// The grey text an empty text field shows.
 pub(crate) trait ShownHint {
-    /// Returns the field showing `text` while it is empty.
     fn hint(self, text: impl AsRef<ShownText>) -> Self;
 }
 
@@ -199,9 +182,8 @@ impl ShownHint for egui::TextEdit<'_> {
     }
 }
 
-/// The text beside a slider, as a shown text.
+/// The text beside a slider.
 pub(crate) trait ShownSlider {
-    /// Returns the slider with `text` beside it.
     fn shown_text(self, text: impl AsRef<ShownText>) -> Self;
 }
 
@@ -212,9 +194,8 @@ impl ShownSlider for egui::Slider<'_> {
     }
 }
 
-/// The unit after a number to drag or slide, such as " %", as a shown text.
+/// The unit after a number to drag or slide, such as " %".
 pub(crate) trait ShownUnit {
-    /// Returns the field with `text` after its number.
     fn unit(self, text: impl AsRef<ShownText>) -> Self;
 }
 
@@ -232,9 +213,9 @@ impl ShownUnit for egui::DragValue<'_> {
     }
 }
 
-/// A part of a laid out text, as a shown text.
+/// A part of a laid out text.
 pub(crate) trait ShownLayout {
-    /// Adds `text` at the end, after `leading_space` points, in `format`.
+    /// After `leading_space` points.
     fn append_shown(&mut self, text: &ShownText, leading_space: f32, format: egui::TextFormat);
 }
 
@@ -245,9 +226,8 @@ impl ShownLayout for egui::text::LayoutJob {
     }
 }
 
-/// The text a closed combo box shows, as a shown text.
+/// The text a closed combo box shows.
 pub(crate) trait ShownChoice {
-    /// Returns the combo box showing `text` while it is closed.
     fn selected(self, text: impl AsRef<ShownText>) -> Self;
 }
 
@@ -258,9 +238,9 @@ impl ShownChoice for egui::ComboBox<'_> {
     }
 }
 
-/// A text painted by hand, as a shown text.
+/// A text painted by hand.
 pub(crate) trait PaintShown {
-    /// Paints `text` at `at`, placed by `anchor`, in `font` and `colour`, and returns where.
+    /// At `at`, placed by `anchor`. Returns where it was painted.
     fn show_text(
         &self,
         at: egui::Pos2,
@@ -269,14 +249,14 @@ pub(crate) trait PaintShown {
         font: egui::FontId,
         colour: egui::Color32,
     ) -> egui::Rect;
-    /// Lays out `text` on one line in `font` and `colour`, to be measured or painted.
+    /// On one line, to be measured or painted.
     fn layout_shown(
         &self,
         text: impl AsRef<ShownText>,
         font: egui::FontId,
         colour: egui::Color32,
     ) -> std::sync::Arc<egui::Galley>;
-    /// Lays out `text` in `font` and `colour`, broken into lines of at most `width`.
+    /// Broken into lines of at most `width`.
     fn layout_shown_wrapped(
         &self,
         text: impl AsRef<ShownText>,
@@ -343,7 +323,7 @@ impl From<&ShownText> for egui::RichText {
     }
 }
 
-/// The title of a menu or submenu: a shown text, or one with an icon before it (`with_icon`).
+/// A shown text, or one with an icon before it (`with_icon`).
 pub(crate) struct MenuTitle(egui::WidgetText);
 
 impl From<ShownText> for MenuTitle {
@@ -365,10 +345,8 @@ impl From<egui::text::LayoutJob> for MenuTitle {
 }
 
 impl crate::App {
-    // ---- Settings and the menus that change them ----
-
-    /// Returns the theme shown: the chosen one, from its file as last read, or High Contrast
-    /// while the desktop asks for it, unless that is turned off.
+    /// The chosen one, from its file as last read, or High Contrast while the desktop asks for it,
+    /// unless that is turned off.
     fn shown_theme(&self) -> theme::Theme {
         let name = match self.desktop_settings.look().high_contrast && self.config.follow_contrast {
             true => theme::HIGH_CONTRAST,
@@ -377,12 +355,12 @@ impl crate::App {
         self.desktop_settings.theme(name)
     }
 
-    /// Returns the accent of the look shown, which Save as Theme writes.
+    /// Save as Theme writes it.
     pub(crate) fn shown_accent(&self) -> egui::Color32 {
         theme::accent_of(&self.shown_theme(), self.desktop_settings.look().accent)
     }
 
-    /// The theme shown (`shown_theme`), with the desktop's look where it sets none.
+    /// With the desktop's look where the theme sets none.
     pub(crate) fn apply_theme(&self, ctx: &egui::Context) {
         let look = self.desktop_settings.look();
         theme::apply(ctx, &self.shown_theme(), look.dark, look.accent);
@@ -390,7 +368,6 @@ impl crate::App {
         ctx.set_zoom_factor(self.config.ui_scale as f32 / 100.0 * desktop.unwrap_or(1.0));
     }
 
-    /// View → Theme: the themes to choose from, then where to make and find more.
     pub(crate) fn theme_menu(&mut self, ui: &mut egui::Ui) {
         for name in self.desktop_settings.theme_names(ui.ctx()) {
             let icon = match name.as_str() {
@@ -402,8 +379,8 @@ impl crate::App {
                 theme::HIGH_CONTRAST_LIGHT => theme::icon::HALF_TILT,
                 _ => theme::icon::BRUSH,
             };
-            // Chosen again too, so a theme file just edited shows, as the open menu reads the
-            // files again every second.
+            // Chosen again too, so a theme file just edited shows, as the open menu reads the files
+            // again every second.
             let shown = theme::shown_name(&name);
             #[allow(clippy::disallowed_methods)] // It has an icon before the text, noted below.
             let radio = ui.radio(self.config.theme == name, with_icon(ui, icon, shown));
@@ -420,7 +397,7 @@ impl crate::App {
         }
     }
 
-    /// Save as Theme…, Open Themes Folder and Get More Themes…, in View → Theme and Preferences.
+    /// In View → Theme and Preferences.
     pub(crate) fn theme_buttons(&mut self, ui: &mut egui::Ui) {
         if button(ui, tr("Save as Theme…")).clicked() {
             self.dialogs.ask_theme_name();
@@ -438,14 +415,12 @@ impl crate::App {
         }
     }
 
-    /// Preload `n` images on each side.
     pub(crate) fn set_preload(&mut self, n: usize) {
         self.decoding.set_preload(n);
         self.refill_preload();
         self.config.preload = n;
     }
 
-    /// Decode everything again with or without EXIF rotation.
     pub(crate) fn set_auto_rotate(&mut self, on: bool) {
         self.config.auto_rotate = on;
         self.config.save();
@@ -454,7 +429,6 @@ impl crate::App {
         self.redecode();
     }
 
-    /// Decode everything again through another view filter.
     pub(crate) fn set_view_filter(&mut self, f: usize) {
         self.config.view_filter = f;
         self.config.save();
@@ -462,7 +436,6 @@ impl crate::App {
         self.redecode();
     }
 
-    /// Decode everything again with or without colour management.
     pub(crate) fn set_color_management(&mut self, on: bool) {
         self.config.color_management = on;
         self.config.save();
@@ -470,15 +443,14 @@ impl crate::App {
         self.redecode();
     }
 
-    /// Show everything through the screen profile in `path` (empty: none, the screen is sRGB).
-    /// The file is read in the background, and the setting changes when it could be
-    /// (`receive_profile_changes`).
+    /// Empty for none: the screen is sRGB. The file is read in the background, and the setting
+    /// changes when it could be (`receive_profile_changes`).
     pub(crate) fn set_screen_profile(&mut self, ctx: &egui::Context, path: String) {
         let asked = ProfileAsked::Screen { path, chosen: true };
         self.decoding.profile_changes().ask(&self.busy, ctx, asked);
     }
 
-    /// Whether the desktop's screen profile goes before the chosen one; read from colord when on.
+    /// Whether the desktop's screen profile goes before the chosen one.
     pub(crate) fn set_desktop_profile(&mut self, on: bool, ctx: &egui::Context) {
         self.config.desktop_profile = on;
         self.config.save();
@@ -488,8 +460,8 @@ impl crate::App {
         self.choose_screen_profile(ctx);
     }
 
-    /// Show through the desktop's screen profile when it counts and colord has one, else through
-    /// the chosen one. Its file is read in the background.
+    /// The desktop's when it counts and colord has one, else the chosen one. Its file is read in
+    /// the background.
     pub(crate) fn choose_screen_profile(&mut self, ctx: &egui::Context) {
         let path = match self.desktop_settings.screen_profile() {
             Some(p) if self.config.desktop_profile => p.to_owned(),
@@ -502,16 +474,14 @@ impl crate::App {
         self.decoding.profile_changes().ask(&self.busy, ctx, asked);
     }
 
-    /// The profile for images without one: srgb, adobe, p3 or an ICC file, read in the
-    /// background.
+    /// The profile for images without one: srgb, adobe, p3 or an ICC file, read in the background.
     pub(crate) fn set_input_profile(&mut self, ctx: &egui::Context, name: String) {
         let asked = ProfileAsked::Input { name };
         self.decoding.profile_changes().ask(&self.busy, ctx, asked);
     }
 
-    /// Takes the colour profiles read and set in the background: a chosen one is kept in the
-    /// settings once it could be read, and the images are decoded again in its colours. A file
-    /// that is not an RGB profile is told, and the profile before it stays.
+    /// A chosen profile is kept in the settings once it could be read. A file that is not an RGB
+    /// profile is told, and the profile before it stays.
     pub(crate) fn receive_profile_changes(&mut self, ctx: &egui::Context) {
         while let Some((set, _pointer)) = self.decoding.profile_changes().next() {
             match (set.asked, set.done) {
@@ -544,7 +514,7 @@ impl crate::App {
         self.redecode();
     }
 
-    /// The rendering intent, from `INTENTS`.
+    /// From `INTENTS`.
     pub(crate) fn set_rendering_intent(&mut self, name: String) {
         set_intent(&name);
         self.config.rendering_intent = name;
@@ -552,7 +522,7 @@ impl crate::App {
         self.redecode();
     }
 
-    /// The menu bar, as Geeqie's, and the toolbar under it.
+    /// As Geeqie's, and the toolbar under it.
     pub(crate) fn menu_bar(&mut self, ui: &mut egui::Ui, chosen: &mut Option<Action>) {
         let bar = egui::Panel::top("menu").show(ui, |ui| {
             egui::MenuBar::new().ui(ui, |ui| {
@@ -571,7 +541,6 @@ impl crate::App {
         }
     }
 
-    /// The File menu.
     fn menu_file(&mut self, ui: &mut egui::Ui, chosen: &mut Option<Action>) {
         menu_item(ui, chosen, Action::OpenFile);
         menu_item(ui, chosen, Action::OpenFolder);
@@ -590,8 +559,7 @@ impl crate::App {
         menu_item(ui, chosen, Action::PlayVideo);
         menu_item(ui, chosen, Action::SaveAs);
         menu_item(ui, chosen, Action::Print);
-        // Only for a file of several frames or pages: the menu stays as it was
-        // for every other one.
+        // Only for a file of several frames or pages.
         if self.frame_count() > 1 {
             menu_item(ui, chosen, Action::SaveFrame);
             menu_item(ui, chosen, Action::ExportFrames);
@@ -609,7 +577,6 @@ impl crate::App {
         menu_item(ui, chosen, Action::Quit);
     }
 
-    /// The Go menu.
     fn menu_go(&mut self, ui: &mut egui::Ui, chosen: &mut Option<Action>) {
         menu_item(ui, chosen, Action::First);
         menu_item(ui, chosen, Action::Previous);
@@ -624,7 +591,6 @@ impl crate::App {
         menu_item(ui, chosen, Action::FocusSearch);
     }
 
-    /// The Select menu.
     fn menu_select(&mut self, ui: &mut egui::Ui, chosen: &mut Option<Action>) {
         menu_item(ui, chosen, Action::SelectAll);
         menu_item(ui, chosen, Action::SelectNone);
@@ -635,7 +601,6 @@ impl crate::App {
         menu_item(ui, chosen, Action::CopyFilesToClipboard);
     }
 
-    /// The Edit menu.
     fn menu_edit(&mut self, ui: &mut egui::Ui, chosen: &mut Option<Action>) {
         menu_item(ui, chosen, Action::Undo);
         ui.separator();
@@ -706,7 +671,6 @@ impl crate::App {
         menu_item(ui, chosen, Action::Preferences);
     }
 
-    /// The View menu: layout, theme, colour, filter and zoom, the panels, and the slideshow.
     fn menu_view(&mut self, ui: &mut egui::Ui, chosen: &mut Option<Action>) {
         self.layout_menu(ui, chosen);
         scroll_menu(ui, with_icon(ui, theme::icon::PALETTE, tr("Theme")), |ui| {
@@ -752,8 +716,8 @@ impl crate::App {
         menu_toggle(ui, chosen, c.show_hidden, Action::HiddenFiles);
         menu_toggle(ui, chosen, c.thumbnails, Action::Thumbnails);
         menu_toggle(ui, chosen, c.icon_grid, Action::IconGrid);
-        // Ticked only while the grid shows: from an image opened from it, the item goes back to
-        // the grid, as G and Esc do.
+        // From an image opened from the grid, the item goes back to it, as G and Esc do, so it is
+        // ticked only while the grid shows.
         let grid = self.panel.is_area_grid_shown();
         menu_toggle(ui, chosen, grid, Action::ImageAreaGrid);
         let size = with_icon(ui, theme::icon::SIZE, tr("Thumbnail Size"));
@@ -804,7 +768,6 @@ impl crate::App {
         );
     }
 
-    /// The Window menu.
     fn menu_window(&mut self, ui: &mut egui::Ui, chosen: &mut Option<Action>) {
         menu_item(ui, chosen, Action::NewWindow);
         menu_item(ui, chosen, Action::CloseWindow);
@@ -816,7 +779,6 @@ impl crate::App {
         menu_toggle(ui, chosen, pointer, Action::ProjectorPointer);
     }
 
-    /// The Help menu.
     fn menu_help(&mut self, ui: &mut egui::Ui, chosen: &mut Option<Action>) {
         menu_item(ui, chosen, Action::Help);
         menu_item(ui, chosen, Action::Shortcuts);
@@ -863,12 +825,12 @@ impl crate::App {
         menu_item(ui, chosen, Action::DeletePermanently);
     }
 
-    /// Edit → Tools: run one on the selected files, or the shown one, in the background. The
-    /// files are read again afterwards, as tools change them.
+    /// On the targets, in the background. The files are read again afterwards, as tools change
+    /// them.
     pub(crate) fn tools_menu(&mut self, ui: &mut egui::Ui) {
         scroll_menu(ui, with_icon(ui, theme::icon::TOOL, tr("Tools")), |ui| {
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-            // The folder to open is looked for only when it is opened, in its thread.
+            // Looked for only when it is opened, in its thread.
             let glimt_home = xdg_dir("XDG_DATA_HOME", ".local/share", "glimt");
             let tools = self.tools.listed().to_vec();
             if tools.is_empty() {
@@ -880,8 +842,8 @@ impl crate::App {
                     chosen = Some(k);
                 }
             }
-            // A tool that is still running, an editor left open or a script that hangs, is
-            // ended here with what it started, in the background (it is given a second).
+            // A tool that is still running, an editor left open or a script that hangs, is ended
+            // here with what it started, in the background (it is given a second).
             let running = lock_even_if_poisoned(&self.tools_running).clone();
             if !running.is_empty() {
                 ui.separator();
@@ -927,13 +889,13 @@ impl crate::App {
         });
     }
 
-    /// Runs `tool` on the files at `targets`, in the background.
+    /// In the background.
     fn run_tool(&mut self, ctx: &egui::Context, tool: tools::Tool, targets: Targets) {
         let listed: Vec<_> = targets.iter().map(|&i| self.listed_file(i)).collect();
         let targets: Vec<PathBuf> = targets.iter().map(|&i| self.path(i)).collect();
-        // A turned image still being saved would be written over the tool's edit. The
-        // files are held while the tool runs, so a delete, move or rename of them waits.
-        // The thread lets go of the files the tool does not take once it has sorted them.
+        // A turned image still being saved would be written over the tool's edit. The files are
+        // held while the tool runs, and the thread lets go of those the tool does not take once it
+        // has sorted them.
         let any_work = crate::files::file_ops::Waits::ForAnyWork;
         let Some(held_back) = self.hold_back_while_writing(targets, any_work) else {
             return;
@@ -943,19 +905,19 @@ impl crate::App {
         let (tx, ctx) = (self.notice_sender.clone(), ctx.clone());
         let awaited = self.decoding.images_awaited().clone();
         threads::spawn(Busy::NoPointer(Unwaited::ProgramLeftOpen), move || {
-            // A panic here is told, as no answer would come of the report sent through
-            // `report_tx`, which the window keeps (#395).
+            // A panic here is told, as no answer would come of the report sent through `report_tx`,
+            // which the window keeps (#395).
             let ran = threads::catch_panic(|| {
-                // Each file is looked at on a share only after the images the window waits
-                // for, as every other look in the background is (#294).
+                // On a share each file is looked at only after the images the window waits for
+                // (#294).
                 let mut gate = crate::model::listing::ReadsFirst::for_files_anywhere(&awaited);
                 for file in &listed {
                     gate.before_a_look(file.path());
                     #[cfg(test)]
                     crate::support::threads::panic_in_a_test_at(file.path());
                 }
-                // A file whose name another file has taken since the list was read is not given
-                // to the tool, which may change it.
+                // A file whose name another file has taken since the list was read is not given to
+                // the tool, which may change it.
                 let (targets, refused) = crate::files::file_io::still_listed(listed);
                 if let Some(first) = refused.into_iter().next() {
                     tx.send_failed_write(first);
@@ -1000,9 +962,8 @@ impl crate::App {
         });
     }
 
-    /// The Open With submenu. It lists the applications registered for the type of the first
-    /// selected file, or of the shown one, and the chosen one opens the selected files (or the
-    /// shown one). The right-click menu selects the file it was opened on, so it is that type.
+    /// The applications registered for the type of the first selected file, or of the shown one.
+    /// The chosen one opens the targets.
     pub(crate) fn open_with_menu(&mut self, ui: &mut egui::Ui) {
         let first = self.first_target();
         let Some(name) = self.list.files().get(first) else {
@@ -1034,7 +995,7 @@ impl crate::App {
                 if icon_button(ui, theme::icon::APP, tr("Choose Application…")).clicked()
                     && let Some(targets) = self.targets()
                 {
-                    // Each selected file (or the shown one), the chooser asking for each.
+                    // The chooser asks for each file.
                     let files: Vec<PathBuf> = targets.iter().map(|&i| self.path(i)).collect();
                     let tx = self.notice_sender.clone();
                     threads::spawn(Busy::NoPointer(Unwaited::ProgramLeftOpen), move || {
@@ -1082,10 +1043,7 @@ impl crate::App {
         });
     }
 
-    /// Opens the selected files, or the shown one, in the desktop's default application, as
-    /// the Open With submenu opens them in the one chosen there. Each file starts a program of
-    /// its own, so more than a few are asked about first. Before, Ctrl+A and this started a
-    /// program for each of thousands of files.
+    /// Each file starts a program of its own, so more than a few are asked about first.
     pub(crate) fn open_targets_in_default_app(&mut self, targets: Targets) {
         let files: Vec<PathBuf> = targets.iter().map(|&i| self.path(i)).collect();
         match files.len() > OPENED_WITHOUT_ASKING {
@@ -1094,8 +1052,8 @@ impl crate::App {
         }
     }
 
-    /// Opens each of `files` in `command_line`, or in the default application when
-    /// `command_line` is empty. It runs in its own thread, which waits for each program to exit.
+    /// In the default application when `command_line` is empty. It runs in its own thread, which
+    /// waits for each program to exit.
     pub(crate) fn open_in(&self, command_line: &str, files: Vec<PathBuf>) {
         let tx = self.notice_sender.clone();
         let words: Vec<String> = (tools::command_words(command_line).into_iter())
@@ -1105,8 +1063,8 @@ impl crate::App {
             for path in files {
                 if let Err(told) = open_one_in(&words, &path) {
                     let _ = tx.send_error(told);
-                    // In a Flatpak the default application is chosen through the desktop's
-                    // portal, and its Cancel is a failure of gio, which ends them all.
+                    // In a Flatpak the default application is chosen through the desktop's portal,
+                    // and its Cancel is a failure of gio, which ends them all.
                     if words.is_empty() && external::in_flatpak() {
                         break;
                     }
@@ -1115,7 +1073,7 @@ impl crate::App {
         });
     }
 
-    /// Geeqie's toolbar: navigation, zoom, thumbnails, slideshow and preferences.
+    /// Geeqie's toolbar.
     pub(crate) fn toolbar(&mut self, ui: &mut egui::Ui, chosen: &mut Option<Action>) {
         let size = [14.0, 20.0, 28.0][self.config.toolbar_icons.min(2)];
         egui::Panel::top("toolbar").show(ui, |ui| {
@@ -1169,8 +1127,7 @@ impl crate::App {
         });
     }
 
-    /// The View menu's toggles of a setting: the path bar, toolbar, panels, overlay, icons,
-    /// histogram scale and animation. A stepped through an animation plays it on instead.
+    /// A stepped through an animation plays it on instead.
     pub(crate) fn toggle_setting(&mut self, action: Action) {
         self.panel.scroll_to_shown();
         let c = &mut self.config;
@@ -1198,7 +1155,7 @@ impl crate::App {
     }
 }
 
-/// A menu that scrolls when it is taller than the window, instead of running off it.
+/// It scrolls when it is taller than the window.
 pub(crate) fn scroll_menu<R>(
     ui: &mut egui::Ui,
     title: impl Into<MenuTitle>,
@@ -1207,9 +1164,9 @@ pub(crate) fn scroll_menu<R>(
     let title = title.into();
     let name = title.0.text().to_owned();
     let content = |ui: &mut egui::Ui| {
-        // From where it opens to the bottom of the window; submenus open further down. egui
-        // limits a menu to its size the frame before, which a scroll area could only keep or
-        // shrink: the limit is set here instead.
+        // From where it opens to the bottom of the window; submenus open further down. egui limits
+        // a menu to its size the frame before, which a scroll area could only keep or shrink: the
+        // limit is set here instead.
         let margin = ui.spacing().menu_margin.bottom as f32 + ui.spacing().item_spacing.y;
         let max = ui.ctx().content_rect().bottom() - ui.next_widget_position().y - margin;
         ui.set_max_height(max);
@@ -1219,8 +1176,8 @@ pub(crate) fn scroll_menu<R>(
         submenu(ui, title, content);
         return;
     }
-    // A menu of the menu bar. While one of them is open, pointing at another opens that one,
-    // as in GNOME and KDE.
+    // While one of the bar's menus is open, pointing at another opens that one, as in GNOME and
+    // KDE.
     #[allow(clippy::disallowed_methods)] // The one place a menu of the bar is drawn, noted below.
     let response = egui::containers::menu::MenuButton::new(title.0)
         .ui(ui, content)
@@ -1244,9 +1201,8 @@ pub(crate) fn scroll_menu<R>(
     }
 }
 
-/// Close an open menu of the menu bar once the pointer has moved away from the bar and every
-/// open menu for a moment (`away` holds since when). A menu opened from the keyboard stays
-/// while the mouse is still.
+/// Once the pointer has been away from the bar and every open menu for a moment (`away` holds since
+/// when). A menu opened from the keyboard stays while the mouse is still.
 pub(crate) fn close_menus(ctx: &egui::Context, bar: egui::Rect, away: &mut Option<Instant>) {
     let ids: Vec<egui::Id> =
         ctx.data(|d| d.get_temp(egui::Id::unique(BAR_MENUS)).unwrap_or_default());
@@ -1284,32 +1240,28 @@ pub(crate) fn close_menus(ctx: &egui::Context, bar: egui::Rect, away: &mut Optio
     }
 }
 
-/// Returns a window titled `title`, which a caller places and fills.
 pub(crate) fn window<'open>(title: impl AsRef<ShownText>) -> egui::Window<'open> {
     #[allow(clippy::disallowed_methods)] // The one place a window is made.
     egui::Window::new(title.as_ref().as_str())
 }
 
-/// Returns a header of `text` that opens and closes what is under it.
 pub(crate) fn collapsing(text: impl AsRef<ShownText>) -> egui::CollapsingHeader<'static> {
     #[allow(clippy::disallowed_methods)] // The one place a collapsing header is made.
     egui::CollapsingHeader::new(text.as_ref().as_str())
 }
 
-/// Returns `text` as a rich text, which a caller sizes or colours.
 pub(crate) fn rich(text: impl AsRef<ShownText>) -> egui::RichText {
     #[allow(clippy::disallowed_methods)] // The one place a rich text is made.
     egui::RichText::new(text.as_ref().as_str())
 }
 
-/// Returns what a screen reader says of a widget of `role`: `text`.
+/// What a screen reader says of a widget.
 pub(crate) fn spoken(role: egui::Role, enabled: bool, text: &ShownText) -> egui::WidgetInfo {
     #[allow(clippy::disallowed_methods)] // The one place a widget's spoken text is made.
     egui::WidgetInfo::labeled(role, enabled, text.as_str())
 }
 
-/// Returns a layout of `text` on one line in `font` and `colour`, which a caller may cut to a
-/// width before it is laid out.
+/// On one line, which a caller may cut to a width before it is laid out.
 pub(crate) fn single_line(
     text: &ShownText,
     font: egui::FontId,
@@ -1319,21 +1271,19 @@ pub(crate) fn single_line(
     egui::text::LayoutJob::simple_singleline(text.to_string(), font, colour)
 }
 
-/// Returns `builder` with the window's title `title`, which the taskbar, the window list and a
-/// screen reader show.
+/// The taskbar, the window list and a screen reader show the title.
 pub(crate) fn titled(builder: egui::ViewportBuilder, title: &ShownText) -> egui::ViewportBuilder {
     #[allow(clippy::disallowed_methods)] // The one place a new window's title is set.
     builder.with_title(title.as_str())
 }
 
-/// Draws a button of `text` and notes it for the release tests, which click it by its text.
+/// Noted for the release tests, which click it by its text, as every widget below is.
 pub(crate) fn button(ui: &mut egui::Ui, text: impl AsRef<ShownText>) -> egui::Response {
     let text = text.as_ref().as_str();
     #[allow(clippy::disallowed_methods)] // The one place a plain button is drawn.
     noted(&ui.button(text), text)
 }
 
-/// Draws a button of `icon` before `text`, noted by its text as `button` does.
 pub(crate) fn icon_button(
     ui: &mut egui::Ui,
     icon: &'static str,
@@ -1344,7 +1294,6 @@ pub(crate) fn icon_button(
     noted(&ui.button(with_icon(ui, icon, text)), text)
 }
 
-/// Draws a button of `text` that can be clicked only when `on`, noted as `button` does.
 pub(crate) fn button_enabled(
     ui: &mut egui::Ui,
     on: bool,
@@ -1355,19 +1304,17 @@ pub(crate) fn button_enabled(
     noted(&ui.add_enabled(on, egui::Button::new(text)), text)
 }
 
-/// Gives the buttons and drop-down lists drawn in `ui` a background at rest, for the inside of a
-/// window or a dialog. There a flat button reads as text beside the labels; the bars and menus
-/// keep flat buttons that light up under the pointer, as in GNOME and KDE. The background lies
-/// between the window's and the one under the pointer, so a pointer over it still shows.
+/// Gives the buttons and drop-down lists in `ui` a background at rest, for the inside of a window
+/// or a dialog, where a flat button reads as text beside the labels. The background lies between
+/// the window's and the one under the pointer, so a pointer over it still shows.
 pub(crate) fn framed_buttons(ui: &mut egui::Ui) {
     let visuals = ui.visuals_mut();
     let hovered = visuals.widgets.hovered.weak_bg_fill;
     visuals.widgets.inactive.weak_bg_fill = visuals.window_fill.lerp_to_gamma(hovered, 0.65);
 }
 
-/// Draws a button of `text` that removes files, such as Move to Trash, in red with white text,
-/// as GNOME draws a destructive action, so that it stands apart from the buttons beside it. It
-/// can be clicked only when `on`, and is noted as `button` does.
+/// For a button that removes files: red with white text, as GNOME draws a destructive action, so
+/// that it stands apart from the buttons beside it.
 pub(crate) fn destructive_button(
     ui: &mut egui::Ui,
     on: bool,
@@ -1393,15 +1340,14 @@ pub(crate) fn destructive_button(
     .inner
 }
 
-/// Draws a small button of `text`, noted as `button` does.
 pub(crate) fn small_button(ui: &mut egui::Ui, text: impl AsRef<ShownText>) -> egui::Response {
     let text = text.as_ref().as_str();
     #[allow(clippy::disallowed_methods)] // The one place a small button is drawn.
     noted(&ui.small_button(text), text)
 }
 
-/// Draws the caret that opens or closes `name` in a tree, such as the folder tree. A screen
-/// reader is told the name and whether it is open, not the icon's glyph.
+/// Opens or closes `name` in a tree. A screen reader is told the name and whether it is open, not
+/// the icon's glyph.
 pub(crate) fn caret(ui: &mut egui::Ui, open: bool, name: &ShownText) -> egui::Response {
     let icon = match open {
         true => theme::icon::CARET_DOWN,
@@ -1416,7 +1362,6 @@ pub(crate) fn caret(ui: &mut egui::Ui, open: bool, name: &ShownText) -> egui::Re
     toggle
 }
 
-/// Draws a row of `text` that shows whether it is selected (`on`), noted as `button` does.
 pub(crate) fn selectable(
     ui: &mut egui::Ui,
     on: bool,
@@ -1427,8 +1372,7 @@ pub(crate) fn selectable(
     noted(&ui.selectable_label(on, text), text)
 }
 
-/// Draws a row of `text` that sets `current` to `value` when clicked and shows whether it
-/// holds it, noted as `button` does.
+/// Sets `current` to `value` when clicked.
 pub(crate) fn choice<T: PartialEq>(
     ui: &mut egui::Ui,
     current: &mut T,
@@ -1440,16 +1384,14 @@ pub(crate) fn choice<T: PartialEq>(
     noted(&ui.selectable_value(current, value, text), text)
 }
 
-/// Draws a radio button of `text`, on when `on`, noted as `button` does.
 pub(crate) fn radio(ui: &mut egui::Ui, on: bool, text: impl AsRef<ShownText>) -> egui::Response {
     let text = text.as_ref().as_str();
     #[allow(clippy::disallowed_methods)] // The one place a radio button is drawn by its text.
     noted(&ui.radio(on, text), text)
 }
 
-/// Draws a radio button of `text` that sets `current` to `value` when clicked, noted as
-/// `button` does. The response is marked changed when `current` changes, as egui's own
-/// radio_value does.
+/// Sets `current` to `value` when clicked. The response is marked changed when `current` changes,
+/// as egui's own radio_value does.
 pub(crate) fn radio_choice<T: PartialEq>(
     ui: &mut egui::Ui,
     current: &mut T,
@@ -1464,7 +1406,6 @@ pub(crate) fn radio_choice<T: PartialEq>(
     response
 }
 
-/// Draws a checkbox of `text` that turns `on` over when clicked, noted as `button` does.
 pub(crate) fn checkbox(
     ui: &mut egui::Ui,
     on: &mut bool,
@@ -1475,15 +1416,14 @@ pub(crate) fn checkbox(
     noted(&ui.checkbox(on, text), text)
 }
 
-/// Draws a link of `text`, noted as `button` does. The caller opens what it points to.
+/// The caller opens what it points to.
 pub(crate) fn link(ui: &mut egui::Ui, text: impl AsRef<ShownText>) -> egui::Response {
     let text = text.as_ref().as_str();
     #[allow(clippy::disallowed_methods)] // The one place a link is drawn.
     noted(&ui.link(text), text)
 }
 
-/// Draws a button of `title` that opens a submenu drawn by `add`, noted by its title as
-/// `button` does. Returns the button's response.
+/// Returns the button's response.
 pub(crate) fn submenu<R>(
     ui: &mut egui::Ui,
     title: impl Into<MenuTitle>,
@@ -1495,9 +1435,8 @@ pub(crate) fn submenu<R>(
     noted(&ui.menu_button(title, add).response, &name)
 }
 
-/// `text` with the Phosphor `icon` before it, as every row of the menus shows: the icon in the
-/// weak colour, the text in the widget's own (Color32::PLACEHOLDER), so a selected row keeps
-/// its colours. Phosphor's glyphs are all one em wide, so the texts line up.
+/// The icon is in the weak colour and the text in the widget's own (Color32::PLACEHOLDER), so a
+/// selected row keeps its colours. Phosphor's glyphs are all one em wide, so the texts line up.
 pub(crate) fn with_icon(
     ui: &egui::Ui,
     icon: &'static str,
@@ -1516,14 +1455,14 @@ pub(crate) fn with_icon(
     job
 }
 
-/// A menu entry showing the action's shortcut; sets `chosen` when clicked.
+/// With the action's shortcut; sets `chosen` when clicked.
 pub(crate) fn menu_item(ui: &mut egui::Ui, chosen: &mut Option<Action>, action: Action) {
     let text = with_icon(ui, action.icon(), action.label());
     #[allow(clippy::disallowed_methods)] // menu_button notes it by the action's label.
     menu_button(ui, chosen, egui::Button::new(text), action, false);
 }
 
-/// A menu entry with a check mark when `on`.
+/// With a check mark when `on`.
 pub(crate) fn menu_toggle(
     ui: &mut egui::Ui,
     chosen: &mut Option<Action>,
@@ -1540,8 +1479,7 @@ pub(crate) fn menu_toggle(
     menu_button(ui, chosen, button, action, on);
 }
 
-/// Draws a menu entry of `button` with the action's keys after it, and sets `chosen` when it is
-/// clicked. `on` tells whether the entry is a row that is on.
+/// With the action's keys after it. `on` tells whether the entry is a row that is on.
 pub(crate) fn menu_button(
     ui: &mut egui::Ui,
     chosen: &mut Option<Action>,
@@ -1560,9 +1498,8 @@ pub(crate) fn menu_button(
     }
 }
 
-/// Returns the colour of a menu row's keys: the dim text's colour, or the row's own text colour
-/// when the row is on. A row that is on is drawn in the accent colour, on which no dim grey can
-/// be read, so its keys follow its label, as its icon does.
+/// The dim text's colour, or the row's own text colour when the row is on, as no dim grey can be
+/// read on the accent.
 fn keys_colour(visuals: &egui::Visuals, on: bool) -> egui::Color32 {
     match on {
         true => visuals.selection.stroke.color,
@@ -1570,7 +1507,7 @@ fn keys_colour(visuals: &egui::Visuals, on: bool) -> egui::Color32 {
     }
 }
 
-/// Returns the tooltip of an icon that does `action`: its name and shortcut.
+/// The action's name and shortcut.
 pub(crate) fn tip_of(ctx: &egui::Context, action: Action) -> ShownText {
     match shortcut_text(ctx, action) {
         Some(keys) => tf!("{label} ({keys})", label = action.label(), keys),
@@ -1578,7 +1515,7 @@ pub(crate) fn tip_of(ctx: &egui::Context, action: Action) -> ShownText {
     }
 }
 
-/// A toolbar button with the action's name and shortcut as tooltip.
+/// With the action's name and shortcut as tooltip.
 pub(crate) fn tool_button(
     ui: &mut egui::Ui,
     chosen: &mut Option<Action>,
@@ -1595,12 +1532,12 @@ pub(crate) fn tool_button(
     }
 }
 
-/// Opens `path` in the program of `words`, or in the default application when `words` is
-/// empty, and waits for that program to exit. A video player stays open while it plays.
+/// In the default application when `words` is empty. It waits for the program to exit: a video
+/// player stays open while it plays.
 fn open_one_in(words: &[String], path: &Path) -> Result<(), ShownText> {
     let Some((name, args)) = words.split_first() else {
-        // gio is part of glib, and xdg-open covers systems without it. In a Flatpak, both ask
-        // the portal for the default application.
+        // gio is part of glib, and xdg-open covers systems without it. In a Flatpak, both ask the
+        // portal for the default application.
         let name = match external::has_program("gio") {
             true => "gio",
             false => "xdg-open",
@@ -1622,7 +1559,7 @@ fn open_one_in(words: &[String], path: &Path) -> Result<(), ShownText> {
 mod tests {
     use super::*;
 
-    /// Waits for `open_with`'s answer for `key`, asking with `ask` if it asks again.
+    /// Waits for the answer.
     fn answer(open_with: &mut OpenWith, key: &str, ask: fn() -> Apps) -> Apps {
         let ctx = egui::Context::default();
         for _ in 0..2000 {
@@ -1634,8 +1571,8 @@ mod tests {
         panic!("no answer for {key}");
     }
 
-    /// Risk: a panic in a tool's thread told nowhere, as its report goes through the
-    /// `report_tx` the window keeps and never ends its channel (#395).
+    /// Risk: a panic in a tool's thread told nowhere, as its report goes through the `report_tx`
+    /// the window keeps and never ends its channel (#395).
     #[test]
     fn a_tool_whose_thread_breaks_is_told() {
         use crate::support::test_support::{app_on, contract_folder, run_background_until};
@@ -1653,8 +1590,8 @@ mod tests {
         assert!(told, "{:?}", app.notice.text());
     }
 
-    /// Risk: a panic while a colour profile is read and set told nowhere, as its answer comes
-    /// through the sender the window keeps (#395).
+    /// Risk: a panic while a colour profile is read told nowhere, as its answer comes through the
+    /// sender the window keeps (#395).
     #[test]
     fn a_profile_change_that_breaks_is_told() {
         use crate::support::test_support::{app_on, contract_folder};
@@ -1675,11 +1612,8 @@ mod tests {
         assert_eq!(app.config.input_profile, before);
     }
 
-    /// The keys of a menu row that is on stand out from the accent as much as the row's label,
-    /// and those of any other row are in the dim text's colour, in every built-in theme on a
-    /// dark and on a light desktop.
-    /// Risk: the keys of a row that is on, such as Show Info Panel's Ctrl+K, drawn in the dim
-    /// grey on the accent, where they stood out by 1.04 in Dark.
+    /// In every built-in theme on a dark and on a light desktop. Risk: the keys of a row that is on
+    /// are drawn in the dim grey on the accent, where they cannot be read.
     #[test]
     fn a_menu_rows_keys_show_on_the_accent() {
         use crate::ui::file_list::contrast;
@@ -1709,8 +1643,8 @@ mod tests {
         assert!(answer(&mut open_with, "jpg", || panic!("gio broke")).is_empty());
         // Within RETRY the empty answer stands.
         assert!(answer(&mut open_with, "jpg", one).is_empty());
-        // After it, the type is asked about again.
-        // A computer started less than RETRY ago has no instant that long ago to stand for it.
+        // After it, the type is asked about again. A computer started less than RETRY ago has no
+        // instant that long ago to stand for it.
         let Some(old) = Instant::now().checked_sub(OpenWith::RETRY) else {
             return;
         };
@@ -1722,8 +1656,7 @@ mod tests {
         assert_eq!(answer(&mut open_with, "jpg", Vec::new), one());
     }
 
-    /// An action that is not a View toggle changes no setting. Any action it did not know
-    /// turned the info panel on or off.
+    /// Risk: an action it does not know turns the info panel on or off.
     #[test]
     fn only_a_view_toggle_changes_its_setting() {
         let dir = crate::support::test_support::temp_dir();

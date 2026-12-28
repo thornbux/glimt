@@ -24,25 +24,22 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-/// How long the panel keeps drawing what it read of the image before, while the read of the
-/// image shown now has not answered. A read answers within a frame or two from a local disk, so
-/// the panel does not blink at each image. A read that hangs on a share leaves the panel without
-/// the rows after this, so they are never taken for the shown image's own for long.
+/// How long the panel keeps drawing what it read of the image before, while the read of the image
+/// shown now has not answered. A read answers within a frame or two from a local disk, so the panel
+/// does not blink at each image, and the rows are never taken for long for those of an image whose
+/// read hangs.
 const KEPT_WHILE_READING: Duration = Duration::from_millis(500);
 
-/// The label of the panel's row of the file's size, which the template field %file_size% fills
-/// from too.
+/// The label of the panel's row, which the template field %file_size% fills from too.
 pub(crate) const FILE_SIZE: &str = "File size";
 
-/// A file's EXIF from the reader thread.
 pub(crate) struct ExifRead {
     path: PathBuf,
-    /// The identity of the file at the path, taken before it was read.
+    /// Taken before the file was read.
     identity: IdentityRead,
     /// The info panel's rows, and every field for the EXIF window.
     rows: Vec<(&'static str, String)>,
     all: Vec<(&'static str, String, String)>,
-    /// Keywords and comment, their keyword tree paths, and the alt text and description.
     meta: xmp::KeywordsAndComment,
     paths: Vec<String>,
     alt_text: xmp::AltText,
@@ -51,42 +48,37 @@ pub(crate) struct ExifRead {
 /// How what the panel read of a file is drawn while another file may be shown.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Drawn {
-    /// It was read of the shown file, and is drawn as it is.
+    /// It was read of the shown file.
     AsRead,
-    /// It was read of the file shown before, and is drawn without being edited while the read
-    /// of the shown file is young (`KEPT_WHILE_READING`).
+    /// It was read of the file shown before, and is drawn without being edited while the read of
+    /// the shown file is young (`KEPT_WHILE_READING`).
     KeptWhileReading,
-    /// It is not drawn.
     Not,
 }
 
-/// Keywords, comment, alt text and extended description of the shown image as being edited in
-/// the info panel, and as last read or saved, to tell whether they changed.
+/// Keywords, comment, alt text and extended description of the shown image as being edited, and as
+/// last read or saved, to tell whether they changed.
 pub(crate) struct MetadataEdit {
-    /// The file it was read from, at its path and known by the identity the look before the
-    /// read found, as the list's row of that path judges it (`ListedFile::read_for_an_edit`):
-    /// the list's where that look could not tell, and none where the listing found no identity
-    /// on the file's disk, as on a FAT card, also when the listing comes after the read
-    /// (`request_and_take_exif`). When it is known, its save is refused when another file has
-    /// taken the name since. What the list knows of its entries is asked at the save
-    /// (`write_sidecars`), not kept from the read, as the list may have been checked or replaced
-    /// in between.
+    /// The file it was read from, known by the identity the look before the read found, as the
+    /// list's row of that path judges it (`ListedFile::read_for_an_edit`), also when the listing
+    /// comes after the read. Its save is refused when another file has taken the name since. What
+    /// the list knows of its entries is asked at the save (`write_sidecars`), as the list may have
+    /// been checked or replaced in between.
     pub(crate) file: ListedFile,
     keywords: String,
     comment: String,
     pub(crate) saved: xmp::KeywordsAndComment,
-    /// Its keyword tree paths, which tick the tree's boxes with `saved`'s keywords.
+    /// They tick the tree's boxes with `saved`'s keywords.
     paths: Vec<String>,
-    /// The IPTC alt text and extended description as edited, and as last read or saved.
+    /// As edited, and as last read or saved.
     alt_text: String,
     extended_description: String,
     pub(crate) saved_alt_text: xmp::AltText,
 }
 
 impl MetadataEdit {
-    /// Returns the keywords that the keywords field means: the saved keywords with the field's
-    /// change applied. A saved keyword that holds a comma ("Smith, John") stays one keyword
-    /// while the field still holds it, where a split of the text at commas makes two.
+    /// The saved keywords with the field's change applied. A saved keyword that holds a comma
+    /// ("Smith, John") stays one keyword while the field still holds it.
     fn keywords_meant(&self) -> Vec<String> {
         let mut keywords = self.saved.keywords.clone();
         KeywordChange::made_by_field(&self.saved.keywords, &self.keywords).apply(&mut keywords);
@@ -94,8 +86,7 @@ impl MetadataEdit {
     }
 }
 
-/// A keyword of the keyword tree, by its whole path, and the keywords below it by name. The
-/// root has an empty path.
+/// By its whole path, and the keywords below it by name. The root has an empty path.
 #[derive(Default)]
 pub(crate) struct KeywordNode {
     path: String,
@@ -103,8 +94,7 @@ pub(crate) struct KeywordNode {
 }
 
 impl KeywordNode {
-    /// Builds the tree of the keyword tree's `paths`, with a keyword for each level of a path
-    /// also when the tree has no line of its own for it.
+    /// With a keyword for each level of a path also when the tree has no line of its own for it.
     fn of(paths: &[String]) -> Self {
         let mut root = KeywordNode::default();
         for path in paths {
@@ -123,8 +113,8 @@ impl KeywordNode {
         root
     }
 
-    /// The rows of the tree as it is shown: each keyword with its depth and name, and the
-    /// keywords below one only when it is in `open`.
+    /// The rows as shown: each keyword with its depth and name, and those below one only when it is
+    /// in `open`.
     fn rows<'a>(&'a self, open: &HashSet<String>) -> Vec<(usize, &'a str, &'a KeywordNode)> {
         let mut rows = Vec::new();
         let mut stack: Vec<_> = (self.children.iter().rev())
@@ -141,59 +131,52 @@ impl KeywordNode {
     }
 }
 
-/// The info panel and the EXIF window: what is read of the shown image, and what is being edited.
 pub(crate) struct InfoPanel {
-    /// To the EXIF reader, and its answers. The reader skips a request when the newest one it
-    /// shares with the panel names another file, so fast browsing never queues up.
+    /// To the EXIF reader, and its answers. The reader skips a request when the newest one names
+    /// another file, so fast browsing never queues up.
     exif_requests: mpsc::Sender<PathBuf>,
     exif_newest_request: Arc<Mutex<PathBuf>>,
     exif_answers: mpsc::Receiver<ExifRead>,
-    /// The file the info panel asked for last, with the identity the list knew it by then, and
-    /// the panel's rows as read for a file.
+    /// The file asked for last, with the identity the list knew it by then, and the panel's rows as
+    /// read for a file.
     exif_asked: Option<(PathBuf, Identity)>,
     exif: Option<(PathBuf, Vec<(&'static str, String)>)>,
-    /// The moment the panel turned to another file than the one it read last, while that read
-    /// has not answered. It is None once the read of the file asked for has answered.
+    /// When the panel turned to another file than the one it read last, `None` once that read has
+    /// answered.
     reading_since: Option<Instant>,
-    /// The moment that the panel, the EXIF window and the full screen info are drawn at
-    /// (`drawn`). `request_and_take_exif` reads the clock once before they are drawn, so the
-    /// rows and whether they are kept of the image before are decided at one moment. Before,
-    /// each read the clock, and at the end of `KEPT_WHILE_READING` the rows of the image before
-    /// could be drawn enabled for a frame, with their GPS link live.
+    /// The moment that the panel, the EXIF window and the full screen info are drawn at. The clock
+    /// is read once before them, so the rows and whether they are kept of the image before are
+    /// decided at one moment.
     drawn_at: Instant,
-    /// Every EXIF field of the shown image, for the EXIF window (Ctrl+E).
+    /// For the EXIF window (Ctrl+E).
     exif_all: Vec<(&'static str, String, String)>,
-    /// View → EXIF Window is open.
     is_exif_window_open: bool,
-    /// Keywords, comment, alt text and extended description in the info panel; saved when a field
-    /// loses the focus, or another image is shown.
+    /// Saved when a field loses the focus, or another image is shown.
     metadata_edit: Option<MetadataEdit>,
-    /// The file whose panel is to be read once the sidecar jobs that write it are over
-    /// (`read_info_again`, or an image shown while its own save waits in the writer). Read at
-    /// once, it could read the file before the writer reached it. The panel's fields cannot be
-    /// edited meanwhile, as they show the file as it was.
+    /// The file whose panel is to be read once the sidecar jobs that write it are over, as a read
+    /// at once could come before the writer. The fields cannot be edited meanwhile, as they show
+    /// the file as it was.
     reread_after_write: Option<(PathBuf, Vec<std::sync::Weak<crate::files::jobs::Job>>)>,
-    /// Alt+K: put the focus in the keywords field when the panel shows next.
+    /// Alt+K, when the panel shows next.
     keywords_take_focus: bool,
-    /// The keyword tree (Geeqie's), as paths "Places|Norway|Oslo", sorted; in the info panel.
+    /// Paths such as "Places|Norway|Oslo", sorted.
     keyword_tree: Vec<String>,
-    /// The keyword tree's levels, built when the tree changes and not in every frame, because
-    /// a Lightroom import can give it thousands of keywords.
+    /// Built when the tree changes and not in every frame, because a Lightroom import can give it
+    /// thousands of keywords.
     keyword_nodes: KeywordNode,
-    /// The last name of each path in the keyword tree, in lower case, built with the levels.
+    /// The last name of each path in the tree, in lower case.
     keyword_names: HashSet<String>,
-    /// The paths of the keywords opened in the tree, which show the keywords below them.
     open_keywords: HashSet<String>,
-    /// A path being typed to add to the keyword tree.
+    /// A path being typed to add to the tree.
     new_keyword: String,
-    /// The keyword tree as its file has it once this window's last change is written, with
-    /// what other windows wrote there meanwhile.
+    /// The tree as its file has it once this window's last change is written, with what other
+    /// windows wrote.
     keyword_tree_written: Receiving<Vec<String>>,
 }
 
 impl InfoPanel {
-    /// The EXIF reader started, with the keyword tree as `main` read it (`read_keyword_tree`).
-    /// On a share it waits for the images `awaited` first.
+    /// `keyword_tree` is as `main` read it. On a share the reader waits for the images `awaited`
+    /// first.
     pub(crate) fn new(
         ctx: &egui::Context,
         keyword_tree: Vec<String>,
@@ -225,17 +208,14 @@ impl InfoPanel {
         panel
     }
 
-    /// Takes the keyword tree as its file has it once this window's last change is written.
-    /// So another window's keywords show here after this window's next change, as they did
-    /// when the window wrote the file itself.
+    /// Another window's keywords show here after this window's next change.
     pub(crate) fn receive_keyword_tree(&mut self) {
         if let Took::Answer(tree) = self.keyword_tree_written.take() {
             self.set_keyword_tree(tree);
         }
     }
 
-    /// Makes `tree` the keyword tree, and builds its levels and names once for the frames that
-    /// draw it.
+    /// Builds its levels and names once for the frames that draw it.
     pub(crate) fn set_keyword_tree(&mut self, tree: Vec<String>) {
         self.keyword_nodes = KeywordNode::of(&tree);
         self.keyword_names = (tree.iter())
@@ -244,41 +224,35 @@ impl InfoPanel {
         self.keyword_tree = tree;
     }
 
-    /// Returns how what was read of `read` is drawn for the shown file `shown`, at the moment
-    /// `drawn_at` that the drawing reads as now.
+    /// At the moment `drawn_at`.
     fn drawn(&self, read: &Path, shown: &Path) -> Drawn {
         drawn(read, shown, self.reading_since, self.drawn_at)
     }
 
-    /// Returns the info panel's rows to draw for the shown file `shown`, and how they are drawn,
-    /// decided at one moment. The EXIF window's fields are read with the rows, so they are drawn
-    /// in the same way. Returns `None` when none are drawn.
+    /// The rows to draw, and how, decided at one moment. The EXIF window's fields are read with the
+    /// rows, so they are drawn in the same way.
     fn rows_drawn_for(&self, shown: &Path) -> Option<(&[(&'static str, String)], Drawn)> {
         let (read, rows) = self.exif.as_ref()?;
         let drawn = self.drawn(read, shown);
         (drawn != Drawn::Not).then_some((rows.as_slice(), drawn))
     }
 
-    /// Returns the edit to draw for the shown file `shown` and how it is drawn, or None when
-    /// none is drawn.
     fn edit_drawn_for(&self, shown: &Path) -> Option<(&MetadataEdit, Drawn)> {
         let edit = self.metadata_edit.as_ref()?;
         Some((edit, self.drawn(edit.file.path(), shown))).filter(|(_, d)| *d != Drawn::Not)
     }
 
-    /// Returns the info panel's row `label` as it is drawn for the shown file `shown`.
     pub(crate) fn exif_row(&self, shown: &Path, label: &str) -> Option<&str> {
         let (rows, _) = self.rows_drawn_for(shown)?;
         rows.iter().find(|r| r.0 == label).map(|r| r.1.as_str())
     }
 
-    /// Returns the keywords and comment as they are drawn for the shown file `shown`.
     pub(crate) fn saved_drawn_for(&self, shown: &Path) -> Option<&xmp::KeywordsAndComment> {
         self.edit_drawn_for(shown).map(|(edit, _)| &edit.saved)
     }
 
-    /// What the panel edits of `path`, when it is that file's. A screen reader reads only
-    /// this, never what is kept of the image before, as it would be read out as this image's.
+    /// Only when the edit is of `path`: a screen reader must not read out what is kept of the image
+    /// before as this image's.
     #[cfg(feature = "accessibility")]
     pub(crate) fn metadata_edit_of(&self, path: &Path) -> Option<&MetadataEdit> {
         self.metadata_edit
@@ -286,7 +260,6 @@ impl InfoPanel {
             .filter(|m| m.file.path() == path)
     }
 
-    /// View → EXIF Window, open or closed.
     pub(crate) fn toggle_exif_window(&mut self) {
         self.is_exif_window_open = !self.is_exif_window_open;
     }
@@ -295,26 +268,21 @@ impl InfoPanel {
         self.is_exif_window_open
     }
 
-    /// Alt+K: the keywords field takes the focus when the panel shows next.
+    /// Alt+K, when the panel shows next.
     pub(crate) fn focus_keywords(&mut self) {
         self.keywords_take_focus = true;
     }
 }
 
 impl crate::App {
-    // ---- EXIF, keywords, comment and marks ----
-
-    /// Ask the EXIF reader for the shown image (once per image) and take what has arrived.
+    /// Asks once per image.
     pub(crate) fn request_and_take_exif(&mut self, ctx: &egui::Context) {
         self.info_panel.drawn_at = Instant::now();
         self.reread_when_written();
         let path = self.path(self.list.shown());
-        // A file whose listing found no identity on its disk (on a FAT card, say) is not told
-        // apart by an identity that a read looked up before the listing came, as such a file
-        // system may make up another one once the file has left its cache. So the edit read
-        // from it takes the listing's none, as a read after the listing would have
-        // (`ListedFile::settled_on`). The identity read counts only in the moment before the
-        // listing.
+        // On a disk without identities (a FAT card, say) a file system may make up another one once
+        // the file has left its cache. So the edit read before the listing takes the listing's none
+        // (`ListedFile::settled_on`), and the identity read counts only until then.
         let shown = self.list.shown();
         if self.list.identity_in_the_list(shown) == IdentityInTheList::NoneOnThisDisk
             && let Some(edit) = (self.info_panel.metadata_edit.as_mut())
@@ -328,9 +296,9 @@ impl crate::App {
         // A file whose name another file has taken since is another image, read anew.
         let identity = self.list.identity(self.list.shown());
         let is_another = |file: &Path, of: Identity| file != path || is_another_file(of, identity);
-        // The edit of the image before is saved as soon as another image is shown, before this
-        // one's read is asked for. Saved only at the next answer, it could still wait when the
-        // user came back, and the panel then read the file as it was before the edit.
+        // Saved before this image's read is asked for. Saved only at the next answer, it could
+        // still wait when the user came back, and the panel then read the file as it was before the
+        // edit.
         if (self.info_panel.metadata_edit.as_ref())
             .is_some_and(|e| is_another(e.file.path(), e.file.identity()))
         {
@@ -339,7 +307,7 @@ impl crate::App {
         let asked_again =
             (self.info_panel.exif_asked.as_ref()).is_none_or(|(file, of)| is_another(file, *of));
         // An image shown again while its own save still waits behind a long job (a Lightroom
-        // import) is read once the save is written, or the panel would show it without the save.
+        // import) is read once the save is written.
         if asked_again && self.info_panel.reread_after_write.is_none() {
             let writes = self.file_operations.jobs_writing_sidecar_of(&path);
             if !writes.is_empty() {
@@ -356,8 +324,8 @@ impl crate::App {
             let _ = self.info_panel.exif_requests.send(path.clone());
             self.info_panel.exif_asked = Some((path, identity));
         }
-        // Only the answer for the file asked last is taken. A reader given up as stuck answers
-        // when its read returns at last, and that answer is of a file shown long before.
+        // A reader given up as stuck answers when its read returns at last, and that answer is of a
+        // file shown long before.
         let asked = self
             .info_panel
             .exif_asked
@@ -376,20 +344,15 @@ impl crate::App {
             alt_text,
         } in done
         {
-            // The shown file's row judges the identity read. A file whose listing found no
-            // identity on its disk (on a FAT card, say) is not told apart by the one read, which
-            // such a file system may make up anew at each look. Every other file keeps the
-            // identity read. That holds for a file not listed yet, which has no identity from the
-            // list: an entry that no listing has checked, whose edit is written with the identity
-            // read checked when its list goes away (`end_sidecar_writes_waiting_for_the_list`),
-            // and the file given at open, shown before its folder's listing. A read whose look
-            // could not tell, as on a share that dropped, takes the list's identity, so that its
-            // edit is checked (`ListedFile::read_for_an_edit`).
+            // The shown file's row judges the identity read (`ListedFile::read_for_an_edit`):
+            // dropped for a file on a disk without identities, and replaced by the list's when the
+            // look could not tell, as on a share that dropped. A file not listed yet keeps the one
+            // read, and an edit of an unchecked entry is checked with it when its list goes away
+            // (`end_sidecar_writes_waiting_for_the_list`).
             let listed = self.list.listed_identity(&self.folder, self.list.shown());
-            // An answer of a file that is no longer shown makes no edit, because the row of
-            // the shown file tells nothing of it. That happens when the file shown now waits
-            // for its own write (`reread_after_write`) and so was not asked for. The file is
-            // asked for again when it is shown, and its answer is then judged by its own row.
+            // The row of the shown file tells nothing of a file that is no longer shown. That
+            // happens when the file shown now waits for its own write and so was not asked for. The
+            // file is asked for again when it is shown.
             let Some(file) =
                 ListedFile::read_for_an_edit(read_identity, listed, self.folder.list_is_old())
             else {
@@ -417,16 +380,16 @@ impl crate::App {
             self.info_panel.exif_all = all;
             self.info_panel.reading_since = None;
         }
-        // The frame after the read of the file before stops being drawn, also when nothing
-        // else asks for one.
+        // The frame after the read of the file before stops being drawn, also when nothing else
+        // asks for one.
         let (since, now) = (self.info_panel.reading_since, self.info_panel.drawn_at);
         if let Some(left) = kept_for(since, now) {
             ctx.request_repaint_after(left);
         }
     }
 
-    /// File and EXIF details of the shown image, read in the background (Ctrl+K). The panel
-    /// slides in and out as `is_shown` changes, and reads nothing while it is not shown.
+    /// Ctrl+K. The panel slides in and out as `is_shown` changes, and reads nothing while it is not
+    /// shown.
     pub(crate) fn info_panel(&mut self, ui: &mut egui::Ui, is_shown: bool) {
         if is_shown {
             self.request_and_take_exif(ui.ctx());
@@ -435,8 +398,8 @@ impl crate::App {
             .resizable(true)
             .default_size(240.0)
             .drag_to_open(false)
-            // The panel's own flips (a double-click on its edge, a drag past its smallest size)
-            // go to a copy, so that only Ctrl+K and the menu change the setting.
+            // The panel's own flips (a double-click on its edge, a drag past its smallest size) go
+            // to a copy, so that only Ctrl+K and the menu change the setting.
             .show_collapsible(ui, &mut { is_shown }, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     egui::Grid::new("exif rows").striped(true).num_columns(2).show(ui, |ui| {
@@ -448,12 +411,10 @@ impl crate::App {
                             ui.show_label(tf!("{w} × {h}", w = s.original_size[0], h = s.original_size[1]));
                             ui.end_row();
                         }
-                        // The rows of the image before stay only while the read of this one is
-                        // young, as a read that does not answer would leave them for good.
                         let shown = self.path(self.list.shown());
-                        // The rows kept of the image before are disabled, as its fields below
-                        // are, so that its GPS link cannot be clicked under this image's name
-                        // and a screen reader reads them as unavailable.
+                        // The rows kept of the image before are disabled, so that its GPS link
+                        // cannot be clicked under this image's name and a screen reader reads them
+                        // as unavailable.
                         let (rows, drawn) = (self.info_panel.rows_drawn_for(&shown))
                             .unwrap_or((&[], Drawn::Not));
                         let is_kept = drawn == Drawn::KeptWhileReading;
@@ -485,17 +446,15 @@ impl crate::App {
             });
     }
 
-    /// Keywords and comment of the shown image, as in Geeqie's info sidebar, with its alt text and
-    /// extended description.
+    /// As in Geeqie's info sidebar, with the alt text and extended description.
     pub(crate) fn meta_fields(&mut self, ui: &mut egui::Ui) {
         let path = self.path(self.list.shown());
-        // While the file is to be read again, its fields show it as it was: an edit there would
-        // write that over what changed it.
+        // While the file is to be read again, an edit of the fields as it was would write them over
+        // what changed it.
         if self.info_panel.reread_after_write.is_some() {
             ui.disable();
         }
-        // The fields of the image before stay, but cannot be edited, while this one's read is
-        // young. Typed there, the text would go to the image before.
+        // The fields of the image before cannot be edited: text typed there would go to that image.
         let Some((_, drawn)) = self.info_panel.edit_drawn_for(&path) else {
             return;
         };
@@ -555,8 +514,8 @@ impl crate::App {
         }
     }
 
-    /// The keyword tree as in Geeqie's sidebar: a box for each keyword, ticked when the shown
-    /// image has it; a click sets it on the selected images (or the shown one), or takes it off.
+    /// As in Geeqie's sidebar: a box for each keyword, ticked when the shown image has it. A click
+    /// sets it on the targets, or takes it off.
     pub(crate) fn keyword_tree(&mut self, ui: &mut egui::Ui) {
         let path = self.path(self.list.shown());
         let Some((have, paths, drawn)) = (self.info_panel.edit_drawn_for(&path))
@@ -617,8 +576,8 @@ impl crate::App {
         {
             self.info_panel.open_keywords.insert(path);
         }
-        // The button first, from the right, so the field takes exactly what is left: a field
-        // too wide makes the panel grow a little on every frame.
+        // The button first, from the right, so the field takes exactly what is left: a field too
+        // wide makes the panel grow a little on every frame.
         let row = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
         let layout = egui::Layout::right_to_left(egui::Align::Center);
         ui.allocate_ui_with_layout(row, layout, |ui| {
@@ -648,7 +607,7 @@ impl crate::App {
             self.change_keyword_tree(Vec::new(), Some(p));
         }
         if let Some((tag, on)) = tick {
-            // The edit is saved also when the search refuses the targets.
+            // Also when the search refuses the targets.
             self.save_metadata_edit(ui.ctx());
             if let Some(targets) = self.targets() {
                 self.set_keyword_on_files(ui.ctx(), targets, tag, on);
@@ -656,26 +615,24 @@ impl crate::App {
         }
     }
 
-    /// Add `add` to the keyword tree in `$XDG_CONFIG_HOME/glimt/keywords`, or take `remove` and
-    /// the paths below it out: this change alone, on the file as it is now, so what another
-    /// window changed meanwhile stays. The window's tree changes at once, and the file in the
-    /// writer's thread, as a home on a share that stopped answering would hold the window.
+    /// Adds `add` to the keyword tree's file, or takes `remove` and the paths below it out: this
+    /// change alone, on the file as it is now, so what another window changed stays. The window's
+    /// tree changes at once, and the file in the writer's thread, as a home on a share that stopped
+    /// answering would hold the window.
     pub(crate) fn change_keyword_tree(&mut self, add: Vec<String>, remove: Option<String>) {
         let tree =
             xmp::keyword_tree_changed(&self.info_panel.keyword_tree, add.clone(), remove.clone());
         self.info_panel.set_keyword_tree(tree);
-        // Locked settings (--lock-settings, a kiosk): the tree changes for this session only,
-        // as the other settings do, and the file is not written.
+        // Locked settings (--lock-settings, a kiosk): the tree changes for this session only.
         let Some(p) = keyword_tree_path().filter(|_| !config::locked()) else {
             return;
         };
-        // The tree as written comes back, with what other windows wrote there meanwhile.
+        // With what other windows wrote there meanwhile.
         let (tx, rx) = mpsc::channel();
         self.info_panel.keyword_tree_written = Receiving::of(rx);
         let ctx = self.ctx.clone();
         crate::files::file_io::write_later(move || {
-            // A file that cannot be read is not written over, because its keywords would be
-            // lost.
+            // A file that cannot be read is not written over, because its keywords would be lost.
             let change = |old: &[u8]| xmp::keyword_tree_file_changed(old, add, remove);
             match crate::files::file_io::edit_shared(&p, change) {
                 Ok(tree) => {
@@ -690,8 +647,8 @@ impl crate::App {
         });
     }
 
-    /// Set the keyword `tag` (a tree path) on the selected images, or the shown one, or take it
-    /// off, in the background; the shown image's keywords show it at once.
+    /// On the targets, in the background. `tag` is a tree path. The shown image's keywords show it
+    /// at once.
     pub(crate) fn set_keyword_on_files(
         &mut self,
         ctx: &egui::Context,
@@ -742,11 +699,10 @@ impl crate::App {
         );
     }
 
-    /// Reads the shown image's EXIF, keywords, comment and alt text again, after something else
-    /// changed them, such as a tool. An edit in the panel that is not saved yet is saved
-    /// first, so it is not lost. While a sidecar job still writes the file, the panel is read
-    /// again only once that job is over (`request_and_take_exif`): read at once, it could show
-    /// the file as it was before the edit, and a later edit would then save the edit away again.
+    /// After something else changed the shown image's metadata, such as a tool. An edit in the
+    /// panel that is not saved yet is saved first. While a sidecar job still writes the file, the
+    /// panel is read again once it is over: read at once, it could show the file as it was before
+    /// the edit, and a later edit would then save the edit away again.
     pub(crate) fn read_info_again(&mut self, ctx: &egui::Context) {
         self.save_metadata_edit(ctx);
         let path = self.path(self.list.shown());
@@ -755,9 +711,8 @@ impl crate::App {
         self.reread_when_written();
     }
 
-    /// Lets the panel read the shown image again, when it waits for the sidecar jobs that write
-    /// it and they are over. Jobs of other files do not hold it up.
-    /// Another image shown meanwhile is read for itself, so its edit is never dropped by this.
+    /// When the sidecar jobs that write the shown image are over. Another image shown meanwhile is
+    /// read for itself, so its edit is never dropped by this.
     fn reread_when_written(&mut self) {
         let Some((file, writes)) = &self.info_panel.reread_after_write else {
             return;
@@ -772,17 +727,15 @@ impl crate::App {
         }
     }
 
-    /// Save the keywords, comment, alt text and extended description being edited, if they changed:
-    /// in the thread that writes this window's sidecars, which closing waits for, not in the
-    /// window's, as a sidecar on a slow share would hold the window up for its read, write and
-    /// sync. The fields show what was saved at once; a failure is told.
+    /// If it changed: in the thread that writes this window's sidecars, which closing waits for, as
+    /// a sidecar on a slow share would hold the window. The fields show what was saved at once; a
+    /// failure is told.
     pub(crate) fn save_metadata_edit(&mut self, ctx: &egui::Context) {
         let Some(edit) = &mut self.info_panel.metadata_edit else {
             return;
         };
-        // Saved only when edited, as the keywords: browsing writes nothing. Only the field that
-        // was edited is sent, so that the other stays as the file has it, also when another
-        // window or program wrote it after the panel read the file.
+        // Browsing writes nothing. Only the field that was edited is sent, so that the other stays
+        // as the file has it, also when another window or program wrote it since.
         let edited = |typed: &mut String, saved: &mut String| {
             let trimmed = typed.trim().to_owned();
             if *typed == *saved || trimmed == *saved {
@@ -815,16 +768,15 @@ impl crate::App {
         let Some(edit) = &mut self.info_panel.metadata_edit else {
             return;
         };
-        // Fields as they were shown are no change, also when splitting them again at commas
-        // would read them differently ("Smith, John" as one keyword, a comment's last newline).
+        // Fields as they were shown are no change, also when splitting them again at commas would
+        // read them differently ("Smith, John" as one keyword, a comment's last newline).
         if edit.keywords == edit.saved.keywords_text() && edit.comment == edit.saved.comment {
             return;
         }
-        // Only what was edited is sent: the keywords added and taken out, not the whole list.
-        // The writer applies them to the file as it is then, so keywords that another window or
-        // a background job set since the panel read it stay. The change is made from the saved
-        // keywords themselves, so one that holds a comma ("Smith, John") stays whole when it was
-        // not touched, and is taken out whole when it was.
+        // Only the keywords added and taken out are sent, and applied to the file as it is then, so
+        // keywords that another window set since the panel read it stay. The change is made from
+        // the saved keywords, so one that holds a comma ("Smith, John") stays whole, and is taken
+        // out whole.
         let keywords = (edit.keywords != edit.saved.keywords_text())
             .then(|| KeywordChange::made_by_field(&edit.saved.keywords, &edit.keywords));
         let comment = (edit.comment != edit.saved.comment).then(|| edit.comment.trim().to_owned());
@@ -837,8 +789,7 @@ impl crate::App {
         edit.keywords = edit.saved.keywords_text();
         edit.comment = edit.saved.comment.clone();
         let file = edit.file.clone();
-        // A sidecar job, so that a Move, Rename or Delete of the file waits until it has
-        // landed, instead of leaving the new keywords behind under the old name.
+        // A sidecar job, so that a Move, Rename or Delete of the file waits until it has landed.
         self.write_sidecars(
             ctx,
             tr("Saving keywords"),
@@ -851,10 +802,9 @@ impl crate::App {
         );
     }
 
-    /// Saves the panel's edit under the new name of its file, when a move or rename in `moved`
-    /// took the file there, and lets the panel read the file again under that name. Without
-    /// this, an edit typed while Rename Many swapped two names was saved under the old name,
-    /// which then belonged to the other photo.
+    /// Saves the panel's edit under the new name of its file, when a move or rename in `moved` took
+    /// the file there. After Rename Many swapped two names, the old name belongs to the other
+    /// photo.
     pub(crate) fn follow_metadata_edit(
         &mut self,
         ctx: &egui::Context,
@@ -874,15 +824,14 @@ impl crate::App {
         self.info_panel.reread_after_write = None;
     }
 
-    /// Adds the keywords that the info panel's keywords field means to every selected file, in
-    /// the background ("Add the keywords to the selected").
+    /// The keywords that the field means, in the background.
     fn add_field_keywords_to_selected(&mut self, ctx: &egui::Context) {
         let Some(edit) = &self.info_panel.metadata_edit else {
             return;
         };
         let keywords = edit.keywords_meant();
         if !keywords.is_empty() {
-            // The edit is saved also when the search refuses the targets.
+            // Also when the search refuses the targets.
             self.save_metadata_edit(ctx);
             if let Some(targets) = self.targets() {
                 self.add_keywords_to_selected(ctx, targets, keywords);
@@ -890,17 +839,16 @@ impl crate::App {
         }
     }
 
-    /// Add `keywords` to every selected file, in the background.
+    /// In the background.
     pub(crate) fn add_keywords_to_selected(
         &mut self,
         ctx: &egui::Context,
         targets: Targets,
         keywords: Vec<String>,
     ) {
-        // The shown image's own edit is saved first. The panel then shows the added keywords at
-        // once, as `set_keyword_on_files` does. When it read them back from the file instead, it
-        // could read the file before the writer reached it, and a later edit saved them away
-        // again.
+        // The shown image's own edit is saved first, and the panel shows the added keywords at
+        // once. Read back from the file instead, it could come before the writer, and a later edit
+        // would save them away again.
         self.save_metadata_edit(ctx);
         if targets.contains(&self.list.shown())
             && let Some(edit) = &mut self.info_panel.metadata_edit
@@ -927,8 +875,7 @@ impl crate::App {
         );
     }
 
-    /// Stars and marks of file `i` as text ("★★★  1 4"). Returns an empty text without the marks
-    /// feature.
+    /// "★★★  1 4", empty without the marks feature.
     #[cfg(feature = "marks")]
     pub(crate) fn mark_text(&mut self, i: usize) -> crate::support::format::ShownText {
         if !self.config.show_marks {
@@ -942,17 +889,17 @@ impl crate::App {
         crate::support::format::ShownText::default()
     }
 
-    /// View → EXIF Window (Ctrl+E): every EXIF field of the shown image.
+    /// Ctrl+E.
     pub(crate) fn exif_fields_window(&mut self, ctx: &egui::Context) {
         if self.info_panel.is_exif_window_open && !self.list.files().is_empty() {
             self.request_and_take_exif(ctx);
             let mut open = true;
             let title = tf!("EXIF: {name}", name = self.name(self.list.shown()));
-            // The fields of the image before stay only while the read of this one is young, as
-            // in the info panel.
+            // The fields of the image before stay only while the read of this one is young, as in
+            // the info panel.
             let shown = self.path(self.list.shown());
-            // The fields kept of the image before are disabled, as the panel's rows are, so
-            // that a screen reader does not read them as this image's.
+            // Disabled as the panel's rows are, so that a screen reader does not read them as this
+            // image's.
             let drawn = self
                 .info_panel
                 .rows_drawn_for(&shown)
@@ -991,11 +938,9 @@ impl crate::App {
     }
 }
 
-/// The EXIF reader: a pool of one worker, which skips each request but the newest one
-/// (`newest_request`), so fast browsing never queues up. It sends the panel's rows, every field,
-/// and the keywords and comment. A read stuck on a share that stopped answering is given up, and
-/// another worker reads the files shown after it (`spawn_worker_pool`). On a share each read
-/// waits first for the other images `awaited` (`ReadsFirst::before_work_nobody_waits_for`).
+/// A pool of one worker, which skips each request but the newest one. A read stuck on a share that
+/// stopped answering is given up, and another worker reads the files shown after it
+/// (`spawn_worker_pool`). On a share each read waits first for the other images `awaited`.
 pub(crate) fn spawn_exif_reader(
     ctx: &egui::Context,
     newest_request: &Arc<Mutex<PathBuf>>,
@@ -1012,8 +957,8 @@ pub(crate) fn spawn_exif_reader(
         // The info of the shown image is never set aside.
         |_| None,
         move |path: PathBuf| {
-            // A file the user has moved past is not read, also when it was left while the
-            // read waited at the gate.
+            // A file the user has moved past is not read, also when it was left while the read
+            // waited at the gate.
             let is_newest = || *lock_even_if_poisoned(&newest_request) == path;
             let Some(_turn) = crate::model::listing::ReadsFirst::for_files_anywhere(&awaited)
                 .before_work_nobody_waits_for(&path, is_newest)
@@ -1029,8 +974,8 @@ pub(crate) fn spawn_exif_reader(
                 .map(|size| (FILE_SIZE, human_size(size).to_string()))
                 .collect();
             let (mut all, mut meta, mut paths, mut alt_text) = Default::default();
-            // Not opened unless it is a file: a pipe would block this thread for good. A decoder
-            // that panics on the file leaves the panel without EXIF for it, not for good.
+            // A pipe would block this thread for good. A decoder that panics on the file leaves the
+            // panel without EXIF for it, not for good.
             if crate::files::file_io::is_surely_file(&path) {
                 let read = crate::support::threads::catch_panic(|| {
                     let mut rows = vec![("Colour profile", colour_source(&path).to_string())];
@@ -1061,10 +1006,8 @@ pub(crate) fn spawn_exif_reader(
     (exif_requests, exif_answers)
 }
 
-/// Decides how what was read of `read` is drawn at `now` for the shown file `shown`, when the
-/// panel turned to another file at `reading_since` and that read has not answered. What was read
-/// of another file is kept a moment (`KEPT_WHILE_READING`), so the panel does not blink at each
-/// image, but not for longer, so a read that hangs never leaves it standing for the shown image.
+/// How what was read of `read` is drawn at `now` for `shown`, when the panel turned to another file
+/// at `reading_since` and that read has not answered.
 fn drawn(read: &Path, shown: &Path, reading_since: Option<Instant>, now: Instant) -> Drawn {
     match reading_since {
         None if read == shown => Drawn::AsRead,
@@ -1075,19 +1018,15 @@ fn drawn(read: &Path, shown: &Path, reading_since: Option<Instant>, now: Instant
     }
 }
 
-/// Returns how much longer, from `now`, what was read of another file is kept while the read
-/// that started at `reading_since` has not answered, so that a frame is asked for when it
-/// stops being drawn. Returns `None` when it is not kept at `now`. It reads the same moment
-/// as `drawn`, so rows that `drawn` keeps always have a frame after them. Before, the time
-/// left was read from the clock a second time, and a frame begun just before the end drew
-/// the kept rows and asked for no frame after them.
+/// How much longer than `now` the rows of another file are kept, so that a frame is asked for when
+/// they stop being drawn, and `None` when they are not. `drawn` goes by the same moment, so rows
+/// that are kept always have a frame after them.
 fn kept_for(reading_since: Option<Instant>, now: Instant) -> Option<Duration> {
     let left = KEPT_WHILE_READING.saturating_sub(now.saturating_duration_since(reading_since?));
     (!left.is_zero()).then_some(left)
 }
 
-/// Returns the keyword tree as its file has it. It waits for the disk, so `main` calls it before
-/// the window opens.
+/// It waits for the disk, so `main` calls it before the window opens.
 pub(crate) fn read_keyword_tree() -> Vec<String> {
     // Parsed by `keyword_tree_of`, which xmp's survives_broken_keyword_tree feeds broken input.
     (keyword_tree_path().and_then(|p| crate::images::decode::read_limited(p).ok()))
@@ -1100,9 +1039,7 @@ mod tests {
     use std::path::Path;
     use std::time::Instant;
 
-    /// Another window's keyword, written to the tree's file meanwhile, shows in this window's
-    /// tree once this window's own change is written, as it did when the window's thread wrote
-    /// the file and took the tree it wrote.
+    /// Written to the tree's file meanwhile.
     #[test]
     fn another_windows_keywords_show_after_a_change() {
         let id = std::process::id();
@@ -1129,8 +1066,7 @@ mod tests {
         assert!(shown, "the other window's keyword is not in the tree");
     }
 
-    /// Keywords added to the selection show in the panel at once, and they stay after the
-    /// writer is done, so a later edit in the panel keeps them.
+    /// And they stay after the writer is done, so a later edit in the panel keeps them.
     #[test]
     fn added_keywords_show_in_the_panel_at_once() {
         let dir = crate::support::test_support::temp_dir();
@@ -1157,9 +1093,7 @@ mod tests {
         assert!(shown(&app));
     }
 
-    /// "Add the keywords to the selected" adds a keyword that holds a comma ("Smith, John", as
-    /// Lightroom and digiKam write a person's name) whole, as the field's save keeps it. It was
-    /// split at the comma, and every selected file got "Smith" and "John".
+    /// Such as "Smith, John", as Lightroom and digiKam write a person's name.
     #[test]
     fn keywords_added_to_the_selected_keep_a_keyword_with_a_comma_whole() {
         use crate::metadata::xmp;
@@ -1198,9 +1132,8 @@ mod tests {
         assert_eq!(shown_keywords, (name, "Smith, John".to_owned()));
     }
 
-    /// A keyword tree of thousands of keywords, as a Lightroom import makes, is laid out only
-    /// where it is seen. It was laid out whole in every frame, a checkbox for each keyword,
-    /// which made each frame slow while the info panel was open.
+    /// Risk: thousands of keywords from a Lightroom import, a checkbox for each, make every frame
+    /// slow.
     #[test]
     fn a_large_keyword_tree_is_laid_out_only_where_it_is_seen() {
         use eframe::egui;
@@ -1221,10 +1154,8 @@ mod tests {
         assert!(height > 0.0 && height < 2_000.0 * row, "{height}");
     }
 
-    /// An answer of the EXIF reader for another file than the one asked last is dropped. A
-    /// reader given up as stuck on a share that stopped answering sends its answer only when
-    /// its read returns, long after. Before, the panel took any answer, and showed that file's
-    /// rows under the name of the image shown.
+    /// Risk: a reader given up as stuck answers long after, and its rows show under the name of the
+    /// image shown.
     #[test]
     fn an_answer_for_another_file_is_dropped() {
         let dir = crate::support::test_support::temp_dir();
@@ -1255,10 +1186,8 @@ mod tests {
         assert_eq!(app.info_panel.exif_row(&a, "Camera"), None);
     }
 
-    /// What was read of the image before is drawn while the read of the shown image is young,
-    /// and not after. Before, the panel drew only the shown image's rows, so every image change
-    /// drew a frame without them and the panel blinked. Before that, it drew the rows of the
-    /// image before for as long as a read that hung did not answer.
+    /// Risk: the panel blinks at every image change, or shows the image before for as long as a
+    /// read hangs.
     #[test]
     fn the_rows_before_stay_only_while_the_read_is_young() {
         use super::{Drawn, KEPT_WHILE_READING, drawn};
@@ -1276,9 +1205,7 @@ mod tests {
         assert_eq!(drawn(a, a, Some(since), old), Drawn::Not);
     }
 
-    /// A frame is asked for after every moment at which the rows before are kept, also one just
-    /// before the end, worked out when the clock has passed it. Before, the time left was read
-    /// from the clock again, and rows drawn just before the end asked for no frame after them.
+    /// Also just before the end, worked out when the clock has passed it.
     #[test]
     fn kept_rows_always_ask_for_a_frame_after_them() {
         use super::{Drawn, KEPT_WHILE_READING, drawn, kept_for};
@@ -1301,8 +1228,7 @@ mod tests {
         assert_eq!(kept_for(None, last), None);
     }
 
-    /// The panel keeps the rows and the fields of the image before, which cannot be edited, while
-    /// a read that does not answer is young, and drops them after.
+    /// They cannot be edited meanwhile.
     #[test]
     fn a_read_that_does_not_answer_keeps_the_rows_before_a_moment() {
         let dir = crate::support::test_support::temp_dir();
@@ -1329,9 +1255,7 @@ mod tests {
         assert!(app.info_panel.edit_drawn_for(&b).is_none());
     }
 
-    /// The rows kept of the image before and whether they are kept are decided at one moment,
-    /// also when the time they are kept runs out between the two. Before, each read the clock,
-    /// so for one frame the rows could be drawn but not as kept, with their GPS link enabled.
+    /// Risk: for one frame the rows are drawn but not as kept, with their GPS link enabled.
     #[test]
     fn the_rows_and_whether_they_are_kept_are_decided_at_one_moment() {
         let dir = crate::support::test_support::temp_dir();
@@ -1355,9 +1279,7 @@ mod tests {
         assert_eq!(drawn, Some(super::Drawn::KeptWhileReading));
     }
 
-    /// The rows kept of the image before while the next one is read are disabled: their GPS
-    /// link cannot be clicked, and a screen reader reads them as unavailable. Before, the link
-    /// opened the place of the image before under the new image's name.
+    /// Risk: the GPS link opens the place of the image before under the new image's name.
     #[cfg(feature = "accessibility")]
     #[test]
     fn the_rows_kept_of_the_image_before_are_disabled() {
@@ -1391,10 +1313,7 @@ mod tests {
         assert_eq!(is_disabled(&mut app), Some(true));
     }
 
-    /// The EXIF window's fields kept of the image before while the next one is read are
-    /// disabled, as the panel's rows are, so that a screen reader reads them as unavailable.
-    /// Before, the window titled with the new image's name drew them as its own (#192).
-    /// Risk: a screen reader reads the image before's EXIF as the new image's.
+    /// Risk: a screen reader reads the image before's EXIF as the new image's (#192).
     #[cfg(feature = "accessibility")]
     #[test]
     fn the_exif_windows_fields_kept_of_the_image_before_are_disabled() {
@@ -1431,8 +1350,7 @@ mod tests {
         assert_eq!(is_disabled(&mut app), Some(true));
     }
 
-    /// The info panel slides in and out, as Ctrl+K turns it on and off, and draws nothing once
-    /// it is out. Before, it popped in and out in one frame.
+    /// It draws nothing once it is out.
     #[test]
     fn the_info_panel_slides_and_then_rests() {
         let dir = crate::support::test_support::temp_dir();
@@ -1450,7 +1368,7 @@ mod tests {
         });
     }
 
-    /// Waits for the info panel to read the shown file, as it does in each frame it is drawn.
+    /// As it does in each frame it is drawn.
     fn read_panel(app: &mut crate::App, ctx: &eframe::egui::Context) {
         for _ in 0..500 {
             app.request_and_take_exif(ctx);
@@ -1462,10 +1380,8 @@ mod tests {
         panic!("the panel never read the file");
     }
 
-    /// Another window's Rename Many that swaps two names leaves the same names in the folder.
-    /// Once the folder is read again, the panel reads the shown name again, as it holds the
-    /// other photo now. It kept the keywords it had read of the photo before, and an edit of
-    /// them was saved onto the other photo.
+    /// Risk: after another window's Rename Many swapped two names, an edit of the old photo's
+    /// keywords is saved onto the other photo.
     #[test]
     fn the_panel_reads_again_a_name_that_another_file_has_taken() {
         let dir = crate::support::test_support::temp_dir();
@@ -1501,8 +1417,7 @@ mod tests {
         );
     }
 
-    /// An edit typed in the panel while Rename Many swaps two names is saved to its photo under
-    /// the new name. Before, it was saved under the old name, which then held the other photo.
+    /// Risk: an edit typed while Rename Many swaps two names is saved to the other photo.
     #[test]
     fn an_edit_follows_its_photo_through_a_rename() {
         let d = crate::support::test_support::contract_folder();
@@ -1530,9 +1445,8 @@ mod tests {
         assert_eq!(comment(&a), "");
     }
 
-    /// Coming back to an image whose edit was not saved yet, while the next image is still being
-    /// read, shows the edit. Before, the edit was saved only when the next image's answer came,
-    /// after this image's read was asked for, so the panel showed the file as it was before.
+    /// Risk: coming back to the image while the next one is still being read shows the file as it
+    /// was before the edit.
     #[test]
     fn an_edit_is_saved_when_its_image_is_left() {
         let dir = crate::support::test_support::temp_dir();
@@ -1546,8 +1460,8 @@ mod tests {
             .is_listing()));
         app.show_file(&ctx, 0);
         read_panel(&mut app, &ctx);
-        // A long sidecar job of another file holds the one sidecar thread, so the save of the
-        // edit cannot land before the panel reads the image again, however fast the computer.
+        // A long sidecar job of another file holds the one sidecar thread, so the save of the edit
+        // cannot land before the panel reads the image again.
         let (release, released) = std::sync::mpsc::channel::<()>();
         let other = vec![(dir.join("c.png"), ())];
         app.write_sidecars(
@@ -1580,8 +1494,7 @@ mod tests {
         assert_eq!(edit.saved_alt_text.text, "Red");
     }
 
-    /// A keyword written to the shown file behind the panel's back, as another window or a
-    /// Lightroom import does, stays when the user then edits the keywords field.
+    /// As another window or a Lightroom import writes them.
     #[test]
     fn an_edit_in_the_panel_keeps_keywords_written_meanwhile() {
         let dir = crate::support::test_support::temp_dir();
@@ -1601,11 +1514,8 @@ mod tests {
         );
     }
 
-    /// An edit the panel read from a saved list's row before the listing checked the list is
-    /// written when another folder opens: saved after the listing ended, and saved while the
-    /// rows were unchecked with the other folder opened before the listing ended. Risk: the
-    /// keyword lost. Before, the edit kept the row's unchecked judgement and was looked up by
-    /// name in the other folder's list, and an edit that waited was dropped with the old list.
+    /// Saved after the listing ended, and saved while the rows were unchecked with the other folder
+    /// opened before the listing ended. Risk: the keyword is lost.
     #[test]
     fn an_edit_read_from_a_saved_row_is_saved_when_another_folder_opens() {
         let _lists = crate::support::test_support::saved_lists_held();
@@ -1668,8 +1578,8 @@ mod tests {
         app.request_and_take_exif(&ctx);
         sidecars_written(&mut app);
         assert_eq!(crate::metadata::xmp::read(&file).keywords, ["beach"]);
-        // Saved while the rows are unchecked, the edit waits, and is written when another
-        // folder opens before the listing ends.
+        // Saved while the rows are unchecked, the edit waits, and is written when another folder
+        // opens before the listing ends.
         show_saved_rows(&mut app);
         app.info_panel.metadata_edit.as_mut().unwrap().keywords = "beach, sea".into();
         app.save_metadata_edit(&ctx);
@@ -1683,9 +1593,8 @@ mod tests {
         }
     }
 
-    /// An edit whose read could not look at its file, as on a share that dropped for a moment,
-    /// is checked against the file the list showed. Risk: it was saved unchecked, and a keyword
-    /// typed then went into the sidecar of a file another program put at the name.
+    /// Risk: after a look that failed on a share, a keyword goes into the sidecar of a file another
+    /// program put at the name.
     #[test]
     fn an_edit_whose_look_failed_takes_the_lists_identity() {
         let dir = crate::support::test_support::temp_dir();
@@ -1718,11 +1627,8 @@ mod tests {
         );
     }
 
-    /// An edit read from a file that Glimt wrote anew, before the listing that follows, keeps
-    /// the identity its read looked up, on a disk that keeps inodes. Risk: the list forgot the
-    /// file's identity until that listing, the read's was dropped as on a FAT card, and a
-    /// keyword typed then went into the sidecar of a file another program put at the name
-    /// (#348).
+    /// The list forgot the file's identity until the next listing. Risk: a keyword typed before it
+    /// goes into the sidecar of a file another program put at the name (#348).
     #[test]
     fn an_edit_of_a_file_glimt_wrote_anew_keeps_the_identity_read() {
         let dir = crate::support::test_support::temp_dir();
@@ -1753,10 +1659,8 @@ mod tests {
         assert!(std::fs::symlink_metadata(crate::metadata::xmp::sidecar(&a)).is_err());
     }
 
-    /// An edit read from the file given at open, shown alone before its folder's listing comes,
-    /// keeps the identity its read looked up. Risk: the file's row had no identity yet, the
-    /// read's was dropped as on a FAT card, and a keyword typed then went into the sidecar of a
-    /// file another program put at the name.
+    /// The file given at open has no identity in the list yet. Risk: a keyword goes into the
+    /// sidecar of a file another program put at the name.
     #[test]
     fn an_edit_of_a_file_shown_before_its_listing_keeps_the_identity_read() {
         let dir = crate::support::test_support::temp_dir();
@@ -1788,13 +1692,9 @@ mod tests {
         }
     }
 
-    /// An edit read before the listing forgets the identity its read looked up once the
-    /// listing finds none on the file's disk, as on a FAT card. A whole listing whose rows have
-    /// no identity stands in for such a card's listing, as `forget_passing_identities` leaves
-    /// them so there, and the file put anew under another inode stands in for the inode such a
-    /// file system makes up anew once the file has left its cache. Risk: an edit typed long
-    /// after a photo on a card was opened was refused as of another file, and had to be typed
-    /// again.
+    /// A listing whose rows have no identity stands in for a FAT card's, and the file put anew
+    /// under another inode for the one such a file system makes up. Risk: an edit typed long after
+    /// a photo on a card was opened is refused as of another file.
     #[test]
     fn an_edit_forgets_the_identity_read_when_the_listing_finds_none() {
         let dir = crate::support::test_support::temp_dir();
@@ -1827,9 +1727,7 @@ mod tests {
         }
     }
 
-    /// An extended description written to the shown file behind the panel's back, as another
-    /// window or digiKam saves it, stays when the user then edits the alt text. Before, the
-    /// panel sent both fields as it had read them, and the empty one cleared it.
+    /// Risk: the panel sends both fields as it read them, and the empty one clears the description.
     #[test]
     fn an_alt_text_edit_in_the_panel_keeps_a_description_written_meanwhile() {
         let dir = crate::support::test_support::temp_dir();
@@ -1852,8 +1750,7 @@ mod tests {
         assert_eq!(alt_text.extended_description, "Two children on a pier");
     }
 
-    /// When something else changes the shown file, such as a tool that describes it, the
-    /// panel shows its new keywords, not those it read before.
+    /// Such as by a tool that describes it.
     #[test]
     fn a_changed_shown_file_is_read_again_in_the_info_panel() {
         let dir = crate::support::test_support::temp_dir();
@@ -1875,9 +1772,8 @@ mod tests {
         );
     }
 
-    /// An edit not saved yet when a tool changes the shown file is saved, and the panel keeps
-    /// showing it, not to be edited, until no sidecar job runs, then reads the file again with
-    /// the edit in. Another image shown meanwhile ends the wait.
+    /// The panel keeps showing the edit, not to be edited, until no sidecar job runs. Another image
+    /// shown meanwhile ends the wait.
     #[test]
     fn a_reread_waits_for_the_panels_own_save() {
         let dir = crate::support::test_support::temp_dir();
@@ -1892,9 +1788,9 @@ mod tests {
         ));
         app.show_file(&ctx, 0);
         read_panel(&mut app, &ctx);
-        // A long sidecar job of another file runs meanwhile. It holds the one sidecar thread
-        // until `other` is dropped, so the panel's own save waits behind it however fast the
-        // computer is. A job that is only counted let the save end before the panel looked.
+        // A long sidecar job of another file holds the one sidecar thread until `other` is dropped,
+        // so the panel's own save waits behind it. A job that is only counted would let the save
+        // end before the panel looked.
         let (other, hold) = std::sync::mpsc::channel::<()>();
         let b = vec![(dir.join("b.png"), ())];
         app.write_sidecars(
@@ -1950,9 +1846,8 @@ mod tests {
         drop(other);
     }
 
-    /// The panel waits only for the sidecar jobs that write the shown file: a long job of
-    /// other files does not hold up its reread, and an image shown again while a job still
-    /// writes it is read once that job is over.
+    /// A long job of other files does not hold up its reread, and an image shown again while a job
+    /// still writes it is read once that job is over.
     #[test]
     fn the_panel_waits_only_for_writes_of_its_file() {
         let dir = crate::support::test_support::temp_dir();
@@ -2009,11 +1904,8 @@ mod tests {
         assert_eq!(app.info_panel.exif_asked.as_ref().map(|a| &a.0), Some(&a));
     }
 
-    /// The answer for a file taken while another file is shown, one that waits for its own
-    /// write, makes no edit, and the file is read again when it is shown, so that an edit of it
-    /// is saved. Risk (0.114 audit, R4-1): the answer was judged by the row of the file shown,
-    /// and the keywords typed in its edit were refused for good while the panel showed them as
-    /// saved.
+    /// Risk: the answer is judged by the row of the file shown, and the keywords typed in its edit
+    /// are refused for good while the panel shows them as saved.
     #[test]
     fn an_answer_taken_while_another_file_waits_is_read_again() {
         let dir = crate::support::test_support::temp_dir();

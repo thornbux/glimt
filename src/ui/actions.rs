@@ -40,39 +40,33 @@ pub const CTRL_SHIFT: egui::Modifiers = egui::Modifiers {
     ..egui::Modifiers::COMMAND
 };
 
-/// The reason `why_refused` gives for an action on a file in an empty list.
 const NO_IMAGE: &str = "there is no image to act on";
 
-/// The reason `why_refused` gives for an action on the selection when the search hides every
-/// selected file.
+/// Every selected file.
 const HIDDEN_BY_SEARCH: &str = "the search hides the files it would act on";
 
-/// The reason `why_refused` gives for Save List As while the folder is read. A tree is listed
-/// in parts and a first listing shows nothing until it ends, so a list saved then would hold
-/// only part of the images, and be told as saved.
+/// For Save List As. A tree is listed in parts and a first listing shows nothing until it ends, so
+/// a list saved then would hold only part of the images.
 const STILL_LISTING: &str = "the folder is still being read";
 
-/// The actions' names that Glimt 0.106 and older wrote in keys=, each with the name it is read
-/// as now. They were renamed before 1.0, and each is read once: the next save writes the new
-/// name (`old_action_names_mapped`, which the settings' `old_names_mapped` calls).
+/// The names that Glimt 0.106 and older wrote in keys=, each with the name it is read as now. The
+/// next save writes the new name.
 const OLD_ACTION_NAMES: [(&str, &str); 1] = [("ThumbnailGrid", "ImageAreaGrid")];
 
-/// Geeqie's default shortcuts up to 3.1, except R (random order; Geeqie: refresh) and F5
-/// (refresh). Glimt keeps them where Geeqie 3.2 changed its keys, and DIFFERENCES in help.rs
-/// lists each such key. The first one for an action is shown in the menu. egui ignores an extra
-/// Shift or Alt when matching, so those combinations come before the plain key.
+/// Geeqie's default shortcuts up to 3.1, except R (random order; Geeqie: refresh) and F5 (refresh).
+/// DIFFERENCES in help.rs lists each key that Geeqie 3.2 changed. The first one for an action is
+/// shown in the menu. egui ignores an extra Shift or Alt when matching, so those combinations come
+/// before the plain key.
 pub const SHORTCUTS: &[(Action, egui::Modifiers, egui::Key)] = {
     use Action::*;
     use egui::Key;
     &[
         (AutoRotate, ALT, Key::X),
-        // Before the plain arrows, Home and End, which would also match with Shift.
         (SaveAs, CTRL_SHIFT, Key::S),
         (MoveEarlier, CTRL_SHIFT, Key::ArrowUp),
         (MoveLater, CTRL_SHIFT, Key::ArrowDown),
         (MoveFirst, CTRL_SHIFT, Key::Home),
         (MoveLast, CTRL_SHIFT, Key::End),
-        // Before R (random order) and F (full screen), which would also match with Shift.
         (Rotate180, SHIFT, Key::R),
         (Mirror, SHIFT, Key::M),
         (Flip, SHIFT, Key::F),
@@ -87,14 +81,12 @@ pub const SHORTCUTS: &[(Action, egui::Modifiers, egui::Key)] = {
         (NewFolder, CTRL, Key::F),
         (Rename, CTRL, Key::R),
         (Undo, CTRL, Key::Z),
-        // Before Ctrl+C (copy to a folder), which would also match with Shift.
         (CopyImage, CTRL_SHIFT, Key::C),
         (CopyTo, CTRL, Key::C),
         (MoveTo, CTRL, Key::M),
         (CloseWindow, CTRL, Key::W),
         (Quit, CTRL, Key::Q),
         (First, NONE, Key::Home),
-        // Before the plain arrows, which would also match with Alt.
         (PaneLeft, ALT, Key::ArrowLeft),
         (PaneRight, ALT, Key::ArrowRight),
         (PaneUp, ALT, Key::ArrowUp),
@@ -136,7 +128,6 @@ pub const SHORTCUTS: &[(Action, egui::Modifiers, egui::Key)] = {
         (Animate, NONE, Key::A),
         (NextPage, CTRL, Key::PageDown),
         (PreviousPage, CTRL, Key::PageUp),
-        // Alt+digit before the plain digit, which would also match with Alt.
         #[cfg(feature = "marks")]
         (Rate0, ALT, Key::Num0),
         #[cfg(feature = "marks")]
@@ -179,7 +170,6 @@ pub const SHORTCUTS: &[(Action, egui::Modifiers, egui::Key)] = {
         (PanView, CTRL, Key::J),
         (FolderTree, CTRL, Key::T),
         (Refresh, NONE, Key::F5),
-        // Before S (slideshow), which would also match with Shift.
         (SortManager, SHIFT, Key::S),
         (Slideshow, NONE, Key::S),
         (PauseSlideshow, NONE, Key::P),
@@ -191,7 +181,6 @@ pub const SHORTCUTS: &[(Action, egui::Modifiers, egui::Key)] = {
         (LeaveFullScreen, NONE, Key::Q),
         (NewWindow, CTRL, Key::N),
         (Print, CTRL, Key::P),
-        // Before C (new collection), which would also match with Shift.
         (Crop, SHIFT, Key::C),
         (NewCollection, NONE, Key::C),
         (OpenCollection, NONE, Key::O),
@@ -201,8 +190,7 @@ pub const SHORTCUTS: &[(Action, egui::Modifiers, egui::Key)] = {
     ]
 };
 
-/// Every action, in name order. Each one can be given a key of its own in `keys=` and
-/// Preferences, also one without a default key. Kept whole by `all_lists_every_action`.
+/// In name order, also those without a default key. Kept whole by `all_lists_every_action`.
 pub const ALL: &[Action] = &[
     Action::About,
     Action::AboveEachOther,
@@ -358,12 +346,12 @@ pub const ALL: &[Action] = &[
     Action::ZoomOut,
 ];
 
-/// The user's own keys (Preferences), which replace the defaults of their actions.
+/// They replace the defaults of their actions.
 pub static USER_KEYS: std::sync::RwLock<Vec<(Action, egui::Modifiers, egui::Key)>> =
     std::sync::RwLock::new(Vec::new());
 
 /// The keys that select a range with Shift held, as "Selecting and file operations" in the help
-/// says: the arrows, Page Up/Down, Home and End.
+/// says.
 const RANGE_KEYS: [egui::Key; 8] = [
     egui::Key::ArrowLeft,
     egui::Key::ArrowRight,
@@ -375,8 +363,7 @@ const RANGE_KEYS: [egui::Key; 8] = [
     egui::Key::End,
 ];
 
-/// The actions a kiosk allows: showing and browsing, not changing files, settings or the
-/// window.
+/// Showing and browsing, not changing files, settings or the window.
 pub(crate) const KIOSK_ACTIONS: &[Action] = &[
     Action::Next,
     Action::Previous,
@@ -410,15 +397,12 @@ pub(crate) const KIOSK_ACTIONS: &[Action] = &[
     Action::PreviousPage,
 ];
 
-/// The actions a script may run with `glimt --remote run ACTION`: showing, browsing, selecting,
-/// the panels and windows, the settings and the clipboard. None of them changes a file, a
+/// The actions a script may run with `glimt --remote run ACTION`. None of them changes a file, a
 /// sidecar, a mark or star, or a collection, not even through a dialog or panel the user then
-/// answers or clicks in, and none starts a program of the user's. So a program that reaches
-/// Glimt's socket still cannot delete, move, rename or rewrite anything. A panel that the
-/// window offers anyway does not count: the file list and the folder tree, which HideFileList,
-/// ImageAreaGrid and FolderTree bring back, have menus that change files, but the user can
-/// always open them, so a script that shows them opens no new way to a change.
-/// `every_action_is_decided_for_scripts` makes each new action be put here or left out on
+/// answers or clicks in, and none starts a program of the user's. So a program that reaches Glimt's
+/// socket still cannot rewrite anything. The file list and the folder tree have menus that change
+/// files, but the user can always open them, so a script that shows them opens no new way to a
+/// change. `every_action_is_decided_for_scripts` makes each new action be put here or left out on
 /// purpose.
 pub(crate) const SCRIPT_ACTIONS: &[Action] = &[
     Action::About,
@@ -512,9 +496,8 @@ pub(crate) const SCRIPT_ACTIONS: &[Action] = &[
     Action::SelectMark6,
 ];
 
-/// Everything the user can do from a menu or a shortcut. The variants' names are stored in the
-/// settings for the user's own keys (`{a:?}`) and taken by `--remote run`. A variant renamed
-/// without a table of old names that maps its old name to it would lose the users' keys and
+/// The variants' names are stored in the settings for the user's own keys (`{a:?}`) and taken by
+/// `--remote run`. A variant renamed without a table of old names would lose the users' keys and
 /// scripts for it (AGENTS.md).
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Action {
@@ -657,7 +640,7 @@ pub enum Action {
     LeaveFullScreen,
     NewWindow,
     WindowTitle,
-    /// Give this window a new --name, which `--remote` reaches it by (`remote::rename`).
+    /// `--remote` reaches the window by its --name.
     WindowName,
     Projector,
     ProjectorPointer,
@@ -671,28 +654,26 @@ pub enum Action {
     CheckSidecars,
     About,
     CopyForSharing,
-    /// Save the list as shown, as a plain list of images (`App::save_list`).
+    /// The list as shown, as a plain list of images.
     SaveListAs,
 }
 
 impl Action {
-    /// Returns the action a script may run under `name`, its name in `keys=` and
-    /// src/keys-1.0.txt, or `None` when there is no such action or it is not in
-    /// `SCRIPT_ACTIONS`.
+    /// `name` is as in `keys=` and src/keys-1.0.txt. `None` when there is no such action or it is
+    /// not in `SCRIPT_ACTIONS`.
     pub fn for_script(name: &str) -> Option<Action> {
         (SCRIPT_ACTIONS.iter())
             .find(|a| format!("{a:?}") == name)
             .copied()
     }
 
-    /// Whether this build does something for the action. PlayVideo needs the video feature, so
-    /// without it Enter is not taken by an action that does nothing.
+    /// PlayVideo needs the video feature, so without it Enter is not taken by an action that does
+    /// nothing.
     pub fn is_in_build(self) -> bool {
         self != Action::PlayVideo || cfg!(feature = "video")
     }
 
-    /// For the marks actions: 'm' (toggle mark), 's' (select by mark) or 'r' (stars), and the
-    /// number.
+    /// 'm' (toggle mark), 's' (select by mark) or 'r' (stars), and the number.
     #[cfg(feature = "marks")]
     pub fn mark(self) -> Option<(char, u8)> {
         use Action::*;
@@ -724,12 +705,12 @@ impl Action {
         })
     }
 
-    /// The name shown in menus and in the help window.
+    /// In menus and in the help window.
     pub fn label(self) -> ShownText {
         crate::support::lang::tr(self.english())
     }
 
-    /// The name in English, as Preferences' search also looks for it.
+    /// Preferences' search also looks for it.
     pub fn english(self) -> &'static str {
         use Action::*;
         match self {
@@ -888,7 +869,7 @@ impl Action {
         }
     }
 
-    /// The Phosphor icon before the label in the menus (theme::icon has the others).
+    /// The Phosphor icon in the menus (theme::icon has the others).
     pub fn icon(self) -> &'static str {
         use Action::*;
         match self {
@@ -1027,8 +1008,8 @@ impl Action {
         }
     }
 
-    /// What the action acts on: the selection, the shown image or no file. A new action names
-    /// its target here, and a menu about the selection offers only actions that act on it.
+    /// A new action names its target here, and a menu about the selection offers only actions that
+    /// act on it.
     pub(crate) fn target(self) -> Target {
         use Action::*;
         match self {
@@ -1065,37 +1046,33 @@ impl Action {
     }
 }
 
-/// What an action acts on. It decides which actions a menu about the selection, such as the
-/// file list's right-click menu, may offer, and which actions do nothing in an empty list.
+/// It decides which actions a menu about the selection may offer, and which actions do nothing in
+/// an empty list.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum Target {
-    /// The selected files, or the shown image when none is selected (`App::targets`).
+    /// The shown image when none is selected (`App::targets`).
     Selection,
-    /// The image shown, even while other files are selected.
+    /// Even while other files are selected.
     Shown,
-    /// No file: the view, the window, the settings, the selection itself, or something to open.
+    /// The view, the window, the settings, the selection itself, or something to open.
     NoFile,
 }
 
-/// A shortcut: the action, and the modifiers and key that run it.
 pub type Shortcut = (Action, egui::Modifiers, egui::Key);
 
-/// Own keys in the config: "Next=Ctrl+N;ZoomIn=Plus", by action and egui's key names. The
-/// second field holds the items this build cannot use: those for actions it does not know, such
-/// as the marks in a build without them or an action of a newer version, and those with a key
-/// it cannot read. They are written back unchanged, so saving the keys here does not take them
-/// from the build that knows them.
+/// "Next=Ctrl+N;ZoomIn=Plus", by action and egui's key names. The second field holds the items this
+/// build cannot use, such as the marks' in a build without them or an action's of a newer version.
+/// They are written back unchanged, so saving the keys here does not take them from the build that
+/// knows them.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Keys(pub Vec<(Action, egui::Modifiers, egui::Key)>, Vec<String>);
 
 impl Keys {
-    /// Returns the items kept unused that no build of Glimt can use either: a name that is no
-    /// action of any build, or a key that cannot be read, such as "Next=ctrl+N". An item for an
-    /// action that only another build has, such as a mark's without the marks feature, is not
-    /// one of them, so `--check-config` tells only what is wrong in every build.
+    /// The items that no build of Glimt can use either, such as "Next=ctrl+N". `--check-config`
+    /// tells them.
     pub fn unusable_items(&self) -> Vec<&str> {
-        // Every action of every build is in this file, also under an old name, on a line of
-        // its own kind, so a key's name in the place of an action's is not found here.
+        // Every action of every build is in this file, also under an old name, on a line of its own
+        // kind, so a key's name in the place of an action's is not found here.
         let names_of_1_0 = include_str!("../keys-1.0.txt");
         let is_action_of_1_0 =
             |name: &str| (names_of_1_0.lines()).any(|l| l.strip_prefix("action ") == Some(name));
@@ -1113,9 +1090,7 @@ impl std::str::FromStr for Keys {
     fn from_str(text: &str) -> Result<Self, ()> {
         let mut keys = Keys::default();
         for item in text.split(';').filter(|item| !item.is_empty()) {
-            // An item this build cannot use, for an action it does not know, with a key it
-            // cannot read or without "=", is kept as it is for the build that wrote it, and
-            // `--check-config` tells it.
+            // An item this build cannot use is kept as it is for the build that wrote it.
             let (name, combo) = item.split_once('=').unwrap_or((item, ""));
             match (
                 ALL.iter().find(|a| format!("{a:?}") == name),
@@ -1148,18 +1123,14 @@ impl std::fmt::Display for Keys {
 }
 
 impl crate::App {
-    // ---- Keys and actions ----
-
-    /// Whether a question about the selection is on screen, such as a prompt or the delete
-    /// question. What it acts on must stay as it was when asked. Preferences and the other
-    /// dialogs do not count, because a script would wait on them.
+    /// What the question acts on must stay as it was when asked. Preferences and the other dialogs
+    /// do not count, because a script would wait on them.
     pub(crate) fn asking_about_selection(&self) -> bool {
         self.dialogs.asks_about_files()
     }
 
-    /// Reads the shortcut pressed this frame in `ctx`, which is the main window or the
-    /// projector. Returns `None` while a dialog is open, because the keys belong to the dialog
-    /// then. Every window reads its shortcuts here, so no window's keys get past a dialog.
+    /// `ctx` is the main window or the projector. The keys belong to an open dialog. Every window
+    /// reads its shortcuts here, so no window's keys get past one.
     pub(crate) fn shortcut_unless_dialog_open(&self, ctx: &egui::Context) -> Option<Action> {
         if self.dialog_open() {
             return None;
@@ -1171,7 +1142,6 @@ impl crate::App {
         )
     }
 
-    /// The action for a shortcut pressed this frame, if any.
     /// `delete_key` false: the Delete key does nothing (Ctrl+D still deletes), as in Geeqie.
     pub(crate) fn shortcut(
         ctx: &egui::Context,
@@ -1179,14 +1149,14 @@ impl crate::App {
         collection: bool,
     ) -> Option<Action> {
         ctx.input_mut(|i| {
-            // egui-winit turns plain Ctrl+C and Ctrl+X, and the keyboard's own Copy and Cut
-            // keys, into Copy and Cut events instead of key presses. With Shift or Alt held
-            // they come as ordinary keys.
+            // egui-winit turns plain Ctrl+C and Ctrl+X, and the keyboard's own Copy and Cut keys,
+            // into Copy and Cut events instead of key presses. With Shift or Alt held they come as
+            // ordinary keys.
             let all = shortcuts();
             if let Some(key) = i.events.iter().find_map(clipboard_key) {
                 i.events.retain(|e| clipboard_key(e).is_none());
-                // The event means Ctrl+C or Ctrl+X even when no modifier is held, as it is for
-                // the Copy key. It runs Copy, unless the user gave the key to another action.
+                // The event means Ctrl+C or Ctrl+X even when no modifier is held, as it is for the
+                // Copy key.
                 return (all.iter())
                     .find(|s| same_keys(s, &(s.0, CTRL, key)))
                     .map(|s| s.0);
@@ -1198,12 +1168,10 @@ impl crate::App {
         })
     }
 
-    /// Returns why `action` is not done now, or `None` when it is. `run` and `--remote run`
-    /// both ask here, so a script is told the reason the window has. A kiosk shows and browses,
-    /// and does not change files, settings or the window. An action on a file has no file to
-    /// act on in an empty list, or when the search hides every selected file. The empty list is
-    /// refused here, once, rather than by a guard in each arm, which a new action could leave
-    /// out and then panic on `self.path(self.list.shown())` with no file.
+    /// `None` when `action` is done now. `run` and `--remote run` both ask here, so a script is
+    /// told the reason the window has. The empty list is refused here, once, rather than by a guard
+    /// in each arm, which a new action could leave out and then panic on
+    /// `self.path(self.list.shown())` with no file.
     pub(crate) fn why_refused(&self, action: Action) -> Option<&'static str> {
         if !self.window.allows(action) {
             Some("a kiosk does not do this")
@@ -1218,10 +1186,9 @@ impl crate::App {
         }
     }
 
-    /// Do `action`, from a menu, a key, a toolbar button or `--remote`: one arm each.
     pub(crate) fn run(&mut self, ctx: &egui::Context, action: Action) {
-        // Without remote control (no $XDG_RUNTIME_DIR, the socket not made) --remote quit
-        // cannot come to a kiosk, so Ctrl+Q is its way out then, rather than none.
+        // Without remote control (no $XDG_RUNTIME_DIR, the socket not made) --remote quit cannot
+        // come to a kiosk, so Ctrl+Q is its way out then.
         if self.window.is_kiosk() && action == Action::Quit && !remote::listening() {
             self.window.let_kiosk_quit();
         }
@@ -1251,7 +1218,7 @@ impl crate::App {
                 }
             }
             Action::OpenCollection => self.pick(ctx, Pick::Collection),
-            // What the list shows (`shown_files`), in the order it shows it.
+            // In the order the list shows it.
             Action::SaveListAs => {
                 let paths = (self.shown_files().into_iter()).map(|i| self.path(i));
                 self.pick(ctx, Pick::SaveList(paths.collect()));
@@ -1506,8 +1473,8 @@ impl crate::App {
             Action::NextFilter => {
                 self.set_view_filter((self.config.view_filter + 1) % FILTERS.len())
             }
-            // Mirroring or flipping what is on screen after a turn: mirror the image first and
-            // turn the other way (a flip is a mirror and half a turn).
+            // Mirroring or flipping what is on screen after a turn: mirror the image first and turn
+            // the other way (a flip is a mirror and half a turn).
             Action::RotateCw
             | Action::RotateCcw
             | Action::Rotate180
@@ -1535,12 +1502,11 @@ impl crate::App {
             Action::PauseSlideshow => {}
             Action::RandomOrder => self.set_random_order(ctx, !self.config.slideshow_random),
             Action::SlideshowFaster | Action::SlideshowSlower => self.change_delay(ctx, action),
-            // As in Geeqie, Escape never quits; it stops the slideshow and leaves full screen.
             Action::LeaveFullScreen => self.escape(ctx, fullscreen),
         }
     }
 
-    /// Selects the shown files with mark `n` (1–6), as this window holds the marks now.
+    /// As this window holds the marks now.
     #[cfg(feature = "marks")]
     pub(crate) fn select_marked(&mut self, ctx: &egui::Context, n: u8) {
         let bit = 1 << (n - 1);
@@ -1552,15 +1518,14 @@ impl crate::App {
         self.set_selection(ctx, picked);
     }
 
-    /// A mark, a star rating or selecting by mark, from Edit → Marks and Stars or its keys.
     #[cfg(feature = "marks")]
     pub(crate) fn apply_mark(&mut self, ctx: &egui::Context, action: Action) {
         let Some((kind, n)) = action.mark() else {
             return;
         };
-        // What another window marked meanwhile counts too. The read runs in the writer's
-        // thread, so the files are selected by the marks held now, and again when the read
-        // comes back with other marks (`receive_marks`).
+        // What another window marked meanwhile counts too. The read runs in the writer's thread, so
+        // the files are selected by the marks held now, and again when the read comes back with
+        // other marks (`receive_marks`).
         self.marks.refresh();
         if kind == 's' {
             self.select_marked(ctx, n);
@@ -1574,8 +1539,7 @@ impl crate::App {
         }
     }
 
-    /// Sets mark `n` on the files at `targets` or takes it off (`kind` 'm'), or gives them `n`
-    /// stars.
+    /// `kind` 'm' sets mark `n` or takes it off; else `n` stars.
     #[cfg(feature = "marks")]
     fn mark_files(&mut self, ctx: &egui::Context, targets: Targets, kind: char, n: u8) {
         let mut files: Vec<ListedFile> = targets.iter().map(|&i| self.listed_file(i)).collect();
@@ -1616,27 +1580,27 @@ impl crate::App {
         }
     }
 
-    /// Window → New Window (Ctrl+N): another Glimt at this place.
+    /// Another Glimt at this place.
     pub(crate) fn new_window(&mut self) {
         let exe = std::env::current_exe().map(|exe| {
             let var = std::env::var_os;
             new_window_program(exe, var("APPDIR"), var("APPIMAGE"))
         });
-        // After an update (or a rebuild) Linux reports the running binary as
-        // "/path/glimt (deleted)"; the new one is at the same path.
+        // After an update (or a rebuild) Linux reports the running binary as "/path/glimt
+        // (deleted)"; the new one is at the same path.
         #[allow(clippy::disallowed_methods)]
         // Glimt itself, in the sandbox where it runs, not on the host
         let started = exe.and_then(|exe| {
             let exe = exe.to_string_lossy();
             let exe = exe.strip_suffix(" (deleted)").unwrap_or(&exe);
-            // Locked settings stay locked in the new window, which is a Glimt of its own.
+            // Locked settings stay locked in the new window.
             (std::process::Command::new(exe))
                 .args(config::locked().then_some("--lock-settings"))
                 .arg(self.location())
                 .spawn()
         });
         match started {
-            // Reap the child when it exits, so it does not linger as a zombie.
+            // Reaped when it exits, so it does not linger as a zombie.
             #[allow(clippy::disallowed_methods)] // the new window, reaped in a thread of its own
             Ok(mut child) => drop(threads::spawn(
                 Busy::NoPointer(Unwaited::EndsAProgram),
@@ -1648,7 +1612,7 @@ impl crate::App {
         }
     }
 
-    /// Edit → Copy Image: the shown image's pixels to the clipboard, decoded in the background.
+    /// Decoded in the background.
     pub(crate) fn copy_image(&mut self, ctx: &egui::Context) {
         let (path, how) = (self.path(self.list.shown()), self.shown_copy());
         let tx = self.notice_sender.clone();
@@ -1666,8 +1630,7 @@ impl crate::App {
         });
     }
 
-    /// Select → Copy Files: the selected files (or the shown one) to the clipboard, as a file
-    /// manager copies them.
+    /// To the clipboard, as a file manager copies them.
     pub(crate) fn copy_files(&mut self, targets: Targets) {
         let paths: Vec<PathBuf> = targets.iter().map(|&i| self.path(i)).collect();
         let result = (self.file_operations.clipboard()).and_then(|c| c.set().file_list(&paths));
@@ -1677,14 +1640,13 @@ impl crate::App {
         }
     }
 
-    /// The action of the key pressed this frame, if any; the arrow keys move a zoomed image first.
+    /// The arrow keys move a zoomed image first.
     pub(crate) fn read_keys(&mut self, ctx: &egui::Context) -> Option<Action> {
-        // Shortcuts go to the dialogs while one is open, and to the widget with the focus (the
-        // toolbar's folder path), also in the frame Esc takes the focus from it.
+        // Shortcuts go to the dialogs while one is open, and to the widget with the focus, also in
+        // the frame Esc takes the focus from it.
         let typing = self.focus_held(ctx, |_| true);
-        // Choosing a part to crop: Escape stops and Enter saves it. Both are read before the
-        // shortcuts could take them, and neither while a widget has the focus, because the key
-        // belongs to the widget then.
+        // Escape stops choosing a part to crop, and Enter saves it. Both are read before the
+        // shortcuts could take them.
         if self.viewing.is_cropping() && !self.dialog_open() {
             if self.answers(ctx, egui::Key::Escape) {
                 self.viewing.stop_crop();
@@ -1692,12 +1654,11 @@ impl crate::App {
                 self.save_crop(ctx);
             }
         }
-        // Escape closes the pan view. It is read before the shortcuts, and nothing else is done
-        // with it then.
+        // Escape closes the pan view, and nothing else is done with it then.
         if self.pan_view.is_some() && !self.dialog_open() && self.answers(ctx, egui::Key::Escape) {
             self.pan_view = None;
         }
-        // And the Check Images window: a check still running is stopped with it.
+        // A check still running is stopped with its window.
         if self.check_images.is_some()
             && !self.dialog_open()
             && self.answers(ctx, egui::Key::Escape)
@@ -1705,7 +1666,6 @@ impl crate::App {
         {
             check.stop();
         }
-        // And the Check Sidecars window.
         if self.dialogs.check_sidecars().is_some()
             && !self.dialog_open()
             && self.answers(ctx, egui::Key::Escape)
@@ -1713,8 +1673,8 @@ impl crate::App {
         {
             window.stop();
         }
-        // A zoomed image larger than the window: the arrow keys move it, as in Geeqie; along a
-        // side where it fits they still browse. Only an arrow pressed alone moves it, because
+        // The arrow keys move a zoomed image larger than the window, as in Geeqie; along a side
+        // where it fits they still browse. Only an arrow pressed alone moves it, because
         // `consume_key` ignores an extra Shift or Alt, which belong to the selection and panes.
         if !self.dialog_open()
             && !typing
@@ -1740,17 +1700,16 @@ impl crate::App {
                 }
             });
         }
-        // Enter in the grid in the image area shows the image there. It is read before PlayVideo
-        // takes the key.
+        // Enter in the grid shows the image there. It is read before PlayVideo takes the key.
         if self.panel.is_area_grid_shown()
             && !self.dialog_open()
             && self.answers(ctx, egui::Key::Enter)
         {
             self.panel.open_from_grid();
         }
-        // Shift extends the selection only with the keys that the help names. egui matches a
-        // plain key also with Shift held, so Shift+Space and Shift+Backspace run Next and
-        // Previous, and they browse as Space and Backspace do.
+        // Shift extends the selection only with the keys that the help names. egui matches a plain
+        // key also with Shift held, so Shift+Space and Shift+Backspace run Next and Previous, and
+        // they browse as Space and Backspace do.
         let extends =
             ctx.input(|i| i.modifiers.shift && RANGE_KEYS.iter().any(|&key| i.key_pressed(key)));
         self.panel.set_extends_selection(extends);
@@ -1763,16 +1722,13 @@ impl crate::App {
             .flatten()
     }
 
-    /// Draws a ring in the accent colour around the widget with the keyboard focus, over
-    /// everything. egui draws none in menus and on flat buttons, so without it Tab moved an
-    /// invisible focus. Text fields show their own, and the image area, which keeps the focus
-    /// for a screen reader, shows none.
-    ///
-    /// The ring shows whenever another widget has the focus, because only the keyboard or a
-    /// screen reader puts it there: egui gives the focus on a click only to a text field, and
-    /// a press of the pointer takes away the focus there was. egui's `focused_via` cannot tell
-    /// the keyboard from the rest, as its menus move the focus with the arrow keys, and a
-    /// screen reader moves it, without a direction (`FocusDirection::None`).
+    /// Around the widget with the keyboard focus, over everything, as egui draws none in menus and
+    /// on flat buttons. Text fields show their own, and the image area, which keeps the focus for a
+    /// screen reader, shows none.
+    /// Only the keyboard or a screen reader puts the focus elsewhere: egui gives it on a click only
+    /// to a text field, and a press of the pointer takes it away. egui's `focused_via` cannot tell
+    /// the keyboard from the rest, as its menus and a screen reader move the focus without a
+    /// direction (`FocusDirection::None`).
     pub(crate) fn focus_ring(&self, ctx: &egui::Context) {
         let Some(id) = ctx.memory(|m| m.focused()) else {
             return;
@@ -1780,8 +1736,8 @@ impl crate::App {
         if Some(id) == self.image_area_id || ctx.text_edit_focused() {
             return;
         }
-        // A click puts the focus Tab gave away, also on the widget clicked, where egui keeps it:
-        // the keys would go there, not to the shortcuts, with no ring to show it.
+        // Tab's focus goes at a click, also on the widget clicked, where egui keeps it: the keys
+        // would go there, not to the shortcuts, with no ring to show it.
         if ctx.input(|i| i.pointer.any_pressed()) {
             ctx.memory_mut(|m| m.surrender_focus(id));
             return;
@@ -1799,8 +1755,8 @@ impl crate::App {
     }
 }
 
-/// Returns the keys= value `value` with each old action's name (`OLD_ACTION_NAMES`) as the name
-/// it has now, and every other item as it is.
+/// Each old action's name (`OLD_ACTION_NAMES`) as the name it has now, and every other item as it
+/// is.
 pub(crate) fn old_action_names_mapped(value: &str) -> String {
     let item = |item: &str| {
         let (name, combo) = item
@@ -1814,9 +1770,8 @@ pub(crate) fn old_action_names_mapped(value: &str) -> String {
     value.split(';').map(item).collect::<Vec<_>>().join(";")
 }
 
-/// Makes the user's own keys in `keys` the ones in effect, at start and after each change in
-/// Preferences. The settings hold them, and `USER_KEYS` holds the copy the key handling reads.
-/// Every change goes through this function, so the copy cannot fall behind the settings.
+/// At start and after each change in Preferences. The settings hold the keys, and `USER_KEYS` the
+/// copy the key handling reads. Every change goes through here, so the copy cannot fall behind.
 pub(crate) fn use_user_keys(keys: &Keys) {
     let mut in_effect = crate::support::threads::write_even_if_poisoned(&USER_KEYS);
     #[cfg(test)]
@@ -1824,16 +1779,16 @@ pub(crate) fn use_user_keys(keys: &Keys) {
     in_effect.clone_from(&keys.0);
 }
 
-/// Whether two shortcuts are the same keys. Not by `ctrl`: the defaults say Ctrl as `command`
-/// alone, where a key pressed (and an own key read back) has both.
+/// Not by `ctrl`: the defaults say Ctrl as `command` alone, where a key pressed (and an own key
+/// read back) has both.
 pub fn same_keys(a: &Shortcut, b: &Shortcut) -> bool {
     let (x, y) = (a.1, b.1);
     (x.command, x.shift, x.alt, a.2) == (y.command, y.shift, y.alt, b.2)
 }
 
-/// The shortcuts in use: the user's own, and the defaults of the other actions. Those with
-/// more modifiers come first, as egui ignores an extra Shift or Alt when matching. Made again
-/// only when the own keys change: it is asked for many times in every frame.
+/// The user's own, and the defaults of the other actions. Those with more modifiers come first, as
+/// egui ignores an extra Shift or Alt when matching. Made again only when the own keys change: it
+/// is asked for many times in every frame.
 pub fn shortcuts() -> std::sync::Arc<[Shortcut]> {
     type Made = Option<(Vec<Shortcut>, std::sync::Arc<[Shortcut]>)>;
     static MADE: std::sync::Mutex<Made> = std::sync::Mutex::new(None);
@@ -1849,9 +1804,9 @@ pub fn shortcuts() -> std::sync::Arc<[Shortcut]> {
     all
 }
 
-/// Returns the shortcuts that run their action now, in the order `shortcuts` gives them. With
-/// `delete_key` off the Delete key does nothing, and outside a `collection` Remove from
-/// Collection has no key. The keys read and the keys that Help shows both come from here.
+/// In the order `shortcuts` gives them. With `delete_key` off the Delete key does nothing, and
+/// outside a `collection` Remove from Collection has no key. The keys read and the keys that Help
+/// shows both come from here.
 pub fn shortcuts_in_effect(delete_key: bool, collection: bool) -> Vec<Shortcut> {
     let remove = Action::RemoveFromCollection;
     (shortcuts().iter().copied())
@@ -1860,8 +1815,6 @@ pub fn shortcuts_in_effect(delete_key: bool, collection: bool) -> Vec<Shortcut> 
         .collect()
 }
 
-/// Returns the shortcuts in use with the user's own keys `own`, in the order `shortcuts`
-/// gives them.
 fn shortcuts_with(own: &[Shortcut]) -> Vec<Shortcut> {
     // Defaults of actions with own keys go, and so does a default whose key an own key took.
     let mut all = own.to_vec();
@@ -1872,7 +1825,7 @@ fn shortcuts_with(own: &[Shortcut]) -> Vec<Shortcut> {
     all
 }
 
-/// The first shortcut of an action, as shown in menus ("Ctrl+K").
+/// As shown in menus ("Ctrl+K").
 pub fn shortcut_text(ctx: &egui::Context, action: Action) -> Option<ShownText> {
     let (_, mods, key) = shortcuts().iter().copied().find(|s| s.0 == action)?;
     Some(ShownText::keys_of(
@@ -1881,8 +1834,7 @@ pub fn shortcut_text(ctx: &egui::Context, action: Action) -> Option<ShownText> {
     ))
 }
 
-/// Returns the modifiers and key of a key's name in `keys=`, such as "Ctrl+Shift+N", or `None`
-/// when a part of it cannot be read.
+/// From a name in `keys=`, such as "Ctrl+Shift+N". `None` when a part of it cannot be read.
 fn combo_of(combo: &str) -> Option<(egui::Modifiers, egui::Key)> {
     let mut mods = egui::Modifiers::NONE;
     let mut parts: Vec<&str> = combo.split('+').collect();
@@ -1899,8 +1851,8 @@ fn combo_of(combo: &str) -> Option<(egui::Modifiers, egui::Key)> {
     Some((mods, key))
 }
 
-/// Returns the key of a Copy or Cut event (C or X), which egui-winit sends for Ctrl+C and
-/// Ctrl+X instead of a key press, or `None` for any other event.
+/// C or X for a Copy or Cut event, which egui-winit sends for Ctrl+C and Ctrl+X instead of a key
+/// press.
 pub(crate) fn clipboard_key(e: &egui::Event) -> Option<egui::Key> {
     match e {
         egui::Event::Copy => Some(egui::Key::C),
@@ -1913,17 +1865,15 @@ pub(crate) fn clipboard_key(e: &egui::Event) -> Option<egui::Key> {
 mod tests {
     use super::{ALL, Action, Target};
 
-    /// Each action is either one a script may run or one it may not, chosen on purpose: a new
-    /// action fails here until it is in `SCRIPT_ACTIONS` or in the list below, which names
-    /// those that change a file, a sidecar, a mark or star, or a collection, also through a
-    /// dialog. Every name a script may run is found by its frozen name.
+    /// A new action fails here until it is in `SCRIPT_ACTIONS` or in the list below, which names
+    /// those that change a file, a sidecar, a mark or star, or a collection, also through a dialog.
     #[test]
     fn every_action_is_decided_for_scripts() {
         use Action::*;
         let changes_files: &[Action] = &[
-            // These change files only through a window or panel that the user then clicks or
-            // types in, or they start another program. A script may not open the way to that
-            // either. InfoPanel shows the keyword tree and the marks, which one click changes.
+            // These change files only through a window or panel that the user then clicks or types
+            // in, or they start another program. InfoPanel shows the keyword tree and the marks,
+            // which one click changes.
             InfoPanel,
             FindDuplicates,
             FocusKeywords,
@@ -2003,8 +1953,7 @@ mod tests {
         assert_eq!(Action::for_script("Nothing"), None);
     }
 
-    /// `ALL` names every variant of `Action`, in name order, so a new action is run by the test
-    /// below too. A variant behind the marks feature counts only in a build with it.
+    /// In name order, so a new action is run by the test below too.
     #[test]
     fn all_lists_every_action() {
         let variants = variants(cfg!(feature = "marks"));
@@ -2015,8 +1964,7 @@ mod tests {
         assert!(listed.is_sorted(), "ALL is not in name order");
     }
 
-    /// Returns the names of `Action`'s variants as its source writes them, those behind the
-    /// marks feature only when `marks`.
+    /// As the source of `Action` writes them, those behind the marks feature only when `marks`.
     fn variants(marks: bool) -> Vec<String> {
         let src = include_str!("actions.rs");
         let start = src.find("pub enum Action {").unwrap();
@@ -2036,13 +1984,11 @@ mod tests {
         variants
     }
 
-    /// Every action run in an empty folder does nothing harmful, and nor does the frame drawn
-    /// after it: none panics on a list with no file. A new action, view or window that reads
-    /// the shown file without a guard fails here.
+    /// Risk: a new action, view or window reads the shown file without a guard and panics on a list
+    /// with no file.
     #[test]
     fn every_action_is_safe_in_an_empty_folder() {
-        // Those that open a file dialog or start a program of the desktop are left out, because
-        // a test run on a desktop would show the dialog or start the program.
+        // A test run on a desktop would show the dialog or start the program.
         const OPENS_SOMETHING: &[Action] = &[
             Action::OpenFile,
             Action::OpenFolder,
@@ -2056,18 +2002,18 @@ mod tests {
             Action::OpenWith,
             // These open the home folder and the temporary folder, with their subfolders once
             // Include Subfolders is on, so the test would decode every file of the other tests
-            // there, and hold the decodes' budget while a slow SVG of theirs was drawn.
+            // there.
             Action::HomeFolder,
             Action::ParentFolder,
         ];
         let dir = crate::support::test_support::temp_dir();
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
-        // View → Filter, colour management and the other settings that the whole process shares
-        // are held from the other tests while they are changed, and put back.
+        // View → Filter, colour management and the other settings that the whole process shares are
+        // held from the other tests while they are changed, and put back.
         let held = crate::support::test_support::change_shared_settings();
-        // A frame is drawn after each action, so every view and window it opens is drawn with
-        // no file to show. The second round turns the toggles off again, so each view is also
-        // drawn without the others.
+        // A frame is drawn after each action, so every view and window it opens is drawn with no
+        // file to show. The second round turns the toggles off again, so each view is also drawn
+        // without the others.
         let frame =
             |app: &mut crate::App| drop(ctx.run_ui(Default::default(), |ui| app.frame_ui(ui)));
         for _ in 0..2 {
@@ -2079,9 +2025,8 @@ mod tests {
         drop(held);
     }
 
-    /// Each view and window opened on the only file is drawn again after that file is gone,
-    /// with the list then empty. The projector once read the shown image's name there and
-    /// panicked on the next frame.
+    /// Risk: a view, such as the projector, reads the shown image's name once the list is empty,
+    /// and panics.
     #[test]
     fn every_view_draws_after_the_last_file_goes() {
         use crate::support::test_support::{app_on, run_background_until};
@@ -2114,8 +2059,7 @@ mod tests {
             let frame = |app: &mut crate::App| {
                 drop(ctx.run_ui(Default::default(), |ui| app.frame_ui(ui)));
             };
-            // Crop and Save As start from the image decoded for the view, which a frame asks
-            // for.
+            // Crop and Save As start from the image decoded for the view, which a frame asks for.
             frame(&mut app);
             assert!(run_background_until(&mut app, &ctx, |app| !app
                 .list
@@ -2135,8 +2079,7 @@ mod tests {
         }
     }
 
-    /// With the Delete key turned off, Help's keyboard map and shortcut list leave Delete and
-    /// Shift+Delete out, as the keys read do. Both once showed them as if they worked.
+    /// In Help's keyboard map and shortcut list.
     #[test]
     fn the_delete_key_is_shown_only_when_it_works() {
         let on_delete = |delete_key| {
@@ -2150,9 +2093,8 @@ mod tests {
         assert_eq!(on_delete(false), [Action::RemoveFromCollection]);
     }
 
-    /// Each "Menu → Item" of the Help Manual names an item its menu has: an action's label or
-    /// a submenu's title, drawn by the menu's function or by one it calls. The manual once sent
-    /// the reader to Go → Refresh and File → New Window, which are under View and Window.
+    /// Each "Menu → Item" of the Help Manual names an action's label or a submenu's title, drawn by
+    /// the menu's function or by one it calls.
     #[test]
     fn the_manual_names_items_its_menus_have() {
         let src = [
@@ -2199,11 +2141,8 @@ mod tests {
         }
     }
 
-    /// The file list's right-click menu acts on the row right-clicked, which it selects. Every
-    /// action it offers acts on the selection, and its Open With submenu asks about no other
-    /// file. Copy Image there once copied the shown image instead of the file right-clicked.
-    /// The Select menu offers no action on the shown image either. Copy Image there copied the
-    /// shown image, while Copy Path and Copy Files beside it copied the selected file.
+    /// The menu selects the row right-clicked. Risk: Copy Image there copies the shown image
+    /// instead of the file right-clicked.
     #[test]
     fn the_file_menu_acts_on_the_selection() {
         let src = include_str!("menus.rs");
@@ -2248,10 +2187,8 @@ mod tests {
         );
     }
 
-    /// An action on the shown image is one that only one image can take: its pixels as shown,
-    /// the clipboard's one picture, the wallpaper or the video that plays. Every other action
-    /// on files acts on the selection, as its menu neighbours do. Open With Default App once
-    /// opened the shown image while the Open With submenu beside it opened the selected files.
+    /// Its pixels as shown, the clipboard's one picture, the wallpaper or the video that plays.
+    /// Every other action on files acts on the selection, as its menu neighbours do.
     #[test]
     fn only_actions_that_take_one_image_act_on_the_shown_one() {
         let one_image = [
@@ -2279,31 +2216,25 @@ mod tests {
         }
     }
 
-    /// Every action on the selection reaches `targets`, `targets_without_notice` or
-    /// `ask_about_targets` from its arm in `App::run`, in the arm itself or in a function it
-    /// calls. `Action::target` is only a label, which a menu about the selection trusts.
-    /// An arm that took the shown image instead would act on another file than the ones the
-    /// user picked. The value they give back is followed: it is bound to a name that the
-    /// function uses after. Before, the call alone counted, so an arm could ask for its targets,
-    /// drop them and act on the shown image, and `asked_targets()` passed as `targets()`.
-    /// The functions that give the targets are not followed into, because their own bodies
-    /// bind and use them. Before, an arm that dropped what `targets()` gave passed through the
-    /// body of `targets` itself.
+    /// From its arm in `App::run`, in the arm itself or in a function it calls. `Action::target` is
+    /// only a label, which a menu about the selection trusts. Risk: an arm asks for its targets,
+    /// drops them and acts on the shown image. So the value they give back is followed: it is bound
+    /// to a name that the function uses after. The functions that give the targets are not followed
+    /// into, because their own bodies bind and use them.
     #[test]
     fn actions_on_the_selection_reach_their_targets() {
         use std::collections::HashMap;
-        /// The functions that give the selected files. A call of one counts only when its
-        /// value is used, so `reaches` does not follow calls into them.
+        /// The functions that give the selected files. A call of one counts only when its value is
+        /// used.
         const GIVERS: [&str; 4] = [
             "targets",
             "targets_without_notice",
             "ask_about_targets",
             "ask_about_targets_as_seen",
         ];
-        /// Returns whether `code` binds what one of the givers gives back to a name, as in
-        /// `let Some(name) = self.targets()`, and uses that name after for more than a look:
-        /// a `name.is_empty()` or `name.len()`, a `drop(name)` or a `let _ = name` passes no
-        /// file on, so the act after it may still take the shown image.
+        /// Whether `code` binds what one of the givers gives back to a name and uses that name
+        /// after for more than a look: a `name.is_empty()` or `name.len()`, a `drop(name)` or a
+        /// `let _ = name` passes no file on, so the act after it may still take the shown image.
         fn uses_targets(code: &str, givers: &[String]) -> bool {
             let flat = code.split_whitespace().collect::<Vec<_>>().join(" ");
             let flat = flat.replace(" .", ".");
@@ -2340,8 +2271,7 @@ mod tests {
                 })
             })
         }
-        /// Returns whether `code`, or a function it calls on `self` up to `depth` calls down,
-        /// asks for the selected files through one of the givers and uses them.
+        /// Itself, or in a function it calls on `self` up to `depth` calls down.
         fn reaches(
             code: &str,
             depth: u8,
@@ -2359,8 +2289,7 @@ mod tests {
                 |n: &str| (bodies.get(n)).is_some_and(|b| reaches(b, depth - 1, bodies, givers));
             uses_targets(code, givers) || depth > 0 && { called }.any(deeper)
         }
-        /// Returns the types that the functions of `bodies` named in `givers` give back, as
-        /// written after `->` in their signatures.
+        /// As written after `->` in the signatures of `givers`.
         fn types_given(bodies: &HashMap<String, String>, givers: &[String]) -> Vec<String> {
             (givers.iter().filter_map(|g| bodies.get(g)))
                 .flat_map(|body| body.lines().filter(|l| l.contains("fn ")))
@@ -2371,12 +2300,9 @@ mod tests {
                 .map(str::to_owned)
                 .collect()
         }
-        /// Returns `givers` with every function of `bodies` that gives the targets on: one that
-        /// gives back what a giver gives (the same type) and asks a giver for it, itself or in
-        /// a function it calls. Its callers must then use what it gives, as a giver's must.
-        /// Before, a wrapper (`fn picked(&mut self) -> Option<Vec<usize>>`) that bound the
-        /// targets and gave them back counted as using them, so an arm that dropped what it
-        /// gave and acted on the shown image passed (#165).
+        /// With every function of `bodies` that gives the targets on: one that gives back the type
+        /// a giver gives and asks a giver for it. Its callers must then use what it gives, as a
+        /// giver's must (#165).
         fn givers_of(mut givers: Vec<String>, bodies: &HashMap<String, String>) -> Vec<String> {
             let types = types_given(bodies, &givers);
             loop {
@@ -2436,8 +2362,8 @@ mod tests {
         for giver in &givers {
             bodies.remove(giver);
         }
-        // The rule follows the value, also over a split line, and not a call whose value is
-        // dropped or a name that only ends in targets.
+        // The rule follows the value, also over a split line, and not a call whose value is dropped
+        // or a name that only ends in targets.
         for (code, uses) in [
             (
                 "let Some(t) = self.targets() else { return }; self.act(t)",
@@ -2541,9 +2467,8 @@ mod tests {
         }
     }
 
-    /// Every action's name is in the translations: it reaches tr through `english`, where the
-    /// translation test, which looks for tr("…"), cannot see it. The stars are the same in
-    /// every language.
+    /// It reaches tr through `english`, where the translation test, which looks for tr("…"), cannot
+    /// see it. The stars are the same in every language.
     #[test]
     fn every_action_name_is_translated() {
         let src = include_str!("actions.rs");
@@ -2558,13 +2483,10 @@ mod tests {
         assert!(lacking.is_empty(), "not in no_nb.po: {lacking:?}");
     }
 
-    /// The names in keys= of the settings file are frozen since 1.0: an action or a key name
-    /// changed would take every user's own keys away. src/keys-1.0.txt holds the names of 1.0,
-    /// each line with its kind (`action` or `key`); new ones are added there, never one taken
-    /// out or changed. Every action is in it, also one without a key of its own, because a user
-    /// can give it one, and so is every default key. The kinds are checked each on its own:
-    /// before, an action that has a key's name (Up, Home, Delete, Escape) could be renamed
-    /// unseen, as the key's name still matched its line.
+    /// The names in keys= of the settings file are frozen since 1.0: one changed would take every
+    /// user's own keys away. src/keys-1.0.txt holds each with its kind (`action` or `key`); new
+    /// ones are added there, never one taken out or changed. The kinds are checked each on its own,
+    /// because some actions have a key's name (Up, Home, Delete, Escape).
     #[test]
     fn names_of_1_0_are_kept() {
         let actions = variants(true);
@@ -2609,9 +2531,8 @@ mod tests {
         }
     }
 
-    /// Own keys survive the config file, and replace the defaults of their action. The test
-    /// reads them through `shortcuts_with`, not by setting `USER_KEYS`: the tests run at once,
-    /// and own keys set there took Space from Next in another test's window.
+    /// Read through `shortcuts_with`, not by setting `USER_KEYS`, which the tests that run at once
+    /// share.
     #[test]
     fn own_keys() {
         use super::{Action, Keys};
@@ -2650,8 +2571,7 @@ mod tests {
         );
     }
 
-    /// Every action takes a key of its own, also one without a default key. Before, `keys=`
-    /// read only the actions of `SHORTCUTS`, and kept the others unused without a word.
+    /// Also one without a default key.
     #[test]
     fn every_action_takes_a_key_of_its_own() {
         use super::{Action, Keys};
@@ -2661,8 +2581,7 @@ mod tests {
         for action in [Action::Toolbar, Action::FitFill] {
             assert!(all.iter().any(|s| s.0 == action), "{action:?}");
         }
-        // What no build can use is told, and a mark's key, which a build with marks uses, is
-        // not.
+        // What no build can use is told, and a mark's key, which a build with marks uses, is not.
         let keys: Keys = "Bogus=X;Next=ctrl+N;Mark1=Ctrl+M;ParentFolder=Alt+Up"
             .parse()
             .unwrap();
@@ -2673,10 +2592,8 @@ mod tests {
         assert!(keys.to_string().ends_with("ZoomIn"), "{keys}");
     }
 
-    /// A dialog in the main window holds the keys of every window. The projector once browsed
-    /// on with Space behind the Delete question, as it read its shortcuts without asking about
-    /// dialogs. Every window now reads them through `shortcut_unless_dialog_open`, and no code
-    /// outside the tests calls `shortcut` itself.
+    /// Risk: the projector browses on with Space behind the Delete question. No code outside the
+    /// tests calls `shortcut` itself.
     #[test]
     fn no_window_reads_its_keys_past_a_dialog() {
         use eframe::egui;
@@ -2710,8 +2627,8 @@ mod tests {
         assert!(app.dialog_open());
         assert_eq!(space(&app), None);
         std::fs::remove_dir_all(&dir).unwrap();
-        // Own keys that a test set in USER_KEYS took Space from Next in this window now and
-        // then, as the tests run at once: only `use_user_keys` writes them, also in the tests.
+        // Own keys that a test set in USER_KEYS would take keys from this window, as the tests run
+        // at once: only `use_user_keys` writes them, also in the tests.
         let writes_keys = ["write_even_if_poisoned(", "&USER_KEYS)"].concat();
         let mut writers = Vec::new();
         for (file, text) in crate::support::source_rules::rust_sources() {
@@ -2743,9 +2660,8 @@ mod tests {
         );
     }
 
-    /// A zoomed image larger than the view moves with the arrow keys alone. Alt+arrow still
-    /// changes the pane and Shift+arrow extends the selection. egui's `consume_key` ignores
-    /// an extra Shift or Alt, so both once moved the image instead.
+    /// egui's `consume_key` ignores an extra Shift or Alt. Risk: Alt+arrow and Shift+arrow move the
+    /// image instead of changing the pane and the selection.
     #[test]
     fn a_zoomed_image_moves_only_with_the_arrows_alone() {
         use eframe::egui;
@@ -2775,9 +2691,7 @@ mod tests {
         assert_eq!(press(super::NONE), None);
     }
 
-    /// Shift extends the selection only with the keys the help names (the arrows, Page Up/Down,
-    /// Home and End). Shift+Space and Shift+Backspace browse as Space and Backspace, as the help
-    /// says. They selected a range too, which the next Delete then acted on.
+    /// Risk: Shift+Space and Shift+Backspace select a range, which the next Delete then acts on.
     #[test]
     fn only_the_range_keys_extend_the_selection_with_shift() {
         use eframe::egui;
@@ -2819,8 +2733,7 @@ mod tests {
     }
 
     /// Plain Ctrl+C comes from egui-winit as a Copy event, and so does the Copy key with no
-    /// modifier held. Both copy to a folder. Ctrl+Shift+C comes as an ordinary key, and it
-    /// copies the image to the clipboard.
+    /// modifier held. Ctrl+Shift+C comes as an ordinary key.
     #[test]
     fn copy_keys_run_what_egui_sends_them_as() {
         use eframe::egui;
@@ -2855,10 +2768,8 @@ mod tests {
         );
     }
 
-    /// Esc in a text field only leaves the field, and Esc with a menu open only closes the menu.
-    /// Neither runs a shortcut, and the next Esc does. egui takes the field's focus away at the
-    /// start of the frame Esc is pressed in, so the shortcuts' Esc also left full screen, stopped
-    /// the slideshow or went back to the grid. It took the Esc from an open menu, which stayed.
+    /// The next Esc does. Risk: the Esc that leaves the field or closes the menu also leaves full
+    /// screen, stops the slideshow or goes back to the grid.
     #[test]
     fn esc_in_a_text_field_or_a_menu_runs_no_shortcut() {
         use eframe::egui;
@@ -2866,8 +2777,8 @@ mod tests {
         let (mut app, ctx) = crate::support::test_support::app_on(&dir);
         let field = egui::Id::unique("a text field");
         let menu = egui::Id::unique("a menu");
-        // A frame with Esc pressed, in which the field takes the focus or the menu opens. The
-        // menu is drawn after the keys are read, as in the window.
+        // A frame with Esc pressed, in which the field takes the focus or the menu opens. The menu
+        // is drawn after the keys are read, as in the window.
         let mut esc = |focus: bool, is_menu_opened: bool| {
             let event = |pressed| egui::Event::Key {
                 key: egui::Key::Escape,
@@ -2915,9 +2826,8 @@ mod tests {
         );
     }
 
-    /// A mark or a star on a file whose name has a line break is refused with a notice, and the
-    /// other files take it. The marks file keeps a name on a line, so the mark was shown and
-    /// then lost without a word at its next save.
+    /// The other files take it. The marks file keeps a name on a line, so the mark would be shown
+    /// and then lost without a word at its next save.
     #[cfg(feature = "marks")]
     #[test]
     fn a_name_with_a_line_break_is_refused_a_mark() {
@@ -2936,10 +2846,8 @@ mod tests {
         );
     }
 
-    /// The focus ring shows on a widget that has the focus without Tab, as egui's menus give it
-    /// with the arrow keys and a screen reader gives it (`FocusDirection::None`), and a press on
-    /// the widget takes the focus and the ring away. Before, the ring waited for a Tab after the
-    /// last press, so a menu's arrows and a screen reader moved a focus that nothing showed.
+    /// As egui's menus give the focus with the arrow keys, and a screen reader does
+    /// (`FocusDirection::None`). A press on the widget takes the focus and the ring away.
     #[test]
     fn the_focus_ring_shows_without_tab_and_goes_with_a_press() {
         use eframe::egui;

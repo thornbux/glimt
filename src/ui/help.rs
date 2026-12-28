@@ -110,7 +110,7 @@ const NAV: [[(&str, Key); 3]; 2] = [
         ("PgDn", Key::PageDown),
     ],
 ];
-/// The arrow keys: (label, key, column, row).
+/// (label, key, column, row).
 const ARROWS: [(&str, Key, f32, f32); 4] = [
     ("↑", Key::ArrowUp, 1.0, 0.0),
     ("←", Key::ArrowLeft, 0.0, 1.0),
@@ -875,7 +875,7 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
     ),
 ];
 
-/// Where Glimt differs from Geeqie: what, Glimt, Geeqie. Shown in the Help Manual (F1).
+/// What, Glimt, Geeqie. Shown in the Help Manual (F1).
 const DIFFERENCES: &[(&str, &str, &str)] = &[
     (
         "Language",
@@ -1265,7 +1265,6 @@ const DIFFERENCES: &[(&str, &str, &str)] = &[
     ),
 ];
 
-/// Mouse use, for the help window.
 const MOUSE: &[(&str, &str)] = &[
     ("Mouse wheel", "Zoom, or next/previous image (Preferences)"),
     ("Ctrl+mouse wheel", "Zoom"),
@@ -1343,12 +1342,10 @@ const CREDITS: &[(&str, &str, &str)] = &[
     ),
 ];
 
-/// The logo's pixels, decoded once in a thread of their own, as every decode is. `None` inside
-/// when the logo could not be decoded.
+/// Decoded once in a thread of their own. `None` inside when the logo could not be decoded.
 static LOGO_PIXELS: std::sync::OnceLock<Option<egui::ColorImage>> = std::sync::OnceLock::new();
 
-/// A row of the keyboard map: (label, key, width in key units); `None` keys are drawn but
-/// never used.
+/// (label, key, width in key units); `None` keys are drawn but never used.
 type Row = &'static [(&'static str, Option<Key>, f32)];
 
 #[derive(Clone, Copy, PartialEq)]
@@ -1374,19 +1371,17 @@ impl Page {
 /// How the keyboard map's key is used, which its look shows.
 #[derive(Clone, Copy)]
 enum KeyUse {
-    /// An action takes the key alone, without Ctrl, Shift or Alt.
+    /// Without Ctrl, Shift or Alt.
     Alone,
-    /// Actions take the key only with Ctrl, Shift or Alt.
+    /// Only with Ctrl, Shift or Alt.
     WithModifiers,
-    /// No action takes the key.
     Unused,
 }
 
 impl KeyUse {
-    /// Returns the fill of a key used so and the colour of its name on it. A key used alone is
-    /// filled with the selection's colour, and its name is in the selection's text colour, which
-    /// the look keeps readable on it. One used with modifiers has a tint of it, under the strong
-    /// text, and an unused key no fill, under the dim text.
+    /// The fill of the key and the colour of its name on it. A key used alone is filled with the
+    /// selection's colour, one used with modifiers has a tint of it, and an unused key no fill,
+    /// under the dim text.
     fn look(self, visuals: &egui::Visuals) -> (egui::Color32, egui::Color32) {
         match self {
             KeyUse::Alone => (visuals.selection.bg_fill, visuals.selection.stroke.color),
@@ -1402,8 +1397,8 @@ impl KeyUse {
     }
 }
 
-/// The open help page in a window; closing the window sets `page` to `None`. The keys shown
-/// leave out the Delete key when `delete_key` is off, as the keys read do.
+/// Closing the window sets `page` to `None`. The keys shown leave out the Delete key when
+/// `delete_key` is off, as the keys read do.
 pub fn window(ctx: &egui::Context, page: &mut Option<Page>, delete_key: bool) {
     let Some(shown) = *page else { return };
     let mut open = true;
@@ -1460,10 +1455,9 @@ fn manual(ui: &mut egui::Ui) {
     });
 }
 
-/// Returns `text`, a section of the manual, as the parts of a label: each line on its own, so
-/// that a line that starts with "- ", an item of a list, wraps onto rows that start under its
-/// text, after the dash, rather than under the dash. A key's name stands between backticks in
-/// the manual, such as `Ctrl+N`, and is drawn as a key cap without them.
+/// Each line on its own, so that an item of a list ("- ") wraps onto rows that start under its
+/// text, not under the dash. A key's name stands between backticks in the manual, such as `Ctrl+N`,
+/// and is drawn as a key cap without them.
 fn paragraphs(ui: &egui::Ui, text: &'static str) -> Vec<ShownPart> {
     let (format, cap) = (body_format(ui), key_cap_format(ui));
     let font = &format.font_id;
@@ -1486,8 +1480,7 @@ fn paragraphs(ui: &egui::Ui, text: &'static str) -> Vec<ShownPart> {
     parts
 }
 
-/// A striped grid whose columns share the window's width, so long texts wrap and the
-/// window can be made narrow.
+/// Its columns share the window's width, so long texts wrap and the window can be made narrow.
 fn grid(ui: &egui::Ui, id: &str, columns: usize) -> egui::Grid {
     let each = ui.available_width() / columns as f32 - ui.spacing().item_spacing.x;
     egui::Grid::new(id)
@@ -1495,7 +1488,7 @@ fn grid(ui: &egui::Ui, id: &str, columns: usize) -> egui::Grid {
         .max_col_width(each.max(80.0))
 }
 
-/// Two columns, the first in code: options or commands and what they do.
+/// Two columns, the first in code.
 fn table(ui: &mut egui::Ui, id: &str, rows: &[(&'static str, &'static str)]) {
     grid(ui, id, 2).show(ui, |ui| {
         for (what, does) in rows {
@@ -1549,8 +1542,8 @@ fn shortcuts(ui: &mut egui::Ui, delete_key: bool) {
     });
 }
 
-/// Returns the format of a key's name drawn as a key cap: in the box of inline code, outlined
-/// in the weak text's colour, which every theme sets apart from the box.
+/// In the box of inline code, outlined in the weak text's colour, which every theme sets apart from
+/// the box.
 fn key_cap_format(ui: &egui::Ui) -> egui::TextFormat {
     let code = ui.visuals().code;
     egui::TextFormat {
@@ -1563,7 +1556,7 @@ fn key_cap_format(ui: &egui::Ui) -> egui::TextFormat {
     }
 }
 
-/// Returns the format of the body text, in the label's own colour.
+/// In the label's own colour.
 fn body_format(ui: &egui::Ui) -> egui::TextFormat {
     egui::TextFormat::simple(
         egui::TextStyle::Body.resolve(ui.style()),
@@ -1571,7 +1564,7 @@ fn body_format(ui: &egui::Ui) -> egui::TextFormat {
     )
 }
 
-/// A keyboard with the keys Glimt uses highlighted; hover a key to see what it does.
+/// The keys Glimt uses are highlighted; hover a key to see what it does.
 fn keymap(ui: &mut egui::Ui, delete_key: bool) {
     ui.show_label(english(
         "Highlighted keys do something; bright ones also without Ctrl, Shift or Alt.",
@@ -1714,8 +1707,8 @@ fn about(ui: &mut egui::Ui) {
     });
 }
 
-/// Glimt's logo as a texture: made once its pixels are decoded, which starts the first time
-/// About is shown, then kept in egui's memory. Returns `None` until then.
+/// Made once its pixels are decoded, which starts the first time About is shown, then kept in
+/// egui's memory. `None` until then.
 fn logo(ctx: &egui::Context) -> Option<egui::TextureHandle> {
     static DECODE_STARTED: std::sync::Once = std::sync::Once::new();
     let id = egui::Id::unique("glimt-logo");
@@ -1738,7 +1731,7 @@ fn logo(ctx: &egui::Context) -> Option<egui::TextureHandle> {
     Some(logo)
 }
 
-/// Decodes the logo into `LOGO_PIXELS`, and asks `ctx` for a frame to draw it in.
+/// Into `LOGO_PIXELS`. Asks `ctx` for a frame to draw it in.
 fn decode_logo(ctx: &egui::Context) {
     let decoded = crate::images::decode::decode_glimts_own_image(crate::LOGO);
     let pixels = decoded.ok().map(|img| {
@@ -1750,19 +1743,16 @@ fn decode_logo(ctx: &egui::Context) {
     ctx.request_repaint();
 }
 
-/// Returns `text`, which stays English: the Help Manual, the shortcuts' and keyboard map's pages
-/// and About show the interface's words only in their titles.
+/// A text that stays English: the Help Manual, the shortcuts' and keyboard map's pages and About
+/// show the interface's words only in their titles.
 fn english(text: &'static str) -> ShownText {
     ShownText::untranslated(text)
 }
 
 #[cfg(test)]
 mod tests {
-    /// The name of a key of the keyboard map keeps WCAG AA (4.5) on its fill, the selection's
-    /// colour or a tint of it over the window, in every built-in theme on a dark and on a light
-    /// desktop.
-    /// Risk: the strong text on a key used alone, which is the accent (black on Light's blue
-    /// 4.4, white on High Contrast's gold 1.4).
+    /// WCAG AA (4.5), in every built-in theme on a dark and on a light desktop. Risk: the strong
+    /// text on a key used alone, which is the accent.
     #[test]
     fn a_keys_name_is_readable_on_the_keyboard_map() {
         use crate::ui::file_list::contrast;
@@ -1781,10 +1771,8 @@ mod tests {
         }
     }
 
-    /// The credits name each font that the window is given, and no font that it is not given.
     /// The fonts are read from the definitions the window gets, with egui's own as the features
-    /// built in choose them. The credits once named Noto Emoji, which egui 0.37 bundles only with
-    /// a feature that Glimt does not build.
+    /// built in choose them.
     #[test]
     fn the_credits_name_the_fonts_that_ship() {
         // Each font by its name in the definitions, and the credit that names it.
@@ -1819,8 +1807,7 @@ mod tests {
         }
     }
 
-    /// The Language row of DIFFERENCES names as many languages besides English as Glimt has, so
-    /// the row keeps up when a translation is added.
+    /// Besides English, in DIFFERENCES.
     #[test]
     fn the_language_row_counts_the_languages() {
         const WORDS: [&str; 16] = [
@@ -1839,8 +1826,7 @@ mod tests {
         );
     }
 
-    /// The Remote control row of DIFFERENCES names every command of `remote::COMMANDS`, so a
-    /// new command is not left out of it, as `name` and `identify` once were.
+    /// Every command of `remote::COMMANDS`, in DIFFERENCES.
     #[test]
     fn the_remote_control_row_names_every_command() {
         let row = super::DIFFERENCES
@@ -1857,9 +1843,8 @@ mod tests {
         assert!(missing.is_empty(), "the row lacks {missing:?}");
     }
 
-    /// The manual's sort sentence names every order of the Sort menu, so a new order is not
-    /// left out of it. Each order is a whole item of the list, so "date" is not taken as named
-    /// by "file creation date".
+    /// Each order is a whole item of the list, so "date" is not taken as named by "file creation
+    /// date".
     #[test]
     fn the_manual_names_every_sort_order() {
         let sentence = super::MANUAL
@@ -1881,8 +1866,8 @@ mod tests {
         }
     }
 
-    /// A full stop between two letters in the manual is in a name, such as a.jpg, and never
-    /// the end of a sentence whose space was lost ("when it starts.man glimt").
+    /// A full stop between two letters in the manual is in a name, such as a.jpg, and never the end
+    /// of a sentence whose space was lost.
     #[test]
     fn the_manual_has_a_space_after_each_full_stop() {
         const NAMES: &[&str] = &[
@@ -1909,10 +1894,7 @@ mod tests {
         }
     }
 
-    /// The manual's sections are drawn whole, without the backticks of the keys' names, and
-    /// only the lines of a list (those that start with "- ") wrap onto rows indented past their
-    /// dash. A part left out would drop text from the manual and from what a screen reader
-    /// hears.
+    /// Risk: a part left out drops text from the manual and from what a screen reader hears.
     #[test]
     fn the_manual_is_drawn_whole_with_its_lists_indented() {
         let ctx = eframe::egui::Context::default();
@@ -1934,9 +1916,8 @@ mod tests {
         });
     }
 
-    /// Each key's name in the manual stands between two backticks on one line, so that Glimt
-    /// draws it as a key cap and the website's manual.py as a <kbd>. A backtick left alone would
-    /// draw the rest of the line as a key and show a backtick on the website.
+    /// Between two backticks on one line, so that Glimt draws it as a key cap and the website's
+    /// manual.py as a <kbd>.
     #[test]
     fn the_manual_marks_keys_in_pairs() {
         for (heading, text) in super::MANUAL {

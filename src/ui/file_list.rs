@@ -1,5 +1,5 @@
-//! The side panel. It holds the folder list, the file list or icon grid with its thumbnails,
-//! dragging and the rubber band, and the status bar under it.
+//! The side panel: the folder list, the file list or icon grid with its thumbnails, dragging and
+//! the rubber band, and the status bar under it.
 
 use crate::files::config::{sort_folders_from, sort_folders_path};
 use crate::files::external::is_video;
@@ -34,97 +34,89 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-/// Thumbnail box in the file list, in points (Geeqie's default 96×72).
+/// In points (Geeqie's default 96×72).
 pub(crate) const THUMB_SIZES: [egui::Vec2; 3] = [
     egui::vec2(96.0, 72.0),
     egui::vec2(128.0, 96.0),
     egui::vec2(192.0, 144.0),
 ];
 
-/// What a cell of the thumbnail grid adds to the thumbnail, which has its name below.
+/// Added to the thumbnail, for the name below it.
 pub(crate) const CELL_PADDING: egui::Vec2 = egui::vec2(8.0, 26.0);
 
-/// What a cell adds to the thumbnail without the name: the same margin all round.
+/// The same margin all round.
 const CELL_PADDING_NO_NAME: egui::Vec2 = egui::vec2(8.0, 8.0);
 
-/// Whether thumbnails come from the freedesktop "large" cache, for big ones or a scaled
-/// screen. The workers read it.
+/// Thumbnails come from the freedesktop "large" cache, for big ones or a scaled screen. The workers
+/// read it.
 pub(crate) static LARGE_THUMBS: AtomicBool = AtomicBool::new(false);
 
 /// Thumbnail jobs further than this from the visible rows are skipped.
 pub(crate) const THUMB_MARGIN: usize = 20;
 
-/// Width of the size and date columns in the file list (points).
+/// Of the size and date columns, in points.
 pub(crate) const DATE_WIDTH: f32 = 140.0;
 
 pub(crate) const DETAILS_WIDTH: f32 = DATE_WIDTH + 90.0;
 
-/// Thumbnails kept in memory (≈ 64 kB each) before those far from view are dropped.
+/// Kept in memory (≈ 64 kB each) before those far from view are dropped.
 pub(crate) const MAX_THUMBS: usize = 600;
 
-/// The most questions about sizes and dates that wait in the thread that answers them. The
-/// newest are answered first, as they are the rows on screen. The older ones are about rows
-/// scrolled past, and they are dropped, so that on a slow share the rows on screen do not wait
-/// behind thousands of them. A row dropped and still drawn is asked about again.
+/// The most questions about sizes and dates that wait. The newest are answered first, and the older
+/// ones, about rows scrolled past, are dropped, so that on a slow share the rows on screen do not
+/// wait behind them. A row dropped and still drawn is asked about again.
 const QUESTIONS_WAITING: usize = 500;
 
 /// The time of one pulse of the activity line, in seconds.
 const ACTIVITY_PULSE: f64 = 1.2;
 
-/// The faintest the activity line pulses to, so that it never goes out while a folder is read.
+/// It never goes out while a folder is read.
 const ACTIVITY_FAINTEST: f32 = 0.25;
 
-/// A rectangle being dragged in the icon grid to select.
 pub(crate) struct RubberBand {
-    /// Where it started, from the top left of the grid's content, so it scrolls along.
+    /// From the top left of the grid's content, so it scrolls along.
     start: egui::Vec2,
     /// The selection before it, kept with Ctrl or Shift.
     before: std::collections::BTreeSet<usize>,
-    /// Whether the pointer has moved far enough to be a rectangle and not a click.
+    /// Far enough to be a rectangle and not a click.
     moved: bool,
     /// The rows and columns it touched when the selection was last made from it.
     touched: Option<[usize; 4]>,
 }
 
-/// The files whose thumbnails are on screen, sorted, for the thumbnail workers to make first.
-/// `[0]` is for the file list, and `[1]` for pan view. They are paths, not places in the list,
-/// because a listing moves the files while the jobs wait.
+/// The files whose thumbnails are on screen, sorted, for the workers to make first: `[0]` for the
+/// file list, `[1]` for pan view. They are paths, because a listing moves the files while the jobs
+/// wait.
 pub(crate) type OnScreenFiles = Arc<Mutex<[Vec<PathBuf>; 2]>>;
 
-/// The thumbnails for the file list. It holds those made, those being made, and the workers
-/// that make them.
 pub(crate) struct Thumbs {
-    /// The file list's thumbnails by file name, each with the identity the list knew the file
-    /// by when it was asked for. `None` means it could not be made. A thumbnail whose name
-    /// another file has taken since is made again.
+    /// By file name, each with the identity the list knew the file by when it was asked for. `None`
+    /// means it could not be made. A thumbnail whose name another file has taken since is made
+    /// again.
     textures: HashMap<OsString, (Identity, Option<egui::TextureHandle>)>,
-    /// The thumbnails being made, by file name, with the number of the last request and the
-    /// identity it was asked for. An answer to an earlier request, made before the file changed
-    /// or a setting changed the look, is dropped, also when it comes after the later one's: the
+    /// By file name, with the number of the last request and the identity it was asked for. An
+    /// answer to an earlier request is dropped, also when it comes after the later one's: the
     /// workers run side by side.
     pending: HashMap<OsString, (u64, Identity)>,
-    /// The number of the last request made.
     last_request_number: u64,
     /// (file, the folder opened, request number)
     requests: mpsc::Sender<(PathBuf, PathBuf, u64)>,
-    /// The answers as (file, request number, thumbnail). The outer `None` means it was skipped
-    /// because it scrolled out of view.
+    /// (file, request number, thumbnail). The outer `None` means it was skipped because it scrolled
+    /// out of view.
     answers: mpsc::Receiver<(PathBuf, u64, Option<Option<egui::ColorImage>>)>,
-    /// The files the file list (or film strip) shows, with some rows around them, and those pan
-    /// view shows, both sorted. A thumbnail job for another file is skipped. It holds files
-    /// rather than a range, because the matches of a search, or pan view's days, are spread
-    /// over the whole folder.
+    /// A thumbnail job for a file that is not here is skipped. It holds files rather than a range,
+    /// because the matches of a search, or pan view's days, are spread over the whole folder.
     on_screen: OnScreenFiles,
-    /// The rows the file list showed last, in the list as shown. Thumbnails near them are kept.
+    /// In the list as shown. Thumbnails near them are kept.
     list_rows: std::ops::Range<usize>,
     /// Workers write new thumbnails to the shared cache (Preferences).
     saves_to_cache: Arc<AtomicBool>,
 }
 
 impl Thumbs {
-    /// Thumbnails with workers of their own, so scrolling the list never delays the shown
-    /// image. `rotate` is the decoders' Auto Rotate, and on a share each thumbnail waits for
-    /// the images `awaited` first.
+    /// With workers of their own, so scrolling the list never delays the shown image. `rotate` is
+    /// the decoders' Auto Rotate, and on a share each thumbnail waits for the images `awaited`
+    /// first.
     pub(crate) fn new(
         ctx: &egui::Context,
         workers: usize,
@@ -147,7 +139,7 @@ impl Thumbs {
         }
     }
 
-    /// The thumbnail of `name`, if one was made of the file with the identity `identity`.
+    /// When one was made of the file with the identity `identity`.
     pub(crate) fn thumbnail_of(
         &self,
         name: &OsStr,
@@ -156,13 +148,11 @@ impl Thumbs {
         self.made_of(name, identity)?.as_ref()
     }
 
-    /// Returns whether a thumbnail is being made.
     pub(crate) fn is_making_any(&self) -> bool {
         !self.pending.is_empty()
     }
 
-    /// Keeps `texture` as the thumbnail of `name`, made of the file with `identity`, as a
-    /// worker's answer would.
+    /// As a worker's answer would.
     #[cfg(test)]
     pub(crate) fn keep_thumbnail(
         &mut self,
@@ -173,29 +163,25 @@ impl Thumbs {
         self.textures.insert(name.into(), (identity, Some(texture)));
     }
 
-    /// The thumbnail of `name` made of the file with the identity `identity`, or `None` when
-    /// none was. A thumbnail made of another file of that name does not count.
+    /// A thumbnail made of another file of that name does not count.
     fn made_of(&self, name: &OsStr, identity: Identity) -> Option<&Option<egui::TextureHandle>> {
         let (made_of, texture) = self.textures.get(name)?;
         (!is_another_file(*made_of, identity)).then_some(texture)
     }
 
-    /// Forgets the thumbnail of `name`, made or being made, so it is made again. The answer of
-    /// one being made is dropped when it comes, because it shows the file's old contents.
+    /// Made or being made, so it is made again: an answer on its way shows the file's old contents.
     pub(crate) fn forget(&mut self, name: &OsStr) {
         self.textures.remove(name);
         self.pending.remove(name);
     }
 
-    /// Forgets every thumbnail, as another folder opens.
     pub(crate) fn forget_all(&mut self) {
         self.textures.clear();
         self.pending.clear();
     }
 
-    /// Asks the workers for the thumbnail of the file at `path`, named `name` in the list with
-    /// the identity `identity`, unless it is being made already. `listed` is the folder opened,
-    /// by which a tree's thumbnails are set aside while its share does not answer.
+    /// Asks the workers unless it is being made already. `listed` is the folder opened, by which a
+    /// tree's thumbnails are set aside while its share does not answer.
     fn ask(&mut self, name: &OsStr, path: PathBuf, listed: &Path, identity: Identity) {
         let asked = self.pending.get(name);
         if asked.is_none_or(|&(_, asked)| is_another_file(asked, identity)) {
@@ -207,8 +193,8 @@ impl Thumbs {
         }
     }
 
-    /// Returns, when the answer to request `n` for `name` is the one to show, the identity it
-    /// was asked for, and takes the request as answered. Returns `None` otherwise.
+    /// The identity asked for, when the answer to request `n` for `name` is the one to show. The
+    /// request is then taken as answered.
     fn answered(&mut self, name: &OsStr, n: u64) -> Option<Identity> {
         let (asked, identity) = *self.pending.get(name)?;
         (asked == n).then(|| {
@@ -217,52 +203,46 @@ impl Thumbs {
         })
     }
 
-    /// Whether the workers write new thumbnails to the shared cache.
     pub(crate) fn save_to_cache(&self, save: bool) {
         self.saves_to_cache.store(save, Ordering::Relaxed);
     }
 
-    /// The files pan view shows, sorted, for the workers to make.
+    /// Sorted, for the workers to make.
     pub(crate) fn pan_view_shows(&self, files: Vec<PathBuf>) {
         lock_even_if_poisoned(&self.on_screen)[1] = files;
     }
 
-    /// The rows the file list showed last.
     pub(crate) fn list_rows(&self) -> std::ops::Range<usize> {
         self.list_rows.clone()
     }
 }
 
-/// The file list in the side panel. It knows whether it is hidden, the shape of the icon grid,
-/// and whether it scrolls to the shown image.
 pub(crate) struct Panel {
-    /// View → Hide File List. It shows only the image, as in full screen but in a window.
+    /// View → Hide File List.
     is_hidden: bool,
-    /// The columns of the icon grid in the last frame. It is 1 when the list is rows or hidden.
+    /// In the last frame, 1 when the list is rows or hidden.
     grid_columns: usize,
-    /// How far Previous and Next move this frame. It is a row of the icon grid for ↑ and ↓, and
-    /// otherwise 1.
+    /// How far Previous and Next move this frame: a row of the icon grid for ↑ and ↓, and otherwise
+    /// 1.
     row_step: isize,
-    /// Whether Previous and Next extend the selection in this frame, as they do with Shift held
-    /// on one of `RANGE_KEYS`. It is set by the keys read and cleared when the frame's action
-    /// has run, so a menu, the wheel or `--remote` never extends it.
+    /// Previous and Next extend the selection in this frame, as with Shift held on one of
+    /// `RANGE_KEYS`. It is cleared when the frame's action has run, so a menu, the wheel or
+    /// `--remote` never extends it.
     extends_selection: bool,
-    /// Scroll the file list to the current image on the next frame.
+    /// On the next frame.
     scroll_to_shown: bool,
-    /// The scroll asked for before this frame, which every list drawn in it makes: the side
-    /// panel and the grid in the image area both, and neither while the list is hidden.
+    /// The scroll asked for before this frame, which every list drawn in it makes: the side panel
+    /// and the grid in the image area both.
     scroll_now: bool,
-    /// View → Thumbnails in Image Area (G): whether the image area shows the files as a grid.
+    /// View → Thumbnails in Image Area (G).
     area_grid: AreaGrid,
 }
 
-/// What the image area shows with View → Thumbnails in Image Area.
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 enum AreaGrid {
     /// The image, as without the grid.
     #[default]
     Off,
-    /// The grid of thumbnails.
     Shown,
     /// An image opened from the grid with Enter or a double-click. Esc goes back to the grid.
     Opened,
@@ -283,12 +263,11 @@ impl Default for Panel {
 }
 
 impl Panel {
-    /// View → Hide File List, or showing it again.
     pub(crate) fn toggle_hidden(&mut self) {
         self.is_hidden = !self.is_hidden;
     }
 
-    /// The file list shows again, as for a search.
+    /// As for a search.
     pub(crate) fn show(&mut self) {
         self.is_hidden = false;
     }
@@ -297,24 +276,20 @@ impl Panel {
         self.is_hidden
     }
 
-    /// The file list scrolls to the shown image on the next frame.
+    /// On the next frame.
     pub(crate) fn scroll_to_shown(&mut self) {
         self.scroll_to_shown = true;
     }
 
-    /// One column until the icon grid, drawn later in the frame, says how many it has. The
-    /// scroll asked for so far is made by the lists this frame draws, and then it is done.
-    /// When the frame draws no list (`lists` is false in full screen or with the file list
-    /// hidden), the scroll waits for the first frame that draws one. The list then shows the
-    /// image shown when it comes back.
+    /// One column until the icon grid, drawn later in the frame, says how many it has. The scroll
+    /// asked for is made by the lists this frame draws. When it draws none (`lists` is false in
+    /// full screen or with the file list hidden), the scroll waits for the first frame that does.
     pub(crate) fn start_frame(&mut self, lists: bool) {
         self.grid_columns = 1;
         self.extends_selection = false;
         self.scroll_now = lists && std::mem::take(&mut self.scroll_to_shown);
     }
 
-    /// Sets how far Previous and Next move, a row of the icon grid for ↑ and ↓, and otherwise
-    /// one image.
     pub(crate) fn set_row_step(&mut self, vertical: bool) {
         self.row_step = if vertical {
             self.grid_columns as isize
@@ -323,14 +298,12 @@ impl Panel {
         };
     }
 
-    /// Whether the lists drawn now scroll to the shown image. A scroll asked for while this
-    /// frame draws is made at once, and again in the next frame for the lists drawn before it
-    /// was asked.
+    /// A scroll asked for while this frame draws is made at once, and again in the next frame for
+    /// the lists drawn before it was asked.
     fn scrolls_to_shown_image(&self) -> bool {
         self.scroll_now || self.scroll_to_shown
     }
 
-    /// Whether the lists drawn next scroll to the shown image.
     #[cfg(test)]
     pub(crate) fn scrolls_to_shown(&self) -> bool {
         self.scrolls_to_shown_image()
@@ -340,7 +313,6 @@ impl Panel {
         self.row_step
     }
 
-    /// Sets whether Previous and Next extend the selection in this frame.
     pub(crate) fn set_extends_selection(&mut self, extends: bool) {
         self.extends_selection = extends;
     }
@@ -349,8 +321,7 @@ impl Panel {
         self.extends_selection
     }
 
-    /// View → Thumbnails in Image Area. It shows the grid, and hides it again, but from an image
-    /// opened from the grid it goes back to the grid, as Esc does.
+    /// From an image opened from the grid it goes back to the grid, as Esc does.
     pub(crate) fn toggle_area_grid(&mut self) {
         self.area_grid = match self.area_grid {
             AreaGrid::Shown => AreaGrid::Off,
@@ -359,24 +330,23 @@ impl Panel {
         self.scroll_to_shown = true;
     }
 
-    /// Whether the image area shows the grid of thumbnails instead of the image.
     pub(crate) fn is_area_grid_shown(&self) -> bool {
         self.area_grid == AreaGrid::Shown
     }
 
-    /// Whether the grid is on, shown or behind an image opened from it.
+    /// Shown or behind an image opened from it.
     pub(crate) fn is_area_grid_on(&self) -> bool {
         self.area_grid != AreaGrid::Off
     }
 
-    /// Shows the image in place of the grid, after Enter or a double-click in it.
+    /// After Enter or a double-click in it.
     pub(crate) fn open_from_grid(&mut self) {
         if self.area_grid == AreaGrid::Shown {
             self.area_grid = AreaGrid::Opened;
         }
     }
 
-    /// Goes back to the grid from an image opened from it, as Esc does. Returns whether it did.
+    /// As Esc does. Returns whether it did.
     pub(crate) fn back_to_grid(&mut self) -> bool {
         let opened = self.area_grid == AreaGrid::Opened;
         if opened {
@@ -387,17 +357,14 @@ impl Panel {
     }
 }
 
-/// The folder tree. It holds the subfolders read so far, the folders opened in it and the one
-/// shown.
 pub(crate) struct Tree {
-    /// The subfolders of each folder for the folder tree. It is `None` while they are read.
+    /// `None` while they are read.
     children: HashMap<PathBuf, Option<Vec<PathBuf>>>,
-    /// The subfolders read in the background, as (folder, its subfolders).
+    /// (folder, its subfolders), read in the background.
     subfolders_sender: mpsc::Sender<(PathBuf, Vec<PathBuf>)>,
     subfolders_read: mpsc::Receiver<(PathBuf, Vec<PathBuf>)>,
-    /// The folder the tree was last opened up to. The tree opens again when the folder changes.
+    /// The tree opens again when the folder changes.
     opened_up_to: PathBuf,
-    /// The folders expanded in the tree.
     expanded: HashSet<PathBuf>,
 }
 
@@ -415,24 +382,22 @@ impl Default for Tree {
 }
 
 impl Tree {
-    /// Every folder is read again when the tree shows it, as after a folder came back from the
-    /// trash.
+    /// Every folder, when the tree shows it, as after a folder came back from the trash.
     pub(crate) fn read_again(&mut self) {
         self.children.clear();
     }
 
-    /// Every folder is read again, and the tree opens up to the open folder once more.
+    /// Also opens up to the open folder once more.
     pub(crate) fn read_again_and_reopen(&mut self) {
         self.children.clear();
         self.opened_up_to = PathBuf::new();
     }
 
-    /// The subfolders of `dir`, read with the folder's listing.
     pub(crate) fn add_subfolders(&mut self, dir: PathBuf, subfolders: Vec<PathBuf>) {
         self.children.insert(dir, Some(subfolders));
     }
 
-    /// Forgets what was read of `dir`, its subfolders and its parent, so they are read again.
+    /// What was read of `dir`, its subfolders and its parent.
     pub(crate) fn forget(&mut self, dir: &Path) {
         self.children.retain(|d, _| !d.starts_with(dir));
         if let Some(parent) = dir.parent() {
@@ -441,91 +406,81 @@ impl Tree {
     }
 }
 
-/// The status bar's numbers. It holds the shown image's position, the folder's total, and the
-/// size of the selection. It also asks for the sizes and dates of the list's files.
+/// The status bar's numbers. It also asks for the sizes and dates of the list's files.
 pub(crate) struct StatusBar {
-    /// Where the sizes and dates of the files in the list are asked for, with the shown file's
-    /// size among them. The thread that looks at the files and answers is made when the first
-    /// is asked for, and let go when another folder opens. A share that stopped answering may
-    /// hold that thread for ever, and the next folder's sizes then come from a new one.
+    /// The thread that answers is made when the first is asked for, and let go when another folder
+    /// opens. A share that stopped answering may hold it for ever, and the next folder's sizes then
+    /// come from a new one.
     sizes_and_dates_asked: Option<mpsc::Sender<(OsString, PathBuf)>>,
-    /// The answers: the file's name in the list, its path, and its size and date, or `None`
-    /// when the question was dropped.
     sizes_and_dates_found: Receiving<SizeAndDate>,
-    /// Image and scale in each pane of the last frame, the pane the status bar tells about (the
-    /// one under the pointer, else the first) and the panes as [columns, rows]. They are empty
-    /// when the last frame did not draw the image area, as with the grid in its place (G).
+    /// Of the last frame, with the pane the status bar tells about (the one under the pointer, else
+    /// the first) and the panes as [columns, rows]. Empty when that frame did not draw the image
+    /// area, as with the grid in its place.
     pane_images: PaneImages,
     pane: usize,
     pane_layout: [usize; 2],
-    /// What the image area drew in this frame, which `start_frame` makes the panes above. The
-    /// status bar is drawn before the image area, so it tells about the frame before.
+    /// What the image area drew in this frame. The status bar is drawn before it, so it tells about
+    /// the frame before.
     panes_drawn: Option<PanesDrawn>,
     /// The position "[n/m]" of an image in another pane than the first, by image and list length.
     position_text: Option<(usize, usize, ShownText)>,
-    /// The size of the images in the folder.
     folder_size: FolderSize,
     /// Bytes freed by deletes and moves in the background.
     freed_sender: KeptAnswerSender<u64>,
-    /// The busy pointer, which bytes freed keep on until they are taken.
+    /// Bytes freed keep the busy pointer on until they are taken.
     busy: Arc<AtomicUsize>,
     freed_bytes: mpsc::Receiver<(u64, Working)>,
-    /// The size of the selected files. It is worked out in the background when the selection
-    /// changes.
+    /// Worked out in the background when the selection changes.
     selected_size: Option<u64>,
     selection_sum: Receiving<u64>,
-    /// When to work out that size, once the selection has stayed the same for a moment.
+    /// Once the selection has stayed the same for a moment.
     selected_size_due: Option<Instant>,
 }
 
-/// The size of the images in the folder, summed in the background after a listing. Only sums are
-/// sent (no per-file table), so memory use does not grow with the folder. A sum looks at every
-/// file of a tree, so when only some of its folders were read again, the sum under way goes on, and
-/// one more is owed, which rests after it as a listing does after the one before
-/// (`REST_AFTER_LISTING`). Before, each such read started the sum anew, and with a change every
-/// second in a large tree none was ever done.
+/// The size of the images in the folder. Only sums are sent, so memory use does not grow with the
+/// folder. When only some of a tree's folders were read again, the sum under way goes on, and one
+/// more is owed, which rests after it as a listing does (`REST_AFTER_LISTING`): with a change every
+/// second in a large tree, a sum started anew each time would never be done.
 #[derive(Default)]
 pub(crate) struct FolderSize {
-    /// The size, or `None` until the first sum after the folder was read whole is done.
+    /// `None` until the first sum after the folder was read whole is done.
     total: Option<u64>,
-    /// The partial sums from the background. It is `None` once all have arrived.
+    /// `None` once all have arrived.
     sums: Receiving<u64>,
     so_far: u64,
-    /// The bytes that deletes freed since the sum under way began. It may have counted their files
-    /// or not, so another sum is then owed.
+    /// Freed since the sum under way began. It may have counted their files or not, so another sum
+    /// is then owed.
     freed_meanwhile: u64,
-    /// When the sum under way began, or `None` while its listing still reads the folder.
+    /// `None` while its listing still reads the folder.
     began: Option<Instant>,
-    /// Whether the folder changed since the sum began, so that it is summed once more.
     is_sum_owed: bool,
-    /// Until when the sum owed rests from the one before.
+    /// From the sum before.
     rest_until: Option<Instant>,
 }
 
 impl FolderSize {
-    /// Notes that a listing has read the folder whole, after which its thread sums it.
+    /// Its thread then sums the folder.
     pub(crate) fn listing_is_done(&mut self) {
         self.began.get_or_insert_with(threads::now);
     }
 
-    /// Has the folder summed once more, unless it is on a share, where no size is counted.
+    /// Unless the folder is on a share, where no size is counted.
     pub(crate) fn owe_a_sum(&mut self) {
         self.is_sum_owed |= self.total != Some(NOT_COUNTED_ON_A_SHARE);
     }
 
-    /// Returns whether another sum is owed.
     #[cfg(test)]
     pub(crate) fn owes_a_sum(&self) -> bool {
         self.is_sum_owed
     }
 
-    /// Returns whether a sum is under way, or done and not taken yet.
+    /// Under way, or done and not taken yet.
     pub(crate) fn is_summed(&self) -> bool {
         self.sums.is_some()
     }
 
-    /// Returns whether a sum is owed that nothing in the size itself holds back. It waits for the
-    /// sum under way, and for the rest after it, at whose end it asks for a frame.
+    /// A sum owed waits for the sum under way, and for the rest after it, at whose end this asks
+    /// for a frame.
     pub(crate) fn is_sum_due(&self, ctx: &egui::Context) -> bool {
         if self.sums.is_some() || !self.is_sum_owed {
             return false;
@@ -538,7 +493,7 @@ impl FolderSize {
         rest.is_none()
     }
 
-    /// Takes the sum owed from `sums`, which starts now. The size known stays until it is done.
+    /// The size known stays until `sums` is done.
     pub(crate) fn sum_again(&mut self, sums: Receiving<u64>) {
         *self = FolderSize {
             total: self.total,
@@ -548,7 +503,6 @@ impl FolderSize {
         };
     }
 
-    /// Takes the partial sums that came, and the size when they are all there.
     fn receive(&mut self) {
         let was_summing = self.sums.is_some();
         add_sent_sizes(&mut self.sums, &mut self.so_far);
@@ -565,18 +519,17 @@ impl FolderSize {
     }
 }
 
-/// A file's name in the list, its path, and its size and date, or `None` when the question
-/// about it was dropped (`QUESTIONS_WAITING`) or the look at the file failed.
+/// A file's name in the list, its path, and its size and date, `None` when the question was dropped
+/// (`QUESTIONS_WAITING`) or the look failed.
 pub(crate) type SizeAndDate = (OsString, PathBuf, Option<(u64, i64)>);
 
 /// The pane the status bar tells about, the panes as [columns, rows], and each pane's image and
-/// scale, as the image area drew them.
+/// scale.
 type PanesDrawn = (usize, [usize; 2], PaneImages);
 
-/// Each pane's image, by its place in the list, and its scale, with the version of the list
-/// whose places they are. A delete, a listing or a type left out after the image area was drawn
-/// gives the list other places, so they are read only through `of`, which gives them only for
-/// that version.
+/// Each pane's image, by its place in the list, and its scale, with the version of the list whose
+/// places they are. They are read only through `of`, as the list may have changed since the image
+/// area was drawn.
 #[derive(Default)]
 struct PaneImages {
     list_version: usize,
@@ -584,7 +537,7 @@ struct PaneImages {
 }
 
 impl PaneImages {
-    /// The panes' images and scales when `list` is the list they were drawn from, else none.
+    /// None when `list` is not the list they were drawn from.
     fn of(&self, list: &crate::model::list::List) -> &[(usize, Option<f32>)] {
         match self.list_version == list.version() {
             true => &self.images,
@@ -593,9 +546,8 @@ impl PaneImages {
     }
 }
 
-/// Whether the selection's size is to be worked out now.
 pub(crate) enum SizeDue {
-    /// The size is not asked for, because nothing is selected, or it is known.
+    /// Nothing is selected, or the size is known.
     No,
     /// The selection may change again within this time.
     Later(std::time::Duration),
@@ -603,8 +555,6 @@ pub(crate) enum SizeDue {
 }
 
 impl StatusBar {
-    /// A status bar with nothing counted yet, whose bytes freed keep the busy pointer `busy` on
-    /// until it has taken them.
     pub(crate) fn new(busy: &Arc<AtomicUsize>) -> Self {
         let (freed_tx, freed_rx) = kept_answer_channel(busy);
         StatusBar {
@@ -628,13 +578,11 @@ impl StatusBar {
         }
     }
 
-    /// Where the background tells of bytes that a delete or move frees of the folder shown.
-    /// The job sends through `folder::send_bytes_to_free`.
+    /// For a delete or move in the folder shown (`folder::send_bytes_to_free`).
     pub(crate) fn freed_sender(&self) -> KeptAnswerSender<u64> {
         self.freed_sender.clone()
     }
 
-    /// Asks the background for the size and date of the file `name` of the list, at `path`.
     /// On a share each look waits for the images `awaited` first.
     pub(crate) fn ask_size_and_date(
         &mut self,
@@ -655,8 +603,6 @@ impl StatusBar {
         let _ = asked.send((name, path));
     }
 
-    /// Returns the next size and date found in the background, as the file's name in the list,
-    /// its path, and its size and date, or `None` when the question was dropped.
     pub(crate) fn next_size_and_date(&mut self) -> Took<SizeAndDate> {
         let took = self.sizes_and_dates_found.next();
         // A thread that ended is made again at the next question.
@@ -666,17 +612,16 @@ impl StatusBar {
         took
     }
 
-    /// Lets go of the thread that looks at the files of the folder before, which another folder
-    /// opening leaves behind, also when a share holds it.
+    /// Another folder opens, and a share may hold the thread for ever.
     pub(crate) fn forget_sizes_and_dates_asked(&mut self) {
         self.sizes_and_dates_asked = None;
         self.sizes_and_dates_found = Receiving::none();
     }
 
-    /// The folder's total, summed anew from `sums` once its listing, which starts now, has read
-    /// it whole. It is not known until then. Bytes still to be told of a delete or move that began
-    /// before are dropped: they may be another folder's, and one that still runs in this folder has
-    /// it summed once more (`App::a_job_may_change_the_size`).
+    /// The folder is summed anew from `sums` once its listing, which starts now, has read it whole.
+    /// Bytes still to be told of a delete or move that began before are dropped: they may be
+    /// another folder's, and one that still runs in this folder has it summed once more
+    /// (`App::a_job_may_change_the_size`).
     pub(crate) fn sum_folder(&mut self, sums: mpsc::Receiver<u64>) {
         (self.freed_sender, self.freed_bytes) = kept_answer_channel(&self.busy);
         self.folder_size = FolderSize {
@@ -685,24 +630,20 @@ impl StatusBar {
         };
     }
 
-    /// The folder's size, to have it summed again.
     pub(crate) fn folder_size(&mut self) -> &mut FolderSize {
         &mut self.folder_size
     }
 
-    /// Returns whether a sum of the folder is under way.
     #[cfg(test)]
     pub(crate) fn is_summing_the_folder(&self) -> bool {
         self.folder_size.sums.is_some()
     }
 
-    /// The folder's total, once it is known.
     pub(crate) fn folder_total(&self) -> Option<u64> {
         self.folder_size.total
     }
 
-    /// Takes what the background sent: the bytes freed, the selection's size and the folder's
-    /// sums.
+    /// The bytes freed, the selection's size and the folder's sums.
     pub(crate) fn receive_sizes(&mut self) {
         while let Ok((freed, _pointer)) = self.freed_bytes.try_recv() {
             let size = &mut self.folder_size;
@@ -716,16 +657,15 @@ impl StatusBar {
         }
         match self.selection_sum.take() {
             Took::Answer(size) => self.selected_size = Some(size),
-            // When the summing thread broke, the size is none, instead of "calculating…" for
-            // good.
+            // The summing thread broke: none, instead of "calculating…" for good.
             Took::Gone => self.selected_size = Some(0),
             Took::Nothing => {}
         }
         self.folder_size.receive();
     }
 
-    /// The position "[n/m]" of image `idx` among `total`. `make` makes it only when another image
-    /// or another total asks, so the search matches are looked through once for each image.
+    /// "[n/m]" of image `idx` among `total`. `make` is asked only for another image or total, so
+    /// the search matches are not looked through in every frame.
     pub(crate) fn position_text(
         &mut self,
         idx: usize,
@@ -742,16 +682,14 @@ impl StatusBar {
         text
     }
 
-    /// Makes the position told for another pane again, because another search may have as many
-    /// matches.
+    /// Another search may have as many matches.
     pub(crate) fn forget_position_text(&mut self) {
         self.position_text = None;
     }
 
-    /// Marks the selection's size as unknown, because the selection changed. It is worked out
-    /// once the selection has stayed the same for a moment, which this returns. It is not
-    /// worked out at once, because Shift+↓ held in a selection of 500,000 changes it every
-    /// frame, and each time a path for every file would be made.
+    /// Returns how long the selection must stay the same before its size is worked out: Shift+↓
+    /// held in a selection of 500,000 changes it every frame, and each time a path for every file
+    /// would be made.
     pub(crate) fn selection_changed(&mut self, any: bool) -> std::time::Duration {
         let wait = std::time::Duration::from_millis(200);
         self.selected_size = None;
@@ -760,7 +698,7 @@ impl StatusBar {
         wait
     }
 
-    /// Whether the selection's size is due. Once it is, it is no longer asked for.
+    /// Once it is, it is no longer asked for.
     pub(crate) fn size_due(&mut self) -> SizeDue {
         let Some(due) = self.selected_size_due else {
             return SizeDue::No;
@@ -772,19 +710,16 @@ impl StatusBar {
         SizeDue::Now
     }
 
-    /// The selection's size, known already.
     pub(crate) fn set_selection_size(&mut self, size: u64) {
         self.selected_size = Some(size);
         self.selection_sum = Receiving::none();
     }
 
-    /// The selection's size, summed in the background.
     pub(crate) fn sum_selection(&mut self, sum: Receiving<u64>) {
         self.selection_sum = sum;
     }
 
-    /// Keeps what the image area showed: the pane the status bar tells about, the panes as
-    /// [columns, rows], and each pane's image and scale, by its place in `list`.
+    /// The panes are [columns, rows], and each pane's image is its place in `list`.
     pub(crate) fn panes_shown(
         &mut self,
         pane: usize,
@@ -799,10 +734,9 @@ impl StatusBar {
         self.panes_drawn = Some((pane, pane_layout, images));
     }
 
-    /// Takes the panes that the image area drew in the frame before, for the status bar to tell
-    /// about in this frame. A frame that did not draw the image area leaves none, so the status
-    /// bar tells about the shown image and not about the panes of an earlier frame, which may
-    /// have shown another image or a file of another folder.
+    /// Takes the panes that the image area drew in the frame before. A frame that did not draw it
+    /// leaves none, so the status bar tells about the shown image and not about the panes of an
+    /// earlier frame.
     pub(crate) fn start_frame(&mut self) {
         let drawn = self.panes_drawn.take();
         (self.pane, self.pane_layout, self.pane_images) =
@@ -811,16 +745,12 @@ impl StatusBar {
 }
 
 impl crate::App {
-    // ---- The file list, folders and thumbnails ----
-
-    /// The thumbnail box in the file list, by the size chosen in Preferences.
     pub(crate) fn thumb(&self) -> egui::Vec2 {
         THUMB_SIZES[self.config.thumbnail_size.min(2) as usize]
     }
 
-    /// Takes thumbnails from the freedesktop "large" cache when the box is wider than a
-    /// "normal" one on the screen. At 150 % scaling even the smallest box is 144 pixels wide.
-    /// It is read again when the scale or the size changes.
+    /// The freedesktop "large" cache, when the box is wider than a "normal" one on the screen. At
+    /// 150 % scaling even the smallest box is 144 pixels wide.
     pub(crate) fn sync_thumb_source(&mut self, ppp: f32) {
         let large = self.thumb().x * ppp > 128.0;
         #[cfg(test)]
@@ -832,17 +762,14 @@ impl crate::App {
         }
     }
 
-    /// Lets go of the thumbnails, because they look otherwise now (their size, source or
-    /// colours). The made ones go, and those being made are marked stale, so the results are
-    /// made again.
+    /// They look otherwise now (their size, source or colours), so those being made are stale too.
     pub(crate) fn thumbs_changed(&mut self) {
         self.thumbs.textures.clear();
         self.thumbs.pending.clear();
     }
 
-    /// The size of a cell of a grid, the thumbnail with its name below, or without the name
-    /// when View → Show File Names Under Thumbnails is off. Every grid shows the names or none,
-    /// so the setting is read here and not passed by each view as its form.
+    /// A cell of a grid, with the name below or not. Every grid shows the names or none, so the
+    /// setting is read here and not passed by each view.
     pub(crate) fn cell(&self) -> egui::Vec2 {
         let extra = if self.config.grid_names {
             CELL_PADDING
@@ -859,7 +786,6 @@ impl crate::App {
         self.panel.scroll_to_shown = true;
     }
 
-    /// Shows the file names under the thumbnails of every grid, or none.
     pub(crate) fn set_grid_names(&mut self, on: bool) {
         self.config.grid_names = on;
         self.config.save();
@@ -867,7 +793,6 @@ impl crate::App {
         self.panel.scroll_to_shown = true;
     }
 
-    /// Thumbnails in the file list, or none.
     pub(crate) fn set_thumbnails(&mut self, on: bool) {
         self.config.thumbnails = on;
         self.config.save();
@@ -878,14 +803,13 @@ impl crate::App {
         self.panel.scroll_to_shown = true;
     }
 
-    /// List the images of all subfolders too, or only the folder's own, for this session: the
-    /// setting is left as it is.
+    /// For this session: the setting is left as it is.
     pub(crate) fn set_subfolders(&mut self, ctx: &egui::Context, on: bool) {
         self.folder.include_subfolders(on);
         self.start_listing(ctx);
     }
 
-    /// Include subfolders when Glimt starts, and in this session from now on.
+    /// Also in this session from now on.
     pub(crate) fn set_subfolders_at_start(&mut self, ctx: &egui::Context, on: bool) {
         self.config.include_subfolders = on;
         self.config.save();
@@ -894,12 +818,11 @@ impl crate::App {
 
     pub(crate) fn receive_thumbs(&mut self, ctx: &egui::Context) {
         while let Ok((path, n, result)) = self.thumbs.answers.try_recv() {
-            // The name is the one the list has, with its folders in a slideshow with
-            // subfolders.
+            // With its folders in a slideshow with subfolders.
             let Ok(name) = path.strip_prefix(self.folder.dir()).map(Path::as_os_str) else {
                 continue;
             };
-            // A thumbnail asked for before the file or the look changed is asked for again.
+            // One asked for before the file or the look changed is asked for again.
             let Some(identity) = self.thumbs.answered(name, n) else {
                 continue;
             };
@@ -918,9 +841,8 @@ impl crate::App {
         }
     }
 
-    /// Drop thumbnails far from view once there are many, so memory stays flat in huge folders.
-    /// Over the budget, drop the thumbnails of all but the rows `rows` of the list as shown (the
-    /// search matches, or all files) and those near them.
+    /// Over the budget, drops the thumbnails of all but the rows `rows` of the list as shown and
+    /// those near them, so memory stays flat in huge folders.
     pub(crate) fn trim_thumbs(&mut self, rows: std::ops::Range<usize>) {
         // Big thumbnails take four times the memory, so a quarter as many are kept.
         let max = if LARGE_THUMBS.load(Ordering::Relaxed) {
@@ -941,9 +863,8 @@ impl crate::App {
         self.thumbs.textures.retain(|name, _| keep.contains(name));
     }
 
-    /// A file list row, with a thumbnail when `thumbs` is set. The list that draws it decides
-    /// that, not the setting, as the side panel has names while the grid in the image area
-    /// shows.
+    /// The list that draws the row decides `thumbs`, not the setting, as the side panel has names
+    /// while the grid in the image area shows.
     pub(crate) fn file_row(
         &mut self,
         ui: &mut egui::Ui,
@@ -978,7 +899,7 @@ impl crate::App {
             // The size and date columns are at the right, as in Geeqie, and the name is cut off
             // before them.
             name_rect.max.x -= DETAILS_WIDTH;
-            // They are blank until the file is looked at in the background.
+            // Blank until the file is looked at in the background.
             let (bytes, mtime) = match self.file_details(i) {
                 Some((bytes, mtime)) => (thousands(bytes as usize), shown_time(mtime)),
                 None => (ShownText::default(), ShownText::default()),
@@ -1001,7 +922,6 @@ impl crate::App {
                 text_color,
             );
         }
-        // Stars and marks at the right of the name, which is cut off before them.
         let marks = self.mark_text(i);
         if !marks.is_empty() {
             let gold = egui::Color32::from_rgb(255, 190, 40);
@@ -1011,7 +931,7 @@ impl crate::App {
                     .show_text(at, egui::Align2::RIGHT_CENTER, marks, font.clone(), gold);
             name_rect.max.x = r.left() - 8.0;
         }
-        // A file Check Images found broken gets a warning sign at the right.
+        // Check Images found it broken.
         if self.broken_files.contains(&self.list.files()[i]) {
             let c = egui::pos2(name_rect.max.x - 12.0, rect.center().y);
             broken_mark(ui.painter(), c, font.size);
@@ -1032,16 +952,13 @@ impl crate::App {
         response
     }
 
-    /// A cell of the thumbnail grid. It shows the thumbnail with the name below, cut off to
-    /// fit, unless the names are turned off. The name is still read to a screen reader and shown
-    /// when the pointer rests on the cell. The cell is marked as every view of the list marks a
-    /// file (`is_marked`), so no view can mark only the shown one.
-    ///
-    /// A view that shows the files in an order of its own (the Pan view) gives that `order`, and
-    /// the cell then takes its clicks as the list's rows take theirs, with a Shift range taken
-    /// in that order, never in the list's. A right-click there changes nothing, because such a
-    /// view has no menu of the selection. Returns the file that a plain click shows. Without
-    /// `order`, the caller takes the clicks, as the list does for its rows.
+    /// A cell of the thumbnail grid. Without its name, the name is still read to a screen reader
+    /// and shown when the pointer rests on the cell. It is marked as every view of the list marks a
+    /// file (`is_marked`).
+    /// A view that shows the files in an `order` of its own (the Pan view) has the cell take its
+    /// clicks, with a Shift range in that order, and gets the file that a plain click shows. A
+    /// right-click there changes nothing, because such a view has no menu of the selection. Without
+    /// `order`, the caller takes the clicks.
     pub(crate) fn file_cell(
         &mut self,
         ui: &mut egui::Ui,
@@ -1073,7 +990,7 @@ impl crate::App {
             );
             ui.painter().galley(at, galley, color);
         }
-        // A file Check Images found broken gets the warning sign on the thumbnail's top left.
+        // Check Images found it broken.
         if self.broken_files.contains(&self.list.files()[i]) {
             let size = egui::TextStyle::Body.resolve(ui.style()).size;
             broken_mark(
@@ -1102,18 +1019,17 @@ impl crate::App {
         (response, go_to)
     }
 
-    /// Thumbnail `i` fitted into `frame`, or a request for it.
+    /// Or a request for it.
     pub(crate) fn paint_thumb(&mut self, ui: &egui::Ui, i: usize, frame: egui::Rect) {
         let name = &self.list.files()[i];
         let identity = self.list.identity(i);
         match self.thumbs.made_of(name, identity) {
             Some(Some(tex)) => {
-                // Fit the box, but never enlarge a small image. One the cache cut down to its
-                // size (256 pixels) does fill a box larger on a scaled screen.
+                // Fit the box, but never enlarge a small image. One the cache cut down to its size
+                // (256 pixels) does fill a box larger on a scaled screen.
                 let px = tex.resolution_vec2() / ui.ctx().pixels_per_point();
                 let cut = tex.resolution().into_iter().max() >= Some(256);
-                // The thumbnail fits the frame given, because a narrow calendar day has less
-                // room than a list row.
+                // A narrow calendar day has less room than a list row.
                 let fit = (frame.width() / px.x).min(frame.height() / px.y);
                 let scale = if cut { fit } else { fit.min(1.0) };
                 let uv = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
@@ -1122,7 +1038,7 @@ impl crate::App {
                 let rounded = egui::epaint::RectShape::filled(at, radius, egui::Color32::WHITE)
                     .with_texture(tex.id(), uv);
                 ui.painter().add(rounded);
-                // Videos get a small play badge in the corner.
+                // A small play badge in the corner.
                 if is_video(Path::new(name)) {
                     let c = at.left_bottom() + egui::vec2(13.0, -13.0);
                     let p = ui.painter();
@@ -1140,8 +1056,8 @@ impl crate::App {
                 }
             }
             Some(None) => {}
-            // An entry that no listing has checked (a saved list's row, a collection's entry)
-            // gets its thumbnail once a listing has seen its file.
+            // An entry that no listing has checked gets its thumbnail once a listing has seen its
+            // file.
             None if self.list.has_unchecked_entries() => {}
             None => {
                 let path = self.path(i);
@@ -1150,14 +1066,12 @@ impl crate::App {
         }
     }
 
-    /// The height of the film strip.
     pub(crate) fn filmstrip_height(&self) -> f32 {
         self.thumb().y + 24.0
     }
 
-    /// The film strip along the bottom of `area` in full screen, shown while the pointer is
-    /// near the bottom. It has thumbnails of the images before and after the shown one, which
-    /// is outlined. Returns the image clicked.
+    /// Along the bottom of `area` in full screen, while the pointer is near the bottom. Returns the
+    /// image clicked.
     pub(crate) fn filmstrip(&mut self, ui: &egui::Ui, area: egui::Rect) -> Option<usize> {
         let cell = self.thumb() + egui::vec2(8.0, 8.0);
         let height = self.filmstrip_height();
@@ -1183,7 +1097,7 @@ impl crate::App {
         }
         ui.painter()
             .rect_filled(strip, 0.0, egui::Color32::from_black_alpha(190));
-        // The shown image in the middle, where it is when there are images on both sides.
+        // The shown image in the middle, when there are images on both sides.
         let at = shown
             .iter()
             .position(|&i| i == self.list.shown())
@@ -1209,16 +1123,16 @@ impl crate::App {
         clicked
     }
 
-    /// Returns the size and modification time of file `i`, once they are known. Returns `None`
-    /// while they are looked at in the background, which the first call asks for.
+    /// Size and modification time, `None` while they are looked at in the background, which the
+    /// first call asks for.
     pub(crate) fn file_details(&mut self, i: usize) -> Option<(u64, i64)> {
         let name = &self.list.files()[i];
         if let Some(&d) = self.list.sizes_and_dates().get(name) {
             return d;
         }
         let name = name.clone();
-        // The cache is bounded, because scrolling through a folder of 500,000 would keep some
-        // 50 MB. Only the rows on screen are read again.
+        // Scrolling through a folder of 500,000 would keep some 50 MB. Only the rows on screen are
+        // read again.
         if self.list.sizes_and_dates().len() >= 20_000 {
             self.list.forget_sizes_and_dates();
         }
@@ -1228,11 +1142,10 @@ impl crate::App {
         None
     }
 
-    /// Takes the sizes and dates found in the background, for the rows and the status bar.
     pub(crate) fn receive_sizes_and_dates(&mut self) {
         while let Took::Answer((name, path, d)) = self.status_bar.next_size_and_date() {
-            // An answer about a file of the folder before, or about one forgotten since because
-            // it changed, is dropped.
+            // An answer about a file of the folder before, or about one forgotten since because it
+            // changed, is dropped.
             if !self.list.sizes_and_dates().contains_key(&name)
                 || self.folder.dir().join(&name) != path
             {
@@ -1240,8 +1153,8 @@ impl crate::App {
             }
             match d {
                 Some(d) => self.list.remember_size_and_date(name, d),
-                // The row had left the screen, so its question was dropped, or the look failed. It
-                // is asked again when it is drawn again.
+                // The question was dropped, or the look failed. It is asked again when the row is
+                // drawn again.
                 None if self.list.sizes_and_dates().get(&name) == Some(&None) => {
                     self.list.forget_size_and_date_of(&name)
                 }
@@ -1250,23 +1163,22 @@ impl crate::App {
         }
     }
 
-    /// Folders as a tree from /, opened up to the current folder. Subfolders are read in the
-    /// background when a folder is opened in the tree.
+    /// A tree from /, opened up to the current folder. Subfolders are read in the background when a
+    /// folder is opened in it.
     pub(crate) fn folder_tree(&mut self, ui: &mut egui::Ui, open_dir: &mut Option<PathBuf>) {
         while let Ok((dir, subdirs)) = self.tree.subfolders_read.try_recv() {
             self.tree.children.insert(dir, Some(subdirs));
         }
-        // Opened up to the folder shown when that changes.
         let follow = self.tree.opened_up_to != self.folder.dir();
         if follow {
             self.tree
                 .expanded
                 .extend(self.folder.dir().ancestors().map(Path::to_path_buf));
         }
-        // The open folders are rows, so only those on screen are drawn, also when a folder of
-        // 100,000 folders is opened. An empty path is a folder still being read.
-        // shortcut: the rows are made again in each frame, with a lookup for each; keep them
-        // until the tree changes if trees of millions of folders are opened.
+        // Only the rows on screen are drawn, also when a folder of 100,000 folders is opened. An
+        // empty path is a folder still being read.
+        // shortcut: the rows are made again in each frame, with a lookup for each; keep them until
+        // the tree changes if trees of millions of folders are opened.
         let tree = std::mem::take(&mut self.tree.children);
         let mut rows: Vec<(usize, &Path)> = Vec::new();
         let mut unread = Vec::new();
@@ -1336,11 +1248,11 @@ impl crate::App {
             let (tx, ctx) = (self.tree.subfolders_sender.clone(), ui.ctx().clone());
             let mut gate = ReadsFirst::for_files_anywhere(self.decoding.images_awaited());
             threads::spawn(Busy::NoPointer(Unwaited::LookUp), move || {
-                // Always wanted: the tree marks the folder as asked about and asks no more, so
-                // it shows the folder's subfolders only from this answer.
+                // Always wanted: the tree marks the folder as asked about and asks no more, so it
+                // shows the folder's subfolders only from this answer.
                 let _turn = gate.before_work_nobody_waits_for(&dir, || true);
-                // Not told: the tree shows no subfolders of a folder it could not read, and
-                // opening that folder tells why.
+                // Not told: the tree shows no subfolders of a folder it could not read, and opening
+                // that folder tells why.
                 let subdirs = list_folder(&dir, folders).map(|l| l.0).unwrap_or_default();
                 let _ = tx.send((dir, subdirs));
                 ctx.request_repaint();
@@ -1348,8 +1260,6 @@ impl crate::App {
         }
     }
 
-    /// The menu of a right-click on a folder in the list or the tree. It renames the folder, or
-    /// moves it to the trash.
     pub(crate) fn folder_menu(&mut self, response: &egui::Response, dir: &Path) {
         response.context_menu(|ui| {
             // Its images in the list together with those shown now.
@@ -1375,8 +1285,7 @@ impl crate::App {
         });
     }
 
-    /// The sort manager (Shift+S), as in Geeqie. A click on a folder copies or moves the
-    /// selected files, or the shown one, there.
+    /// Shift+S, as in Geeqie. A click on a folder copies or moves the targets there.
     pub(crate) fn sort_manager(&mut self, ui: &mut egui::Ui) {
         let mut remove = None;
         egui::Panel::right("sort manager")
@@ -1447,8 +1356,6 @@ impl crate::App {
         }
     }
 
-    /// Adds a folder to the sort manager or takes one out. The change goes to the file as it is
-    /// now, so another window's folders stay, and it is written whole or not at all.
     pub(crate) fn change_sort_folders(&mut self, add: Option<&Path>, remove: Option<&Path>) {
         if config::locked() {
             return self
@@ -1464,10 +1371,9 @@ impl crate::App {
         let (tx, written) = mpsc::channel();
         let dirs = config::sort_folders_changed(shown, add, remove);
         self.folder.set_sort_folders(dirs, written);
-        // The change is made on the file as it is now, so another window's folders stay, and
-        // the folders as written come back. A file that cannot be read is not written over. It
-        // is written in the writer's thread, as a home on a share that stopped answering would
-        // hold the window.
+        // On the file as it is now, so another window's folders stay, and the folders as written
+        // come back. A file that cannot be read is not written over. It is written in the writer's
+        // thread, as a home on a share that stopped answering would hold the window.
         let (add, remove) = (add.map(Path::to_path_buf), remove.map(Path::to_path_buf));
         let ctx = self.ctx.clone();
         crate::files::file_io::write_later(move || {
@@ -1490,7 +1396,6 @@ impl crate::App {
         });
     }
 
-    /// The file types the list shows, from the Types menu.
     /// The type of a file opened directly is listed too, in its folder.
     pub(crate) fn shown_types(&self) -> Types {
         let o = self.folder.opened_type();
@@ -1502,9 +1407,8 @@ impl crate::App {
         }
     }
 
-    /// The Types menu in the status bar, beside the sort menu: the file types to list, as the
-    /// file classes of Geeqie's file filter. Returns whether a type was ticked or unticked, which
-    /// the caller acts on once the bar is drawn, as leaving the type out changes the list.
+    /// As the file classes of Geeqie's file filter. Returns whether a type was ticked or unticked,
+    /// which the caller acts on once the bar is drawn, as it changes the list.
     #[must_use]
     fn types_menu(&mut self, ui: &mut egui::Ui) -> bool {
         let c = &mut self.config;
@@ -1530,15 +1434,13 @@ impl crate::App {
         changed
     }
 
-    /// Saves the types the Types menu shows, and leaves out at once the files of a type no
-    /// longer shown.
     fn types_changed(&mut self, ctx: &egui::Context) {
         self.config.save();
         self.leave_out_names_not_shown(ctx);
         self.start_listing(ctx);
     }
 
-    /// Geeqie's sort menu in the status bar.
+    /// Geeqie's, in the status bar.
     pub(crate) fn sort_menu(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
         let mut changed = false;
         let title = with_caret(&tr(self.config.sort.row().2), theme::icon::CARET_DOWN);
@@ -1559,15 +1461,14 @@ impl crate::App {
         }
     }
 
-    /// The folder path above the folder list, as one button for each folder. A click on a folder
-    /// opens it. A click on the empty part of the bar, or the keyboard's focus there, turns the
-    /// bar into Geeqie's text field, where Enter opens what was typed. Several folders open at
-    /// once have no one path, so they are shown in the text field.
+    /// The folder path, as one button for each folder. A click on the empty part of the bar, or the
+    /// keyboard's focus there, turns it into Geeqie's text field. Several folders open at once have
+    /// no one path, so they are shown in the text field.
     pub(crate) fn path_field(&mut self, ui: &mut egui::Ui) {
         let field = egui::Id::unique("path field");
         let is_typed_in = ui.memory(|m| m.has_focus(field));
-        // The field is filled here, as the buttons take its place while it has no focus, so it
-        // opens with the folder that is open now.
+        // Filled here, as the buttons take its place while it has no focus, so it opens with the
+        // folder that is open now.
         if !is_typed_in {
             self.folder.show_path();
         }
@@ -1589,8 +1490,8 @@ impl crate::App {
         }
     }
 
-    /// The folder path as a text field, with the id `field`, as in Geeqie. Enter opens what was
-    /// typed: a folder, a path that starts with `~`, or a network location such as smb://.
+    /// Enter opens what was typed: a folder, a path that starts with `~`, or a network location
+    /// such as smb://.
     fn path_text_field(&mut self, ui: &mut egui::Ui, field: egui::Id) {
         let edit = egui::TextEdit::singleline(self.folder.path_text_mut())
             .id(field)
@@ -1616,9 +1517,9 @@ impl crate::App {
         }
     }
 
-    /// The left side, as in Geeqie, with the path, the folders at the top, the search, and the
-    /// files below. It slides in and out as `is_shown` changes, and is not drawn once it is
-    /// out. Returns what a click there asked for.
+    /// The left side, as in Geeqie: the path, the folders, the search, and the files. It slides in
+    /// and out as `is_shown` changes, and is not drawn once it is out. Returns what a click there
+    /// asked for.
     pub(crate) fn side_panel(&mut self, ctx: &egui::Context, ui: &mut egui::Ui, is_shown: bool) {
         let (mut open_dir, mut go_to, mut chosen, mut opened) = (None, None, None, None);
         // The grid in the image area has the thumbnails, so the list has names.
@@ -1639,8 +1540,8 @@ impl crate::App {
             .default_size(240.0)
             .min_size(min)
             .drag_to_open(false)
-            // The panel's own flips (a double-click on its edge, a drag past its smallest size)
-            // go to a copy, as hiding the file list also hides the menu bar.
+            // The panel's own flips (a double-click on its edge, a drag past its smallest size) go
+            // to a copy, as hiding the file list also hides the menu bar.
             .show_collapsible(ui, &mut { is_shown }, |ui| {
                 if self.config.path_bar {
                     self.path_field(ui);
@@ -1661,8 +1562,8 @@ impl crate::App {
                 opened = self.file_list(ctx, ui, &mut go_to, &mut chosen, form);
                 self.activity_line(ctx, ui);
             });
-        // A double-click opens the file clicked, also with Ctrl or Shift, whose clicks change
-        // the selection and go to no file. A plain click before it has already gone there.
+        // A double-click opens the file clicked, also with Ctrl or Shift, whose clicks change the
+        // selection and go to no file.
         if let Some(d) = open_dir {
             self.visit(ctx, d);
         } else if let Some(i) = opened.or(go_to) {
@@ -1673,18 +1574,17 @@ impl crate::App {
         }
     }
 
-    /// Draws a thin pulsing line in the accent colour along the bottom of the side panel, right
-    /// above the status bar, while a folder or tree is read. It is drawn here once, not in
-    /// `file_list`, which the grid in the image area draws too. A screen reader hears nothing of
-    /// it, as the status bar's counts already tell.
+    /// A thin pulsing line along the bottom of the side panel while a folder or tree is read. It is
+    /// not drawn in `file_list`, which the grid in the image area draws too. A screen reader hears
+    /// nothing of it, as the status bar's counts already tell.
     fn activity_line(&self, ctx: &egui::Context, ui: &egui::Ui) {
         let Some(alpha) = self.activity_line_strength(ctx.input(|i| i.time)) else {
             return;
         };
         // A pulse needs smooth frames, and only while it is drawn.
         ctx.request_repaint_after(std::time::Duration::from_millis(33));
-        // The panel's whole width and its very bottom, past the margins of its frame, as egui
-        // clips the panel's contents to its outer edges.
+        // The panel's whole width and its very bottom, past the margins of its frame, as egui clips
+        // the panel's contents to its outer edges.
         let panel = ui.clip_rect();
         let line = egui::Rect::from_min_max(
             egui::pos2(panel.left(), panel.bottom() - 2.0),
@@ -1694,9 +1594,8 @@ impl crate::App {
         ui.painter().rect_filled(line, 0.0, colour);
     }
 
-    /// Returns how strongly the activity line is drawn at `time` seconds. Returns `None` when it
-    /// is not drawn: no folder is read, the setting turned it off, or the desktop asks for less
-    /// motion.
+    /// `None` when it is not drawn: no folder is read, the setting turned it off, or the desktop
+    /// asks for less motion.
     fn activity_line_strength(&self, time: f64) -> Option<f32> {
         if !self.config.activity_line || !self.folder.is_listing() {
             return None;
@@ -1704,15 +1603,14 @@ impl crate::App {
         activity_line_alpha(time, self.desktop_settings.look().motion)
     }
 
-    /// View → Thumbnails in Image Area: the files as a grid of thumbnails where the image is.
-    /// The arrow keys move in it as in the icon grid, and Enter or a double-click shows the
-    /// image there.
+    /// View → Thumbnails in Image Area. The arrow keys move in it as in the icon grid, and Enter or
+    /// a double-click shows the image there.
     pub(crate) fn area_grid(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
         let (mut go_to, mut chosen) = (None, None);
         let opened = egui::CentralPanel::default()
             .show(ui, |ui| {
-                // The grid takes the image's place for a screen reader too. The image shown is
-                // read out as the arrows move in the grid, as it is over the image.
+                // For a screen reader too, the grid takes the image's place, and the image shown is
+                // read out as the arrows move.
                 #[cfg(feature = "accessibility")]
                 {
                     let id = ui.scope_id().with("grid");
@@ -1720,14 +1618,13 @@ impl crate::App {
                     self.speak_image(ui, &response);
                 }
                 let opened = self.file_list(ctx, ui, &mut go_to, &mut chosen, [true, true]);
-                // A failed copy or delete says so here too, as over the image.
+                // A failed copy or delete says so here too.
                 self.paint_notice(ui, ui.max_rect());
                 self.paint_window_id(ui, ui.max_rect());
                 opened
             })
             .inner;
-        // A double-click opens the file clicked, also with Ctrl or Shift, whose clicks change
-        // the selection and go to no file.
+        // As in `side_panel`.
         if let Some(i) = opened.or(go_to) {
             self.show_file(ctx, i);
         }
@@ -1739,7 +1636,6 @@ impl crate::App {
         }
     }
 
-    /// The folder list, with ⬆ .. for the parent folder and then the subfolders.
     pub(crate) fn folder_list(&mut self, ui: &mut egui::Ui, open_dir: &mut Option<PathBuf>) {
         // Row 0 is ⬆ .. (when there is a parent folder), the rest are subfolders.
         let up = self.folder.dir().parent().map(Path::to_path_buf);
@@ -1779,8 +1675,7 @@ impl crate::App {
         fade_scrolled_edges(ui, &scrolled);
     }
 
-    /// The file list (names, details, thumbnails or icons), drawn only where it is visible.
-    /// Returns the file double-clicked, if any.
+    /// Drawn only where it is visible. Returns the file double-clicked, if any.
     #[must_use]
     pub(crate) fn file_list(
         &mut self,
@@ -1790,7 +1685,7 @@ impl crate::App {
         chosen: &mut Option<Action>,
         [icons, thumbs]: [bool; 2],
     ) -> Option<usize> {
-        // The rows shown are the search matches, or all files.
+        // The search matches, or all files.
         let count = self
             .list
             .matches()
@@ -1799,7 +1694,6 @@ impl crate::App {
             Some(m) => m.iter().position(|&x| x == i),
             None => Some(i),
         };
-        // Only visible rows are drawn, so the list is as fast with 10 files as with 300,000.
         let thumbs = thumbs || icons;
         let mut opened = None;
         let row_h = self.row_height(ui, icons, thumbs);
@@ -1840,9 +1734,9 @@ impl crate::App {
             }
             let mut line = egui::Rect::NOTHING;
             let pointer = ctx.input(|i| i.pointer.interact_pos());
-            // While the grid in the image area shows, the side panel and the grid both take a
-            // drag in a collection. Each scrolls at its edge only while the pointer is not over
-            // the other.
+            // While the grid in the image area shows, the side panel and the grid both take a drag
+            // in a collection. Each scrolls at its edge only while the pointer is not over the
+            // other.
             let clip = ui.clip_rect();
             let mine = match pointer {
                 Some(p) if self.panel.is_area_grid_shown() && icons => p.x >= clip.left(),
@@ -1903,7 +1797,6 @@ impl crate::App {
         opened
     }
 
-    /// Returns the height of a row of the file list: a row of icons, of thumbnails or of names.
     fn row_height(&self, ui: &egui::Ui, icons: bool, thumbs: bool) -> f32 {
         if icons {
             self.cell().y
@@ -1914,11 +1807,9 @@ impl crate::App {
         }
     }
 
-    /// Keeps the thumbnails of the list's `rows` shown, and some around them, being made while
-    /// they are near, and lets the others go.
+    /// The thumbnails of the list's `rows` shown and some around them.
     fn keep_thumbs_near(&mut self, rows: std::ops::Range<usize>, count: usize) {
-        // The rows shown and some around them, as files, are kept being made while they are
-        // near.
+        // As files, so that they are kept being made.
         let near = rows.start.saturating_sub(THUMB_MARGIN)..(rows.end + THUMB_MARGIN).min(count);
         let mut view: Vec<PathBuf> = match self.list.matches() {
             Some(m) => m[near].iter().map(|&i| self.path(i)).collect(),
@@ -1930,7 +1821,7 @@ impl crate::App {
         self.trim_thumbs(rows);
     }
 
-    /// Scrolls the list on while rows are dragged in a collection near its top or bottom edge.
+    /// While rows are dragged in a collection near its top or bottom edge.
     fn drag_scroll(
         &mut self,
         ctx: &egui::Context,
@@ -1954,7 +1845,7 @@ impl crate::App {
         }
     }
 
-    /// Drops the dragged images before the row the line was at. A drag let go elsewhere ends.
+    /// Before the row the line was at. A drag let go elsewhere ends.
     fn drop_dragged(&mut self, ctx: &egui::Context) {
         if ctx.input(|i| i.pointer.any_released())
             && let Some((picked, Some(to))) = self.list.take_drag()
@@ -1966,11 +1857,9 @@ impl crate::App {
         }
     }
 
-    /// Selects in the icon grid by dragging a rectangle, as in a file manager. Every image it
-    /// touches is selected, and added to the selection with Ctrl or Shift. It starts anywhere,
-    /// but in a collection, where dragging an image moves it, it starts from the space between
-    /// the images. It counts once the pointer has moved a little, so a click stays a click.
-    /// `cells` are the cells shown.
+    /// Selects in the icon grid by dragging a rectangle, added to the selection with Ctrl or Shift.
+    /// In a collection, where dragging an image moves it, it starts from the space between the
+    /// images. `cells` are the cells shown.
     pub(crate) fn drag_rubber_band(
         &mut self,
         ui: &egui::Ui,
@@ -1979,8 +1868,8 @@ impl crate::App {
         first_row: usize,
     ) {
         let ctx = ui.ctx().clone();
-        // The rectangle is kept from the grid's top, above the rows drawn, so it moves with the
-        // images as they scroll.
+        // Kept from the grid's top, above the rows drawn, so it moves with the images as they
+        // scroll.
         let pitch = row_h + ui.spacing().item_spacing.y;
         let origin = ui.max_rect().min - egui::vec2(0.0, first_row as f32 * pitch);
         let (cell, gap) = (self.cell(), ui.spacing().item_spacing.x);
@@ -2020,7 +1909,7 @@ impl crate::App {
                 touched: None,
             });
         }
-        // The rectangle is taken while it is worked on, and given back unless it ends.
+        // Given back unless it ends.
         let Some(mut band_now) = self.list.take_rubber_band() else {
             return;
         };
@@ -2043,13 +1932,12 @@ impl crate::App {
             return;
         }
         let band = egui::Rect::from_two_pos(start, p);
-        // Every cell under it, also those scrolled out of view, from where they are in the grid.
+        // Every cell under it, also those scrolled out of view.
         let rel = band.translate(-origin.to_vec2());
         let rows = places_overlapped(rel.top(), rel.bottom(), pitch, row_h);
         let columns = places_overlapped(rel.left(), rel.right(), cell.x + gap, cell.x);
         // The selection is made again only when the rectangle touches other cells, because the
-        // selection before it may be large (Ctrl+A in a big folder, then Ctrl and a rectangle),
-        // and frames come many times a second.
+        // selection before it may be large, and frames come many times a second.
         let touches = [rows.start, rows.end, columns.start, columns.end];
         if band_now.touched != Some(touches) {
             band_now.touched = Some(touches);
@@ -2079,8 +1967,8 @@ impl crate::App {
         ctx.request_repaint();
     }
 
-    /// Row `i` of a collection, dragged to another place. It drags the selection when the row is
-    /// in it, and otherwise the row. A line in the accent colour shows where the images go.
+    /// Row `i` of a collection, dragged with the selection when it is in it. A line in the accent
+    /// colour shows where the images go.
     pub(crate) fn drag_row(
         &mut self,
         ui: &egui::Ui,
@@ -2121,15 +2009,12 @@ impl crate::App {
         };
     }
 
-    /// Returns whether the file at `i` is drawn marked in a view of the list: the shown one and
-    /// the selected ones, which an action on the selection acts on.
+    /// The shown one and the selected ones.
     pub(crate) fn is_marked(&self, i: usize) -> bool {
         i == self.list.shown() || self.list.selected().contains(&i)
     }
 
-    /// A click on row `i` of the list. Ctrl and Shift change the selection, with a Shift range
-    /// in the list's order, and a plain click gives the image to show. A right-click outside the
-    /// selection selects just that row, because the row's menu acts on the selection.
+    /// Ctrl and Shift change the selection, and a plain click gives the image to show.
     fn row_clicked(
         &mut self,
         ctx: &egui::Context,
@@ -2137,8 +2022,7 @@ impl crate::App {
         i: usize,
     ) -> Option<usize> {
         let go_to = self.select_on_click(ctx, row, i, None);
-        // A right-click on a file outside the selection selects just that file, as in a file
-        // manager, and the menu acts on the selection.
+        // As in a file manager: the menu acts on the selection.
         if row.secondary_clicked() && self.list.select_on_right_click(i) {
             self.selection_changed(ctx);
         }
@@ -2146,11 +2030,9 @@ impl crate::App {
     }
 
     /// A click on file `i` in a view that shows the files in `order`, or in the list's order
-    /// without it. Ctrl adds the file to the selection or takes it out, Shift selects the files
-    /// between where the selection started and this one in that order, and a plain click
-    /// clears the selection. Returns the file that a plain click shows. The function is private
-    /// to this module, so a view reaches it only through `row_clicked` or `file_cell`, which
-    /// `source_rules::the_list_is_drawn_by_known_views` watches.
+    /// without it. Returns the file that a plain click shows. A view reaches it only through
+    /// `row_clicked` or `file_cell`, which `source_rules::the_list_is_drawn_by_known_views`
+    /// watches.
     fn select_on_click(
         &mut self,
         ctx: &egui::Context,
@@ -2162,7 +2044,7 @@ impl crate::App {
         if row.clicked() {
             let m = row.ctx.input(|i| i.modifiers);
             if m.command {
-                // Ctrl+click toggles the selection (the shown image is included the first time).
+                // The shown image is included the first time.
                 if self.list.selected().is_empty() {
                     self.list.add_to_selection([self.list.shown()]);
                 }
@@ -2170,7 +2052,7 @@ impl crate::App {
                 self.list.set_anchor(Some(i));
                 self.selection_changed(ctx);
             } else if m.shift {
-                // Shift+click selects the rows from where the selection started.
+                // From where the selection started.
                 let anchor = self.list.anchor_or_shown();
                 self.list.clear_selection();
                 match order {
@@ -2187,24 +2069,24 @@ impl crate::App {
         go_to
     }
 
-    /// The status bar, as in Geeqie. The counts and sizes are on the left, and the shown image
-    /// (or the pane under the pointer) on the right.
+    /// The counts and sizes are on the left, and the shown image (or the pane under the pointer) on
+    /// the right.
     pub(crate) fn status_bar(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
-        // A change of the types shown changes the list, so it waits until the bar is drawn,
-        // which reads the list's length and places as they were when it began.
+        // Waits until the bar is drawn, which reads the list's length and places as they were when
+        // it began.
         let mut types_changed = false;
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.horizontal(|ui| {
                 let n = self.list.files().len();
                 let size = size_text(self.status_bar.folder_total());
                 let counts = self.folder.listing_counts();
-                // The counts of a listing move while it runs. A repaint a few times a second
-                // shows them, as the listing itself asks for none per file.
+                // A repaint a few times a second shows the counts of a listing, as it asks for none
+                // per file.
                 if counts.is_some() {
                     ctx.request_repaint_after(std::time::Duration::from_millis(250));
                 }
-                // The release tests look for the counts on their own, as a selection adds to
-                // the text after them.
+                // The release tests look for the counts on their own, as a selection adds to the
+                // text after them.
                 let counted = counts.map(|(folders, images)| {
                     tf!(
                         "Reading folders… {folders}, {images}",
@@ -2217,8 +2099,7 @@ impl crate::App {
                         Some(counted) => counted.clone(),
                         None => tr("Reading folder…"),
                     },
-                    // A search shows the matches, with the count and size of what the list
-                    // shows.
+                    // A search has the count and size of what the list shows.
                     Some(found) => {
                         let size = size_text(
                             (self.search.match_size_known()).then_some(self.list.match_size()),
@@ -2276,17 +2157,14 @@ impl crate::App {
         }
     }
 
-    /// The status bar's right side: the size, place and zoom of the shown image, or of the pane
-    /// under the pointer, in a list of `n` files.
+    /// Of the shown image, or of the pane under the pointer, in a list of `n` files.
     fn status_of_shown_image(&mut self, ui: &mut egui::Ui, n: usize) {
         if n == 0 {
             return;
         }
-        // "4000 × 3000 · 2.3 MB · 3 / 16" comes first, then the zoom. With several panes, it
-        // tells about the one under the pointer.
+        // "4000 × 3000 · 2.3 MB · 3 / 16", then the zoom.
         let (idx, scale) = self.image_in_status_bar();
-        // The size is looked at in the background, as for the list's rows, and left out until
-        // it is known.
+        // Left out until it is known.
         let bytes = self.file_details(idx).map(|(bytes, _)| bytes);
         let position = if idx == self.list.shown() {
             self.status_position()
@@ -2334,9 +2212,8 @@ impl crate::App {
         }
     }
 
-    /// Returns the image the status bar tells about, and its scale: the one in the pane under
-    /// the pointer in the frame before, while the list is the one it was drawn from, else the
-    /// shown image.
+    /// The image in the pane under the pointer in the frame before, while the list is the one it
+    /// was drawn from, else the shown image.
     fn image_in_status_bar(&self) -> (usize, Option<f32>) {
         let panes = self.status_bar.pane_images.of(&self.list);
         (panes.get(self.status_bar.pane).copied())
@@ -2344,10 +2221,9 @@ impl crate::App {
     }
 }
 
-/// The names whose thumbnails stay, for rows `rows` of the list as shown (`matches`, or all of
-/// `files`) and a third of `max` rows on each side. It goes by rows rather than file indices,
-/// because search matches are spread over the whole folder, and a range of indices would keep
-/// almost every file.
+/// For rows `rows` of the list as shown (`matches`, or all of `files`) and a third of `max` rows on
+/// each side. It goes by rows, because search matches are spread over the whole folder, and a range
+/// of indices would keep almost every file.
 pub(crate) fn thumbs_to_keep<'a>(
     files: &'a [OsString],
     matches: Option<&[usize]>,
@@ -2361,10 +2237,9 @@ pub(crate) fn thumbs_to_keep<'a>(
         .collect()
 }
 
-/// Returns how strongly the activity line is drawn at `time` seconds, from `ACTIVITY_FAINTEST`
-/// to 1. It goes from full to faint and back once each `ACTIVITY_PULSE`. Returns `None` when the
-/// desktop asks for less motion, as a line that does not pulse would look like a border, and
-/// while the desktop has not answered, which may be a desktop that asks for less.
+/// From `ACTIVITY_FAINTEST` to 1, from full to faint and back once each `ACTIVITY_PULSE`. `None`
+/// when the desktop asks for less motion, as a line that does not pulse would look like a border,
+/// and while the desktop has not answered.
 fn activity_line_alpha(time: f64, motion: theme::Motion) -> Option<f32> {
     match motion {
         theme::Motion::Unknown | theme::Motion::Reduced => None,
@@ -2375,9 +2250,8 @@ fn activity_line_alpha(time: f64, motion: theme::Motion) -> Option<f32> {
     }
 }
 
-/// Paints the highlight of a selected or hovered row or cell, rounded as the theme's widgets.
-/// A selected one gets a soft tint of the selection colour, which keeps the text in its own
-/// colour, and an outline in the full colour, which keeps it plain to see in every theme.
+/// A selected row or cell gets a soft tint, which keeps the text in its own colour, and an outline
+/// in the full colour, which keeps it plain to see in every theme.
 fn paint_highlight(
     painter: &egui::Painter,
     rect: egui::Rect,
@@ -2389,7 +2263,7 @@ fn paint_highlight(
     painter.rect(rect, radius, fill, stroke, egui::StrokeKind::Inside);
 }
 
-/// Returns the fill and the outline of a selected or hovered row or cell.
+/// (fill, outline).
 fn highlight_look(visuals: &egui::Visuals, marked: bool) -> (egui::Color32, egui::Stroke) {
     if marked {
         let accent = visuals.selection.bg_fill;
@@ -2400,7 +2274,7 @@ fn highlight_look(visuals: &egui::Visuals, marked: bool) -> (egui::Color32, egui
             .map(tint_of)
             .find(|&tint| contrast(visuals.strong_text_color(), tint) >= 4.5)
             .unwrap_or(tint_of(0.1));
-        // The outline is in the text's colour where the accent is too faint on the panel.
+        // In the text's colour where the accent is too faint on the panel.
         let outline = if contrast(accent, visuals.panel_fill) >= 3.0 {
             accent
         } else {
@@ -2412,8 +2286,7 @@ fn highlight_look(visuals: &egui::Visuals, marked: bool) -> (egui::Color32, egui
     }
 }
 
-/// Returns the colour of a row's or cell's text: the strong text colour when it is selected,
-/// which `highlight_look` keeps readable on the tint.
+/// The strong text colour when selected, which `highlight_look` keeps readable on the tint.
 fn selected_text_colour(visuals: &egui::Visuals, marked: bool) -> egui::Color32 {
     if marked {
         visuals.strong_text_color()
@@ -2422,7 +2295,7 @@ fn selected_text_colour(visuals: &egui::Visuals, marked: bool) -> egui::Color32 
     }
 }
 
-/// Returns the WCAG contrast ratio of two colours, from 1 to 21.
+/// WCAG's, from 1 to 21.
 pub(crate) fn contrast(a: egui::Color32, b: egui::Color32) -> f32 {
     let luminance = |c: egui::Color32| {
         let linear = |v: u8| {
@@ -2439,25 +2312,23 @@ pub(crate) fn contrast(a: egui::Color32, b: egui::Color32) -> f32 {
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
-/// Tells a screen reader what a file's row or cell is: an item of the list with the file's name,
-/// and whether it is selected. The rows of names get this from egui's own widget.
+/// Tells a screen reader that this is an item of the list, its name, and whether it is selected.
+/// The rows of names get this from egui's own widget.
 pub(crate) fn speak_item(response: &egui::Response, marked: bool, name: &ShownText) {
     response.widget_info(|| crate::ui::menus::spoken(egui::Role::ListItem, true, name));
     (response.ctx).accesskit_node_builder(response.id, |node| node.set_selected(marked));
 }
 
-/// Returns the size and modification time of the file at `path`, or `None` when it cannot be
-/// looked at.
+/// `None` when the file cannot be looked at.
 fn size_and_date(path: &Path) -> Option<(u64, i64)> {
     use std::os::unix::fs::MetadataExt;
     let looked = crate::files::file_io::look_through(path).metadata();
     looked.map(|m| (m.len(), m.mtime())).ok()
 }
 
-/// Answers the questions about files on screen that come in `questions`, each a key and a path,
-/// through `found` with what `look` says of the file, the newest first. Only the newest
-/// `QUESTIONS_WAITING` wait, and the older ones are answered as dropped, with no look at the
-/// disk. It returns when the window no longer asks or listens.
+/// Answers each question, a key and a path, through `found` with what `look` says of the file, the
+/// newest first. Only the newest `QUESTIONS_WAITING` wait, and the older ones are answered as
+/// dropped, with no look at the disk. It returns when the window no longer asks or listens.
 pub(crate) fn answer_newest_first<K, T>(
     questions: &mpsc::Receiver<(K, PathBuf)>,
     found: &mpsc::Sender<(K, PathBuf, Option<T>)>,
@@ -2483,11 +2354,9 @@ pub(crate) fn answer_newest_first<K, T>(
         let Some((key, path)) = waiting.pop() else {
             continue;
         };
-        // A look that failed (a share that dropped for a moment, a file just deleted) is answered
-        // as unknown, so the row stays blank and is asked again when it is drawn again, never
-        // shown as 0 bytes of 1970.
-        // Always wanted: a question that waits is one of the newest, as the older ones were
-        // answered as dropped above, and the row drawn waits for it.
+        // A look that failed is answered as unknown, so the row stays blank and is asked again,
+        // never shown as 0 bytes of 1970. Always wanted: a question that waits is one of the
+        // newest, and the row drawn waits for it.
         let _turn = gate.before_work_nobody_waits_for(&path, || true);
         let answer = look(&path);
         let is_known = answer.is_some();
@@ -2500,16 +2369,12 @@ pub(crate) fn answer_newest_first<K, T>(
     }
 }
 
-/// Returns `area`, to be shown in `ui`, set to scroll to `offset`, kept between the top and the
-/// end of its content of `height` in the height that `ui` has left. This is the one place a
-/// scroll area is given its offset (`source_rules::scroll_offsets_stay_within_the_content`).
-///
-/// egui takes an offset past the end for an overscroll that a finger dragged. It springs that
-/// back over about a second, and asks for each frame at once, so a list scrolled to one of its
-/// last rows was drawn as fast as the window could. egui judges the overscroll by the end of
-/// the content in the frame before, which can be a point off when the panel's height changed.
-/// So `ui` also draws its scroll areas without that spring in this frame, and egui then puts
-/// the offset within this frame's content at once.
+/// `area` set to scroll to `offset`, kept between the top and the end of its content of `height`.
+/// The one place a scroll area is given its offset
+/// (`source_rules::scroll_offsets_stay_within_the_content`).
+/// egui springs an offset past the end back over about a second, asking for each frame at once. It
+/// judges the end by the content of the frame before, which can be a point off when the panel's
+/// height changed, so `ui` also draws its scroll areas without that spring in this frame.
 pub(crate) fn scrolled_within(
     ui: &mut egui::Ui,
     area: egui::ScrollArea,
@@ -2521,17 +2386,16 @@ pub(crate) fn scrolled_within(
     area.vertical_scroll_offset(offset.min(end).max(0.0))
 }
 
-/// The places along a row or column of items `size` long, one every `step`, that the span
-/// `lo..hi` (from the first item's start) overlaps.
+/// For items `size` long, one every `step`, the places that the span `lo..hi` (from the first
+/// item's start) overlaps.
 pub(crate) fn places_overlapped(lo: f32, hi: f32, step: f32, size: f32) -> std::ops::Range<usize> {
     let first = ((lo - size) / step).floor() + 1.0;
     first.max(0.0) as usize..(hi / step).ceil().max(0.0) as usize
 }
 
-/// Draws `path` as one button for each folder in it, the last one selected, with "…" before
-/// them for the first folders when they do not all fit. The empty part after them takes the
-/// id `field` of the path's text field, so a click there or the keyboard's focus turns the bar
-/// into that field. Returns the folder clicked, or `None`.
+/// One button for each folder in `path`, the last one selected, with "…" for the first folders when
+/// they do not all fit. The empty part after them takes the id `field` of the path's text field, so
+/// a click there or the keyboard's focus turns the bar into that field. Returns the folder clicked.
 fn path_buttons(ui: &mut egui::Ui, path: &Path, field: egui::Id) -> Option<PathBuf> {
     let mut folders: Vec<&Path> = (path.ancestors())
         .filter(|p| !p.as_os_str().is_empty())
@@ -2539,9 +2403,9 @@ fn path_buttons(ui: &mut egui::Ui, path: &Path, field: egui::Id) -> Option<PathB
     folders.reverse();
     let name = escaped_file_name;
     let font = egui::TextStyle::Button.resolve(ui.style());
-    // The folders are drawn with half the buttons' padding and no spacing, as the padding
-    // already parts them from the "/". So the folder above the open one fits beside the empty
-    // part at the panel's default width.
+    // Half the buttons' padding and no spacing, as the padding already parts the folders from the
+    // "/". So the folder above the open one fits beside the empty part at the panel's default
+    // width.
     let padding = ui.spacing().button_padding.x / 2.0;
     let width = |text: ShownText| {
         let galley = ui
@@ -2558,8 +2422,8 @@ fn path_buttons(ui: &mut egui::Ui, path: &Path, field: egui::Id) -> Option<PathB
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         ui.spacing_mut().button_padding.x = padding;
-        // The folders get no more than the room, and a name too long for it is cut short. A
-        // row wider than the panel would widen the panel for good.
+        // A name too long for the room is cut short. A row wider than the panel would widen the
+        // panel for good.
         let size = egui::vec2(room.max(0.0), ui.spacing().interact_size.y);
         let layout = egui::Layout::left_to_right(egui::Align::Center);
         ui.allocate_ui_with_layout(size, layout, |ui| {
@@ -2602,18 +2466,16 @@ fn path_buttons(ui: &mut egui::Ui, path: &Path, field: egui::Id) -> Option<PathB
     chosen
 }
 
-/// Returns the width kept free after the folders of the path, for a click that turns it into
-/// the text field. The width is one row's height, and never less than 24 points, the width of
-/// the smallest target that WCAG 2.2 asks for. Its height is the row's own, 18 points with
-/// egui's spacing, so the room is 24 points wide but not 24 high. A narrower room lets more
-/// folders fit beside it.
+/// The width kept free after the folders of the path, for a click that turns it into the text
+/// field: one row's height, and at least 24 points, the smallest target that WCAG 2.2 asks for. A
+/// narrower room lets more folders fit beside it.
 fn room_to_click(ui: &egui::Ui) -> f32 {
     ui.spacing().interact_size.y.max(24.0)
 }
 
-/// Returns the first of the folders of a path, `widths` wide each, to show as a button when
-/// they are to fit in `room`. The folders before it go behind a button `more` wide. The last
-/// folder is always shown, also when it alone does not fit.
+/// The first folder, of those `widths` wide, to show as a button in `room`. The folders before it
+/// go behind a button `more` wide. The last folder is always shown, also when it alone does not
+/// fit.
 fn first_folder_that_fits(widths: &[f32], room: f32, more: f32) -> usize {
     if widths.iter().sum::<f32>() <= room {
         return 0;
@@ -2627,9 +2489,8 @@ fn first_folder_that_fits(widths: &[f32], room: f32, more: f32) -> usize {
     first
 }
 
-/// The status bar's text about an image: "1800 × 1200 · 920.0 kB · 5 / 16", then the page or
-/// frame. The dimensions and the size are left out while they are not known, and the position
-/// comes as `position_text` gives it ("[5/16]").
+/// "1800 × 1200 · 920.0 kB · 5 / 16", then the page or frame. The dimensions and the size are left
+/// out while they are not known.
 fn status_line(
     size: Option<[usize; 2]>,
     bytes: Option<u64>,
@@ -2650,9 +2511,9 @@ fn status_line(
     ShownText::join(&parts, &ShownText::untranslated(" · "))
 }
 
-/// Draws the Stop of `job` with `button` while one reaches it, and that it stops once pressed. The
-/// Stop is named by the job, so that a click or a key begun on another button, or on another job's
-/// Stop, does not reach it when it comes in that one's place.
+/// The Stop of `job`, or that it stops once pressed. The Stop is named by the job, so that a click
+/// or a key begun on another button, or on another job's Stop, does not reach it when it comes in
+/// that one's place.
 pub(crate) fn stop_or_stopping(
     ui: &mut egui::Ui,
     job: &Job,
@@ -2671,8 +2532,7 @@ pub(crate) fn stop_or_stopping(
     }
 }
 
-/// Draws the button that opens the list of the running `jobs` above the status bar. Each has a
-/// Stop of its own there.
+/// The button that opens the list of the running `jobs`, each with a Stop of its own.
 fn jobs_menu(ui: &mut egui::Ui, jobs: &[Arc<Job>]) {
     let text = with_caret(&count(jobs.len(), "job"), theme::icon::CARET_UP);
     egui::Popup::menu(&small_button(ui, text))
@@ -2708,7 +2568,7 @@ fn job_row(ui: &mut egui::Ui, job: &Job) {
     });
 }
 
-/// Returns `text` with `caret`, the icon that says it opens a menu, after it.
+/// `caret` is the icon that says it opens a menu.
 fn with_caret(text: &ShownText, caret: &'static str) -> ShownText {
     ShownText::join(
         [text, &ShownText::untranslated(caret)],
@@ -2716,14 +2576,14 @@ fn with_caret(text: &ShownText, caret: &'static str) -> ShownText {
     )
 }
 
-/// Says which edges of a scrolled view, `[top, bottom]`, have more content beyond them.
+/// `[top, bottom]` have more content beyond them.
 fn edges_with_more(offset: f32, content: f32, view: f32) -> [bool; 2] {
     // Half a pixel of slack, so that rounding at an end does not leave a fade there.
     [offset > 0.5, offset + view < content - 0.5]
 }
 
-/// Fades the content out at the top and bottom edges of a scrolled view where it can scroll
-/// further. It only paints over the view, in the panel's colour, so it takes no clicks.
+/// At the top and bottom edges where the view can scroll further. It only paints over the view, in
+/// the panel's colour, so it takes no clicks.
 fn fade_scrolled_edges<R>(ui: &egui::Ui, scrolled: &egui::scroll_area::ScrollAreaOutput<R>) {
     const FADE: f32 = 20.0;
     let rect = scrolled.inner_rect;
@@ -2765,7 +2625,7 @@ fn fade_scrolled_edges<R>(ui: &egui::Ui, scrolled: &egui::scroll_area::ScrollAre
 mod tests {
     use super::Panel;
 
-    /// Makes a folder of a test's own with `a.png` and `sub/b.png` in it, and returns it.
+    /// A folder of a test's own with `a.png` and `sub/b.png`.
     fn small_tree() -> crate::support::test_support::TempDir {
         let d = crate::support::test_support::temp_dir();
         std::fs::create_dir_all(d.join("sub")).unwrap();
@@ -2775,13 +2635,11 @@ mod tests {
         d
     }
 
-    /// Whether the list holds the tree's two images, read whole.
+    /// The tree's two images, read whole.
     fn lists_both(app: &crate::App) -> bool {
         !app.folder.is_listing() && app.list.files().len() == 2
     }
 
-    /// View → Include Subfolders This Session and `--remote subfolders` list the subfolders'
-    /// images and leave the setting as it is.
     /// Risk: a choice for one run is saved, and every later start lists a whole tree.
     #[test]
     fn the_menu_includes_subfolders_for_this_session_only() {
@@ -2797,8 +2655,6 @@ mod tests {
         assert!(app.folder.subfolders_this_session() && !app.config.include_subfolders);
     }
 
-    /// Include subfolders when Glimt starts, in Preferences, sets the setting and this
-    /// session's state, and a window started with the setting on lists the subfolders.
     /// Risk: the setting changes but the list does not follow it until the next start.
     #[test]
     fn preferences_include_subfolders_now_and_at_each_start() {
@@ -2817,10 +2673,8 @@ mod tests {
         assert!(run_background_until(&mut app, &ctx, lists_both));
     }
 
-    /// The activity line pulses within its bounds, once each pulse, and is not drawn when the
-    /// desktop asks for less motion.
-    /// Risk: the line goes out in the middle of a listing, or pulses for a user who asked for
-    /// less motion.
+    /// Risk: the line goes out in the middle of a listing, or pulses for a user who asked for less
+    /// motion.
     #[test]
     fn the_activity_line_pulses_within_its_bounds() {
         use super::{ACTIVITY_FAINTEST, ACTIVITY_PULSE, activity_line_alpha};
@@ -2841,10 +2695,8 @@ mod tests {
         assert!(faintest < ACTIVITY_FAINTEST + 1e-3);
     }
 
-    /// The activity line shows while a folder is read, and not with its setting off, once the
-    /// folder is read, or before the desktop has said how much motion it wants.
-    /// Risk: the line stays after the listing, shows for a user who turned it off, or pulses
-    /// for a user who asked for less motion while the slow desktop answers.
+    /// Risk: the line stays after the listing, shows for a user who turned it off, or pulses for a
+    /// user who asked for less motion while the slow desktop answers.
     #[test]
     fn the_activity_line_shows_only_while_a_folder_is_read() {
         use crate::support::test_support::{app_on, contract_folder, run_background_until};
@@ -2867,8 +2719,7 @@ mod tests {
         assert_eq!(app.activity_line_strength(0.0), None);
     }
 
-    /// A path that does not fit keeps its last folders and puts the first ones behind "…". The
-    /// folder shown stays, also when it alone is wider than the room.
+    /// The folder shown stays, also when it alone is wider than the room.
     #[test]
     fn a_long_path_keeps_its_last_folders() {
         use super::first_folder_that_fits;
@@ -2882,9 +2733,7 @@ mod tests {
         assert_eq!(first_folder_that_fits(&[], -10.0, 5.0), 0);
     }
 
-    /// The path's text field opens with the folder that is open, also when the buttons were
-    /// shown in its place until then. Before, it opened empty, or with the folder that was open
-    /// the last time it was drawn.
+    /// Risk: it opens empty, or with the folder that was open the last time it was drawn.
     #[test]
     fn the_path_field_opens_with_the_open_folder() {
         let dir = crate::support::test_support::temp_dir();
@@ -2910,9 +2759,7 @@ mod tests {
         assert_eq!(app.folder.path_text(), open);
     }
 
-    /// A folder name wider than the side panel, such as a share's in GVfs, is cut short, so
-    /// the path never asks for more width than the panel has, and the empty part after it can
-    /// still be clicked. Before, the name widened the panel for good.
+    /// Risk: a long name, such as a share's in GVfs, widens the panel for good.
     #[test]
     fn a_long_folder_name_is_cut_to_the_room() {
         let ctx = eframe::egui::Context::default();
@@ -2933,9 +2780,7 @@ mod tests {
         assert!(click_room >= wanted, "{click_room} to click, want {wanted}");
     }
 
-    /// At the side panel's default width, the path shows the folder above the one open as a
-    /// button of its own, beside the empty part to click. Before, every folder above it went
-    /// into "…", as the room kept for the empty part left none for a second button.
+    /// Risk: every folder above the one open goes into "…".
     #[test]
     fn the_parent_folder_has_a_button_at_the_default_width() {
         for (path, parent) in [
@@ -2980,7 +2825,7 @@ mod tests {
         }
     }
 
-    /// The "…" before a path cut short says which folders it holds, to a screen reader too.
+    /// To a screen reader too.
     #[test]
     fn the_first_folders_of_a_path_say_what_they_are() {
         let ctx = eframe::egui::Context::default();
@@ -3001,7 +2846,6 @@ mod tests {
         assert!(labels.contains(&"Folders before summer"), "{labels:?}");
     }
 
-    /// A scrolled view fades only the edges with more beyond them: none at its ends.
     #[test]
     fn only_edges_with_more_content_fade() {
         use super::edges_with_more;
@@ -3011,8 +2855,7 @@ mod tests {
         assert_eq!(edges_with_more(0.0, 200.0, 300.0), [false, false]);
     }
 
-    /// The file list slides in and out, as full screen and Hide File List hide it, and draws
-    /// nothing once it is out. Before, it popped in and out in one frame.
+    /// It draws nothing once it is out.
     #[test]
     fn the_side_panel_slides_and_then_rests() {
         let dir = crate::support::test_support::temp_dir();
@@ -3037,8 +2880,6 @@ mod tests {
         });
     }
 
-    /// The status bar is compact: "1800 × 1200 · 920.0 kB · 5 / 16", the page after it, and
-    /// only what is known.
     #[test]
     fn the_status_line_is_compact() {
         use super::status_line;
@@ -3061,11 +2902,8 @@ mod tests {
         );
     }
 
-    /// A selected row or cell is a soft tint of the selection colour, outlined in the full
-    /// colour (or the text's, where that is too faint), rather than a block of the full
-    /// colour. In every built-in theme, with a dark and
-    /// a light desktop, its text keeps a contrast of 4.5 to the tint (WCAG AA) and its outline
-    /// one of 3 to the panel, so that the selection stays plain to see.
+    /// In every built-in theme, with a dark and a light desktop, the text keeps a contrast of 4.5
+    /// to the tint (WCAG AA) and the outline one of 3 to the panel.
     #[test]
     fn a_selected_row_is_a_soft_tint_with_a_strong_outline() {
         use crate::ui::theme::{BUILT_IN, apply, built_in_theme};
@@ -3109,9 +2947,7 @@ mod tests {
         }
     }
 
-    /// Another window's sort folder, written to the file meanwhile, shows in this window's sort
-    /// manager once this window's own change is written, as it did when the window's thread
-    /// wrote the file and took the folders it wrote.
+    /// Written to the file meanwhile.
     #[test]
     fn another_windows_sort_folders_show_after_a_change() {
         use crate::files::config::{sort_folders_changed, sort_folders_from, sort_folders_text};
@@ -3143,9 +2979,8 @@ mod tests {
         );
     }
 
-    /// A scroll to the shown image is made by every list of the frame after it was asked, the
-    /// side panel and the grid both, and then it is done. One asked while a frame draws is made
-    /// in that frame and in the next, so the lists drawn before it get it too.
+    /// The side panel and the grid both. One asked while a frame draws is made in that frame and in
+    /// the next.
     #[test]
     fn a_scroll_reaches_every_list_of_one_frame() {
         let mut panel = Panel::default();
@@ -3162,8 +2997,7 @@ mod tests {
         assert!(panel.scrolls_to_shown_image());
         panel.start_frame(true);
         assert!(!panel.scrolls_to_shown_image());
-        // Frames without a list (the list hidden, full screen) keep the scroll for the first
-        // frame that draws one again.
+        // Frames without a list keep the scroll for the first frame that draws one again.
         panel.scroll_to_shown();
         panel.start_frame(false);
         panel.start_frame(false);
@@ -3177,8 +3011,8 @@ mod tests {
         assert!(!panel.scrolls_to_shown_image());
     }
 
-    /// G shows the grid in the image area and Enter an image from it. Esc goes back to the
-    /// grid, G from there too, and a second G hides the grid. Esc without the grid keeps it off.
+    /// G shows the grid and Enter an image from it. Esc goes back to the grid, G from there too,
+    /// and a second G hides the grid.
     #[test]
     fn the_image_area_grid_opens_and_goes_back() {
         let dir = crate::support::test_support::temp_dir();
@@ -3199,9 +3033,7 @@ mod tests {
         assert!(!app.panel.is_area_grid_on());
     }
 
-    /// With the grid in the image area (G) the status bar tells about the image shown now, and
-    /// not about the panes of the last frame that drew the image area. It told about the image
-    /// shown before G while the arrows moved on in the grid.
+    /// Risk: it tells about the image shown before G while the arrows move on in the grid.
     #[test]
     fn the_status_bar_tells_about_the_shown_image_under_the_grid() {
         let dir = crate::support::test_support::temp_dir();
@@ -3237,9 +3069,7 @@ mod tests {
         );
     }
 
-    /// A file taken out of the list after the image area was drawn moves the shown image to
-    /// another place, and the status bar tells about it there. Before, it told about the file
-    /// now at the pane's old place.
+    /// Risk: it tells about the file now at the pane's old place.
     #[test]
     fn the_status_bar_tells_about_the_shown_image_after_a_file_left_the_list() {
         let dir = crate::support::test_support::temp_dir();
@@ -3273,10 +3103,8 @@ mod tests {
         );
     }
 
-    /// A type unticked in the status bar's Types menu that empties the list leaves the files out
-    /// once the bar is drawn, and the next frame draws the bar from the empty list. Before, the
-    /// files went out in the middle of the bar, which went on with the count and the pane of the
-    /// list before, and the window crashed on a place past the end of the list.
+    /// Risk: the files go out in the middle of the bar, and the window crashes on a place past the
+    /// end of the list.
     #[test]
     fn unticking_every_shown_type_leaves_the_files_out_once_the_bar_is_drawn() {
         use crate::support::test_support::{click_at, middle_of, texts_drawn};
@@ -3308,8 +3136,6 @@ mod tests {
         assert_eq!(left, 0, "the images were not left out");
     }
 
-    /// With two jobs the status bar has no Stop but a list of them, in which each has its own. The
-    /// list stays open until one job is left, whose Stop is then in the bar.
     /// Risk: a Stop meant for one job also ends the other (#427).
     #[test]
     fn a_stop_in_the_list_of_jobs_reaches_only_its_job() {
@@ -3368,8 +3194,7 @@ mod tests {
         assert!(copying.0.was_stopped());
     }
 
-    /// Without file names a cell of the grid is as wide, and shorter by the name's line, so more
-    /// rows fit. The toggle turns them off and on again.
+    /// As wide, and shorter by the name's line, so more rows fit.
     #[test]
     fn a_cell_without_its_name_is_shorter() {
         let dir = crate::support::test_support::temp_dir();
@@ -3384,8 +3209,7 @@ mod tests {
         assert_eq!(app.cell(), named);
     }
 
-    /// A slideshow started from the grid in the image area shows the images, and Esc, which
-    /// stops it, goes back to the grid.
+    /// Esc, which stops it, goes back to the grid.
     #[test]
     fn a_slideshow_from_the_grid_shows_the_images() {
         let dir = crate::support::test_support::temp_dir();
@@ -3398,8 +3222,8 @@ mod tests {
         assert!(app.panel.is_area_grid_shown() && !app.slideshow.is_running());
     }
 
-    /// With cells 100 high every 110, a band from 50 to 230 touches rows 0, 1 and 2. One in the
-    /// gap from 101 to 109 touches none, and one above the grid none.
+    /// With cells 100 high every 110, a band from 50 to 230 touches rows 0, 1 and 2. One in the gap
+    /// from 101 to 109 touches none, and one above the grid none.
     #[test]
     fn finds_the_cells_a_rectangle_touches() {
         use super::places_overlapped;
@@ -3408,8 +3232,8 @@ mod tests {
         assert_eq!(places_overlapped(-80.0, -10.0, 110.0, 100.0), 0..0);
     }
 
-    /// Thumbnails are kept by rows of the list as shown. With search matches spread over a
-    /// large folder, that is a few hundred names, not the whole folder.
+    /// With search matches spread over a large folder, that is a few hundred names, not the whole
+    /// folder.
     #[test]
     fn keeps_thumbnails_near_the_rows() {
         use std::ffi::OsString;
@@ -3427,8 +3251,7 @@ mod tests {
         );
     }
 
-    /// A thumbnail forgotten while a worker makes it is dropped when it comes, because it
-    /// shows the old contents, also when the answer to the new request comes first.
+    /// Also when the answer to the new request comes first.
     #[test]
     fn a_thumbnail_forgotten_while_made_is_stale() {
         let ctx = eframe::egui::Context::default();
@@ -3455,9 +3278,8 @@ mod tests {
         assert!(thumbs.answered(name, thumbs.last_request_number).is_some());
     }
 
-    /// A thumbnail made of the file that a name held is not shown once another file has taken
-    /// the name, and the new file's is asked for, once. Another window's Rename Many that swapped
-    /// two names left each name with the other photo's thumbnail.
+    /// Risk: after another window's Rename Many swapped two names, each name has the other photo's
+    /// thumbnail.
     #[test]
     fn a_thumbnail_of_a_file_whose_name_another_took_is_made_again() {
         let ctx = eframe::egui::Context::default();
@@ -3482,9 +3304,7 @@ mod tests {
         assert_eq!(thumbs.last_request_number, asked, "asked for twice");
     }
 
-    /// A file's size and date are looked at in the background, for its row and the status bar,
-    /// and come with the next frames. Before, each row on screen and each image shown waited
-    /// for a stat in the window's thread, which a share that stopped answering held for ever.
+    /// Risk: a share that stopped answering holds the window's thread for ever.
     #[test]
     fn sizes_and_dates_come_from_the_background() {
         use crate::support::test_support::{app_on, run_background_until};
@@ -3498,10 +3318,7 @@ mod tests {
         assert_eq!(app.file_details(0).map(|d| d.0), Some(size));
     }
 
-    /// The thread that looks at sizes and dates answers the newest question first, and drops
-    /// those older than the newest `QUESTIONS_WAITING`, which are about rows scrolled
-    /// past. Before, it answered every question in order, so on a slow share the rows on
-    /// screen waited behind every row scrolled past.
+    /// Risk: on a slow share the rows on screen wait behind every row scrolled past.
     #[test]
     fn sizes_and_dates_answer_the_newest_first() {
         use super::{QUESTIONS_WAITING, answer_newest_first, size_and_date};
@@ -3527,9 +3344,7 @@ mod tests {
         assert!(answers[100..].iter().all(|a| a.2.is_some()));
     }
 
-    /// A file whose look fails is answered as unknown, so its row stays blank and is asked again.
-    /// Before, it was answered as 0 bytes of 1970, which the row and the status bar kept showing
-    /// until the folder was read again.
+    /// Risk: the row and the status bar show 0 bytes of 1970 until the folder is read again.
     #[test]
     fn a_failed_look_is_no_size_and_no_date() {
         use super::{answer_newest_first, size_and_date};
@@ -3548,26 +3363,16 @@ mod tests {
         assert_eq!(answers[0].2, None);
     }
 
-    /// A random slideshow asks between two slides only for the frames of its timer and of the
-    /// decodes that come in, in every layout: one pane, two and four panes together or one at
-    /// a time, and Compare. Only a few of its frames ask for the next one at once. The frames
-    /// run on a clock of the test's own, which goes on by the time each frame asks to wait, so
-    /// the test needs no real seconds. The slides are counted only once the window is settled:
-    /// the thumbnails, the sizes and the decodes that the folder started are in, as nothing
-    /// waits for them and their answers would otherwise fall into a slide by timing. A thread
-    /// that wakes the window, as a slide's decode does when it is done, makes egui ask for that
-    /// frame and the next one at once, and the frame that takes its answer may ask for one
-    /// more. Those frames are left out of the count, because under load the answers come in
-    /// one at a time over many frames, and they once added up to 13. The wakes in a slide are
-    /// then bounded by that slide's decodes and preloads, at most four panes and their
-    /// neighbours: at most 4 were measured, and the limit is 8. All the frames asked for at
-    /// once, those after a wake among them, are at most the 12 of the slide's own and three
-    /// for each wake, so their limit is 12 + 3 × 8 = 36, and at most 8 were measured. So a
-    /// repaint loop that a thread drives is caught, and so is the spring below, about 48
-    /// frames, however the wakes fall. Before, the file list scrolled to an image in its last
-    /// rows past the end of its content, and egui sprang it back over about a second of
-    /// frames, each one asked for at once. Without a vertical sync the window then drew as
-    /// fast as it could, 576 ticks in 3 s in the release tests.
+    /// Between two slides a random slideshow asks only for the frames of its timer and of the
+    /// decodes that come in, in every layout. Risk: a repaint loop, such as egui's spring when a
+    /// list scrolls past its end, draws the window as fast as it can.
+    /// The frames run on a clock of the test's own, and the slides are counted once the window is
+    /// settled. A thread that wakes the window, as a slide's decode does, makes egui ask for that
+    /// frame and the next one at once, and the frame that takes its answer may ask for one more.
+    /// Those frames are counted apart, because under load the answers come in over many frames. A
+    /// slide has at most 8 wakes (4 were measured) and 12 frames of its own, so all the frames
+    /// asked for at once are at most 12 + 3 × 8 = 36 (8 were measured), where the spring takes
+    /// about 48.
     #[test]
     fn a_slideshow_asks_only_for_the_frames_it_needs() {
         use eframe::egui;
@@ -3604,16 +3409,15 @@ mod tests {
             app.config.slideshow_delay = 1;
             app.config.slideshow_fade = 0;
             app.is_comparing = comparing;
-            // The picks are the same in every run. In 2x2 one pane at a time the first pane
-            // changes only every fourth slide, so with a new seed in each run the last image
-            // missed it for all 300 slides now and then (#330), as with seed 88769. With this
-            // seed it comes there twice within 33 slides in every layout.
+            // The picks are the same in every run. In 2x2 one pane at a time the first pane changes
+            // only every fourth slide, so with a new seed in each run the last image missed it for
+            // all 300 slides now and then (#330). With this seed it comes there twice within 33
+            // slides in every layout.
             app.slideshow.seed_random_order(7);
-            // The work that the folder started and nobody waits for, the thumbnails and the
-            // sizes, is in before the slides are counted, so that none of its answers can wake
-            // the window in a counted slide. So are the decodes of the images shown, and the
-            // threads that every window starts for the desktop's look and the theme files
-            // (#309).
+            // The work that nobody waits for, the thumbnails and the sizes, is in before the slides
+            // are counted, so that none of its answers can wake the window in a counted slide. So
+            // are the decodes of the images shown, and the threads that every window starts for the
+            // desktop's look and the theme files (#309).
             let is_settled = |app: &crate::App| {
                 app.desktop_settings.is_answered()
                     && app.list.decodes_pending().is_empty()
@@ -3636,8 +3440,7 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(10));
                 clock += frame_time.as_secs_f64();
             }
-            // A thread that asks for a frame, as a decode or a thumbnail does when it is done,
-            // wakes the window. The frame's own requests come from this thread and are no wake.
+            // The frame's own requests come from this thread and are no wake.
             let wakes = Arc::new(AtomicUsize::new(0));
             let counted = Arc::clone(&wakes);
             let this_thread = std::thread::current().id();
@@ -3655,7 +3458,7 @@ mod tests {
             let mut before = on_screen(&app);
             let (mut slides, mut at_once, mut most, mut last_shown) = (0, 0, 0, 0);
             let (mut frame, mut last_woken_frame, mut wakes_seen) = (0, None, 0);
-            // The frames at once, those after a wake among them, and the wakes, in a slide.
+            // In a slide.
             let (mut at_once_with_wakes, mut most_with_wakes) = (0, 0);
             let (mut wakes_before_slide, mut most_wakes) = (0, 0);
             while last_shown < 2 && slides < 300 {
@@ -3665,7 +3468,7 @@ mod tests {
                     ..Default::default()
                 };
                 let out = ctx.run_ui(input, |ui| app.frame_ui(ui));
-                // A thread woke the window while the test waited for this frame, or during it.
+                // While the test waited for this frame, or during it.
                 if wakes.load(Ordering::Relaxed) != wakes_seen {
                     (last_woken_frame, wakes_seen) = (Some(frame), wakes.load(Ordering::Relaxed));
                 }
@@ -3690,9 +3493,8 @@ mod tests {
                 if now != before {
                     slides += 1;
                     let wakes_now = wakes.load(Ordering::Relaxed);
-                    // The first two slides are left out, because in them the file list scrolls
-                    // to the first image shown, over about ten frames, each one asked for at
-                    // once.
+                    // In the first two slides the file list scrolls to the first image shown, over
+                    // about ten frames, each one asked for at once.
                     if slides > 2 {
                         most = most.max(at_once);
                         most_with_wakes = most_with_wakes.max(at_once_with_wakes);
@@ -3710,16 +3512,14 @@ mod tests {
                 most <= 12,
                 "{most} frames asked for at once in a slide: {case}"
             );
-            // The threads answer only the slide's own decodes and preloads, as the folder's
-            // other work was in before the count, so a thread that wakes the window every frame
-            // fails here.
+            // The threads answer only the slide's own decodes and preloads, so a thread that wakes
+            // the window every frame fails here.
             let most_wakes_allowed = 8;
             assert!(
                 most_wakes <= most_wakes_allowed,
                 "{most_wakes} wakes from other threads in a slide: {case}"
             );
-            // Each wake leaves out at most three frames, so this follows from the two limits
-            // above.
+            // Each wake leaves out at most three frames, so this follows from the two limits above.
             assert!(
                 most_with_wakes <= 12 + 3 * most_wakes_allowed,
                 "{most_with_wakes} frames asked for at once in a slide, those after a wake \
