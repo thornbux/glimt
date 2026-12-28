@@ -189,6 +189,8 @@ pub(crate) struct Search {
     /// The files whose keywords or comment changed after they were indexed. The next search in the
     /// index reads only these files again.
     exif_to_read_again: HashSet<OsString>,
+    /// Since F5 (`read_whole_index_again`).
+    is_index_old: bool,
     /// The thread stops once this no longer waits for it (`Receiving::is_waited_for`).
     exif_index_rx: Receiving<(HashMap<OsString, IndexEntry>, Working)>,
 }
@@ -218,10 +220,19 @@ impl Search {
         self.exif_to_read_again.extend(names);
     }
 
-    /// F5: another program may have changed any file's keywords, comment or date. The index there
-    /// answers until they are read.
+    /// F5: another program may have changed any file's keywords, comment or date. The next search
+    /// for them reads them all again (`take_old_index`), also after a first reading that runs now.
     pub(crate) fn read_whole_index_again(&mut self) {
-        if let ExifIndex::Read(index) = &self.exif_index {
+        self.is_index_old = self.exif_index.texts().is_some() || self.exif_index_rx.is_some();
+    }
+
+    /// Before a search of the text or the dates in the index, which answers until the files are
+    /// read again. Not for one of the stars, which have a cheaper way (`files_holding_stars`).
+    fn take_old_index(&mut self) {
+        if let ExifIndex::Read(index) = &self.exif_index
+            && self.exif_index_rx.is_none()
+            && std::mem::take(&mut self.is_index_old)
+        {
             self.exif_to_read_again.extend(index.keys().cloned());
         }
     }
@@ -260,6 +271,7 @@ impl Search {
     /// Drops the index and stops its reading, because another folder opens.
     pub(crate) fn forget_exif_index(&mut self) {
         self.exif_index = ExifIndex::NotRead;
+        self.is_index_old = false;
         self.exif_to_read_again.clear();
         self.exif_index_rx = Receiving::none();
         #[cfg(feature = "marks")]
@@ -633,6 +645,7 @@ impl crate::App {
         // The index is lowercase, and a regular expression ignores case.
         let words = words.to_lowercase();
         let words: Vec<&str> = words.split_whitespace().collect();
+        self.search.take_old_index();
         self.index_matches(ctx, |entry| match &re {
             Some(re) => re.is_match(entry.text.as_bytes()),
             None => words.iter().all(|w| entry.text.contains(w)),
@@ -648,6 +661,7 @@ impl crate::App {
             ));
             return None;
         };
+        self.search.take_old_index();
         self.index_matches(ctx, |entry| entry.day.is_some_and(|d| range.contains(&d)))
     }
 
@@ -721,11 +735,11 @@ impl crate::App {
     }
 
     /// The stars that `term` asks for, when the files' own stars must be read to answer it, which
-    /// none are for 0 stars.
+    /// none are for 0 stars. A number no photo can have is told (`is_unreadable_mark`).
     fn stars_read_for(&self, term: &str) -> Option<u8> {
         let reads = cfg!(feature = "marks") && self.config.read_xmp_stars;
         let n = term.strip_prefix("stars:").filter(|_| reads)?;
-        n.trim().parse().ok().filter(|&n| n > 0)
+        n.trim().parse().ok().filter(|n| (1..=5).contains(n))
     }
 
     /// Files that hold `n` stars or more themselves. After the folder was listed again, the stars
@@ -827,9 +841,14 @@ impl crate::App {
         true
     }
 
+    /// Every one, in a build without marks.
     #[cfg(not(feature = "marks"))]
-    fn is_unreadable_mark(&mut self, _: &str) -> bool {
-        false
+    fn is_unreadable_mark(&mut self, term: &str) -> bool {
+        let is_one = term.starts_with("mark:") || term.starts_with("stars:");
+        if is_one {
+            self.search.error = Some(tr("This Glimt was built without marks and stars"));
+        }
+        is_one
     }
 
     /// "mark:2" finds the files with mark 2, "stars:3" those with three stars or more, and
@@ -1485,6 +1504,7 @@ mod tests {
             "date:junk",
             "exif:re:[",
         ];
+        app.config.read_xmp_stars = true;
         for bad in bad {
             for query in [bad.to_owned(), format!("-{bad}"), format!("a | -{bad}")] {
                 app.search.set_query(&query);
@@ -1493,11 +1513,27 @@ mod tests {
                 assert!(app.search.error.is_some(), "{query}");
             }
         }
+        app.config.read_xmp_stars = false;
         for (query, found) in [("stars:0", &[0][..]), ("-stars:0", &[]), ("-stars:5", &[0])] {
             app.search.set_query(query);
             app.update_search(&ctx);
             assert_eq!(app.list.matches(), Some(found), "{query}");
             assert!(app.search.error.is_none(), "{query}");
+        }
+    }
+
+    /// As `a_term_that_cannot_be_read_finds_nothing_and_is_told`.
+    #[cfg(not(feature = "marks"))]
+    #[test]
+    fn a_build_without_marks_refuses_their_terms() {
+        let dir = temp_dir();
+        fs::write(dir.join("a.png"), b"").unwrap();
+        let (mut app, ctx) = app_on(&dir);
+        for query in ["stars:3", "-stars:3", "-mark:2"] {
+            app.search.set_query(query);
+            app.update_search(&ctx);
+            assert_eq!(app.list.matches(), Some(&[][..]), "{query}");
+            assert!(app.search.error.is_some(), "{query}");
         }
     }
 

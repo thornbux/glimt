@@ -4304,6 +4304,11 @@ msgstr "Non è un contrassegno: scrivere da mark:1 a mark:6"
 
 #: src/model/search.rs
 #, fuzzy
+msgid "This Glimt was built without marks and stars"
+msgstr "Questo Glimt è stato compilato senza contrassegni e stelle"
+
+#: src/model/search.rs
+#, fuzzy
 msgid "Not a number of stars: write stars:0 to stars:5, which finds that many or more"
 msgstr "Non è un numero di stelle: scrivere da stars:0 a stars:5, che trova quel numero o più"
 

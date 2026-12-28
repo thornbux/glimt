@@ -3458,6 +3458,10 @@ msgid "Not a mark: write mark:1 to mark:6"
 msgstr "Ikke et merke: skriv mark:1 til mark:6"
 
 #: src/model/search.rs
+msgid "This Glimt was built without marks and stars"
+msgstr "Denne Glimt er bygget uten merker og stjerner"
+
+#: src/model/search.rs
 msgid "Not a number of stars: write stars:0 to stars:5, which finds that many or more"
 msgstr "Ikke et antall stjerner: skriv stars:0 til stars:5, som finner så mange eller flere"
 

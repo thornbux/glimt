@@ -4304,6 +4304,11 @@ msgstr "Ekki merki: skrifaðu mark:1 til mark:6"
 
 #: src/model/search.rs
 #, fuzzy
+msgid "This Glimt was built without marks and stars"
+msgstr "Þetta Glimt var smíðað án merkja og stjarna"
+
+#: src/model/search.rs
+#, fuzzy
 msgid "Not a number of stars: write stars:0 to stars:5, which finds that many or more"
 msgstr "Ekki fjöldi stjarna: skrifaðu stars:0 til stars:5, sem finnur svo margar eða fleiri"
 
