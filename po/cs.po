@@ -1988,6 +1988,14 @@ msgstr "Pozadí za obrázkem"
 msgid "Checkerboard behind transparent images"
 msgstr "Šachovnice za průhlednými obrázky"
 
+#, fuzzy
+msgid "Blurred copy of the image behind it"
+msgstr "Rozmazaná kopie obrázku za ním"
+
+#, fuzzy
+msgid "In place of the background colour, for one opaque image at a time."
+msgstr "Místo barvy pozadí, vždy pro jeden neprůhledný obrázek."
+
 #: src/ui/preferences.rs
 #, fuzzy
 msgid "Black"

@@ -5,6 +5,12 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- "Blurred copy of the image behind it" in Preferences → Look (off by default): a blurred, dark copy
+  of the image fills the window around it, in place of the background colour. A transparent image,
+  several images at once and the projector keep the colour.
+
 ### Fixed
 
 - After a click on Next or Previous that reached the end of the list, the other buttons over the

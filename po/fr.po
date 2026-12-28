@@ -2891,6 +2891,14 @@ msgstr "Garder une liste des dossiers récents (Fichier → Ouverts récemment)"
 msgid "Checkerboard behind transparent images"
 msgstr "Damier derrière les images transparentes"
 
+#, fuzzy
+msgid "Blurred copy of the image behind it"
+msgstr "Copie floue de l'image derrière elle"
+
+#, fuzzy
+msgid "In place of the background colour, for one opaque image at a time."
+msgstr "À la place de la couleur d'arrière-plan, pour une seule image opaque à la fois."
+
 #: src/ui/actions.rs
 #, fuzzy
 msgid "Crop…"

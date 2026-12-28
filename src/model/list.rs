@@ -26,6 +26,8 @@ pub(crate) struct LoadedImage {
     pub(crate) frames: Vec<(egui::TextureHandle, u32)>,
     /// Of the decoded image (the first frame of an animation).
     pub(crate) histogram: Box<HistogramCounts>,
+    /// The small, blurred copy that can be drawn behind it (`small_blurred`).
+    pub(crate) blurred: egui::TextureHandle,
     /// Pages of a multi-page TIFF; 1 for other files.
     pub(crate) pages: usize,
     /// The box it was decoded into (`decode_box`): decoded again only for a larger one.

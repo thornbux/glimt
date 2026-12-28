@@ -1601,6 +1601,12 @@ msgstr ""
 msgid "Checkerboard behind transparent images"
 msgstr ""
 
+msgid "Blurred copy of the image behind it"
+msgstr ""
+
+msgid "In place of the background colour, for one opaque image at a time."
+msgstr ""
+
 #: src/ui/preferences.rs
 msgid "Black"
 msgstr ""

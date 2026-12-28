@@ -2891,6 +2891,14 @@ msgstr "Halda lista yfir nýlegar möppur (Skrá → Opna nýlegt)"
 msgid "Checkerboard behind transparent images"
 msgstr "Taflborð á bak við gegnsæjar myndir"
 
+#, fuzzy
+msgid "Blurred copy of the image behind it"
+msgstr "Óskýrt afrit af myndinni á bak við hana"
+
+#, fuzzy
+msgid "In place of the background colour, for one opaque image at a time."
+msgstr "Í stað bakgrunnslitarins, fyrir eina ógegnsæja mynd í einu."
+
 #: src/ui/actions.rs
 #, fuzzy
 msgid "Crop…"

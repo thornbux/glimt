@@ -1988,6 +1988,14 @@ msgstr "Fundo atrás da imagem"
 msgid "Checkerboard behind transparent images"
 msgstr "Quadriculado atrás de imagens transparentes"
 
+#, fuzzy
+msgid "Blurred copy of the image behind it"
+msgstr "Cópia desfocada da imagem atrás dela"
+
+#, fuzzy
+msgid "In place of the background colour, for one opaque image at a time."
+msgstr "Em vez da cor de fundo, para uma imagem opaca de cada vez."
+
 #: src/ui/preferences.rs
 #, fuzzy
 msgid "Black"

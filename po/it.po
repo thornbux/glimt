@@ -2891,6 +2891,14 @@ msgstr "Tieni un elenco delle cartelle recenti (File → Apri recenti)"
 msgid "Checkerboard behind transparent images"
 msgstr "Scacchiera dietro le immagini trasparenti"
 
+#, fuzzy
+msgid "Blurred copy of the image behind it"
+msgstr "Copia sfocata dell'immagine dietro di essa"
+
+#, fuzzy
+msgid "In place of the background colour, for one opaque image at a time."
+msgstr "Al posto del colore di sfondo, per una sola immagine opaca alla volta."
+
 #: src/ui/actions.rs
 #, fuzzy
 msgid "Crop…"

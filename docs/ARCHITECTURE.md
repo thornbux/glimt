@@ -31,6 +31,7 @@ holds only its `mod` lines, and a new module goes into the folder of what it doe
 | `src/viewer.rs` | **The viewer/ folder:** the image area and what is done to the image shown |
 | `src/viewer/slideshow.rs` | The slideshow |
 | `src/viewer/view.rs` | The image area: decoding, zoom, panes (`LAYOUTS`), Compare, painting, the notice (`Notice`) |
+| `src/viewer/blurred_background.rs` | The blurred copy of the image behind it (`Backdrops`) |
 | `src/viewer/crop.rs` | Edit → Crop |
 | `src/viewer/image_buttons.rs` | The buttons over the image: previous, next and zoom |
 | `src/viewer/large_image.rs` | A JPEG too large for one texture or decode: the part on screen, decoded by djpeg at the zoom shown |

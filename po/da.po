@@ -2891,6 +2891,14 @@ msgstr "Hold en liste over seneste mapper (Fil → Åbn seneste)"
 msgid "Checkerboard behind transparent images"
 msgstr "Skakbræt bag gennemsigtige billeder"
 
+#, fuzzy
+msgid "Blurred copy of the image behind it"
+msgstr "Sløret kopi af billedet bag det"
+
+#, fuzzy
+msgid "In place of the background colour, for one opaque image at a time."
+msgstr "I stedet for baggrundsfarven, for ét ugennemsigtigt billede ad gangen."
+
 #: src/ui/actions.rs
 #, fuzzy
 msgid "Crop…"

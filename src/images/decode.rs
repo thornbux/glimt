@@ -137,8 +137,15 @@ pub struct Decoded {
     pub read: Option<crate::files::file_io::FileFingerprint>,
 }
 
-/// The frames, the original size after EXIF rotation, the histogram and the number of pages.
-pub type DecodedImage = (Frames, [usize; 2], Box<HistogramCounts>, usize);
+/// The frames, the original size after EXIF rotation, the histogram and the number of pages, and
+/// the small, blurred copy that can be drawn behind it.
+pub type DecodedImage = (
+    Frames,
+    [usize; 2],
+    Box<HistogramCounts>,
+    usize,
+    egui::ColorImage,
+);
 
 /// Pixel counts per level of red, green, blue, brightness and alpha.
 pub type HistogramCounts = [[u32; 256]; 5];

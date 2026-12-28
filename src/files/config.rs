@@ -503,6 +503,8 @@ config! {
     background: Rgb = Rgb([0, 0, 0]),
     /// A checkerboard behind transparent images, where the background shows otherwise.
     checkerboard: bool = false,
+    /// A blurred, dark copy of the image behind it, in place of the background colour.
+    blurred_background: bool = false,
     /// Window → Projector shows a ring on the projector where the pointer is over the image.
     projector_pointer: bool = true,
     /// Previous and Next at the sides of the image, and the zoom in full screen, while the

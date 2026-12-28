@@ -1988,6 +1988,14 @@ msgstr "Bakgrunn bak biletet"
 msgid "Checkerboard behind transparent images"
 msgstr "Sjakkbrett bak gjennomsiktige bilete"
 
+#, fuzzy
+msgid "Blurred copy of the image behind it"
+msgstr "Uskarp utgåve av biletet bak det"
+
+#, fuzzy
+msgid "In place of the background colour, for one opaque image at a time."
+msgstr "I staden for bakgrunnsfargen, for eitt ugjennomsiktig bilete om gongen."
+
 #: src/ui/preferences.rs
 #, fuzzy
 msgid "Black"

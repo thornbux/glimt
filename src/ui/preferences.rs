@@ -25,9 +25,11 @@ const LOOK: &[&str] = &[
     "Look",
     "Background behind the image",
     "Black",
+    "Blurred copy of the image behind it",
     "Checkerboard behind transparent images",
     "Get More Themes…",
     "High Contrast when the desktop asks for high contrast",
+    "In place of the background colour, for one opaque image at a time.",
     "Language",
     "Large",
     "Larger still when the desktop's text is (GNOME's Large Text)",
@@ -528,6 +530,15 @@ impl crate::App {
             &mut self.config.checkerboard,
             tr("Checkerboard behind transparent images"),
         )
+        .changed();
+        changed |= checkbox(
+            ui,
+            &mut self.config.blurred_background,
+            tr("Blurred copy of the image behind it"),
+        )
+        .tip(tr(
+            "In place of the background colour, for one opaque image at a time.",
+        ))
         .changed();
         changed
     }

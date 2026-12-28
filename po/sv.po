@@ -2891,6 +2891,14 @@ msgstr "Behåll en lista över senaste mappar (Arkiv → Öppna senaste)"
 msgid "Checkerboard behind transparent images"
 msgstr "Schackrutor bakom genomskinliga bilder"
 
+#, fuzzy
+msgid "Blurred copy of the image behind it"
+msgstr "Suddig kopia av bilden bakom den"
+
+#, fuzzy
+msgid "In place of the background colour, for one opaque image at a time."
+msgstr "I stället för bakgrundsfärgen, för en ogenomskinlig bild i taget."
+
 #: src/ui/actions.rs
 #, fuzzy
 msgid "Crop…"

@@ -2904,6 +2904,14 @@ msgstr "Prowadź listę ostatnich folderów (Plik → Otwórz ostatnie)"
 msgid "Checkerboard behind transparent images"
 msgstr "Szachownica za przezroczystymi obrazami"
 
+#, fuzzy
+msgid "Blurred copy of the image behind it"
+msgstr "Rozmyta kopia obrazu za nim"
+
+#, fuzzy
+msgid "In place of the background colour, for one opaque image at a time."
+msgstr "Zamiast koloru tła, dla jednego nieprzezroczystego obrazu naraz."
+
 #: src/ui/actions.rs
 #, fuzzy
 msgid "Crop…"

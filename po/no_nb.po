@@ -1591,6 +1591,12 @@ msgstr "Bakgrunn bak bildet"
 msgid "Checkerboard behind transparent images"
 msgstr "Sjakkbrett bak gjennomsiktige bilder"
 
+msgid "Blurred copy of the image behind it"
+msgstr "Uskarp utgave av bildet bak det"
+
+msgid "In place of the background colour, for one opaque image at a time."
+msgstr "I stedet for bakgrunnsfargen, for ett ugjennomsiktig bilde om gangen."
+
 #: src/ui/preferences.rs
 msgid "Black"
 msgstr "Svart"

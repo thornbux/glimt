@@ -15,6 +15,7 @@ use crate::support::threads::{STUCK_AFTER, lock_even_if_poisoned};
 use crate::ui::actions::{Action, KIOSK_ACTIONS};
 use crate::ui::menus::{DrawShown, PaintShown, ShownLayout, ShownTip};
 use crate::ui::menus::{checkbox, menu_item, scroll_menu, with_icon};
+use crate::viewer::blurred_background::small_blurred;
 use crate::viewer::crop::Crop;
 use crate::viewer::large_image::{ZoomedPart, eighths_for, is_too_large_for_one_texture};
 use crate::viewer::large_image::{part_rect, visible_part};
@@ -156,6 +157,8 @@ pub(crate) struct Decoding {
     /// The file whose part djpeg could not decode, and why. It is decoded whole at a fraction
     /// of its size instead, and the user is told why.
     part_failed: Option<(PathBuf, ShownText)>,
+    /// The blurred copies drawn behind the image (Preferences).
+    backdrops: crate::viewer::blurred_background::Backdrops,
 }
 
 impl Decoding {
@@ -193,6 +196,7 @@ impl Decoding {
             profile_changes: Default::default(),
             zoomed_part: None,
             part_failed: None,
+            backdrops: Default::default(),
         }
     }
 
@@ -248,6 +252,11 @@ impl Decoding {
     pub(crate) fn forget_zoomed_part(&mut self) {
         self.zoomed_part = None;
         self.part_failed = None;
+    }
+
+    /// The blurred copies drawn behind the image.
+    pub(super) fn backdrops(&mut self) -> &mut crate::viewer::blurred_background::Backdrops {
+        &mut self.backdrops
     }
 
     /// The change of image shows at once, with no fade.
@@ -1046,7 +1055,7 @@ impl crate::App {
                 self.note_if_written_since_sorted(idx, &d.path, read);
             }
             match d.result {
-                Some(Ok((frames, orig, hist, pages))) if wanted => {
+                Some(Ok((frames, orig, hist, pages, blurred))) if wanted => {
                     // A screen-size version must not replace a full-resolution one already loaded.
                     if !full
                         && self
@@ -1057,6 +1066,8 @@ impl crate::App {
                     {
                         continue;
                     }
+                    let blurred =
+                        ctx.load_texture("blurred", blurred, egui::TextureOptions::LINEAR);
                     let mut anim: Vec<_> = (frames.into_iter().enumerate())
                         .map(|(n, (img, ms))| {
                             let name = format!("img{} {n}", idx);
@@ -1083,6 +1094,7 @@ impl crate::App {
                             original_size: orig,
                             frames: anim,
                             histogram: hist,
+                            blurred,
                             pages,
                             decoded_for,
                             read: d.read,
@@ -1737,6 +1749,9 @@ impl crate::App {
                 self.zoom.last_scale = scale;
                 self.pan_within(&response, area, scale, ppp);
                 self.decode_again_if_needed(area, ppp, scale, long);
+                if !several {
+                    self.paint_blurred_background(ui, area);
+                }
                 self.paint_shown(ctx, ui, area, scale, max_fit);
                 if self.viewing.crop.is_some() {
                     self.crop_over(ctx, ui, &response, area, scale, ppp);
@@ -2631,29 +2646,7 @@ pub(crate) fn spawn_decoders(
             }
             let rotated = auto_rotate.load(Ordering::Relaxed);
             let read = crate::files::file_io::fingerprint(&path);
-            // The histogram here too, so the UI thread never walks the pixels.
-            let (result, part) = match size {
-                DecodeSize::Part(part, wanted) => {
-                    let still = move || wanted.is_wanted();
-                    let decoded =
-                        catch_panic_as_error(|| Ok(jpeg_part(&path, part, rotated, still)?));
-                    let covers = decoded.as_ref().ok().map(|d| d.2);
-                    let decoded = decoded.map(|(img, orig, _)| {
-                        let hist = histogram(&img);
-                        (vec![(img, 0)], orig, hist, 1)
-                    });
-                    (decoded, covers)
-                }
-                DecodeSize::Shown | DecodeSize::Full => {
-                    let decoded =
-                        catch_panic_as_error(|| Ok(decode(&path, max_box, rotated, page.0)?));
-                    let decoded = decoded.map(|(frames, orig, pages)| {
-                        let hist = histogram(&frames[0].0);
-                        (frames, orig, hist, pages)
-                    });
-                    (decoded, None)
-                }
-            };
+            let (result, part) = decode_sized(&path, size, max_box, rotated, page);
             let _ = done_tx.send(Decoded {
                 rotated,
                 path,
@@ -2674,6 +2667,38 @@ pub(crate) fn spawn_decoders(
         },
     );
     (jobs, done)
+}
+
+/// Decodes the image at `path` for a job of `size`. Returns it, and for a part of it what its
+/// pixels cover. The histogram and the blurred copy are made here too, so that the UI thread never
+/// walks the pixels.
+fn decode_sized(
+    path: &Path,
+    size: DecodeSize,
+    max_box: [u32; 2],
+    rotated: bool,
+    page: crate::images::decode::PageNumber,
+) -> (
+    Result<crate::images::decode::DecodedImage, ShownText>,
+    Option<egui::Rect>,
+) {
+    if let DecodeSize::Part(part, wanted) = size {
+        let still = move || wanted.is_wanted();
+        let decoded = catch_panic_as_error(|| Ok(jpeg_part(path, part, rotated, still)?));
+        let covers = decoded.as_ref().ok().map(|d| d.2);
+        let decoded = decoded.map(|(img, orig, _)| {
+            let hist = histogram(&img);
+            (vec![(img, 0)], orig, hist, 1, egui::ColorImage::default())
+        });
+        return (decoded, covers);
+    }
+    let decoded = catch_panic_as_error(|| Ok(decode(path, max_box, rotated, page.0)?));
+    let decoded = decoded.map(|(frames, orig, pages)| {
+        let hist = histogram(&frames[0].0);
+        let blurred = small_blurred(&frames[0].0);
+        (frames, orig, hist, pages, blurred)
+    });
+    (decoded, None)
 }
 
 /// Returns whether a decoder wants the job for the file `path` (at full resolution when

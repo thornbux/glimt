@@ -2891,6 +2891,14 @@ msgstr "Een lijst van recente mappen bijhouden (Bestand → Recent geopend)"
 msgid "Checkerboard behind transparent images"
 msgstr "Dambord achter transparante afbeeldingen"
 
+#, fuzzy
+msgid "Blurred copy of the image behind it"
+msgstr "Onscherpe kopie van de afbeelding erachter"
+
+#, fuzzy
+msgid "In place of the background colour, for one opaque image at a time."
+msgstr "In plaats van de achtergrondkleur, voor één ondoorzichtige afbeelding tegelijk."
+
 #: src/ui/actions.rs
 #, fuzzy
 msgid "Crop…"

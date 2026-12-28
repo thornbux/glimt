@@ -183,8 +183,8 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
          The mouse wheel zooms towards the pointer; with Mouse wheel zooms off in Preferences it \
          browses, and `Ctrl`+wheel zooms. Preferences also say whether Zoom to Fit enlarges images \
          smaller than the window (on by default), whether the zoom and position are kept when \
-         changing image, and the colour behind the image, or a checkerboard behind a transparent \
-         one. A zoomed image larger than the window \
+         changing image, and the colour behind the image, or a blurred, dark copy of the image \
+         there, or a checkerboard behind a transparent one. A zoomed image larger than the window \
          can be dragged or moved with the arrow keys.\n\n\
          - `]` and `[` rotate the view\n\
          - `Shift+R` turns it upside down\n\
@@ -1229,6 +1229,11 @@ const DIFFERENCES: &[(&str, &str, &str)] = &[
         "Histogram (K, J)",
         "In the image's corner: K cycles off, RGB and brightness, J logarithmic",
         "In the overlay: K cycles channels, J modes",
+    ),
+    (
+        "Behind the image",
+        "A colour, or a blurred, dark copy of the image (Preferences → Look; off by default)",
+        "A colour",
     ),
     (
         "Buttons over the image",
