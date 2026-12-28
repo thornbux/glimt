@@ -53,6 +53,14 @@ pub(crate) const RECORD_KINDS: [&str; 15] = [
 /// In Glimt's state folder, pinned in src/frozen-1.0.txt.
 const JOBS_FOLDER: &str = "jobs";
 
+/// The longest log that is started or read: some 1.5 million steps. A test's is short, so that one
+/// can be made.
+const MAX_LOG_BYTES: u64 = if cfg!(test) {
+    4 << 20
+} else {
+    crate::images::decode::MAX_DECODE_BYTES
+};
+
 /// A path has at most 4,096 bytes on Linux, so a longer field is damage, and the read stops there
 /// rather than fill the memory.
 const MOST_FIELD_BYTES: u64 = 64 << 10;
@@ -450,6 +458,12 @@ impl JobLog {
         use crate::files::file_io::sync_folder_of;
         let job = (JOB_KINDS.iter().find(|kind| **kind == job))
             .ok_or_else(|| std::io::Error::other(format!("no job of kind {job}")))?;
+        let mut bytes = header_bytes(job, began.0, crate::features::remote::instance_id());
+        bytes.extend(records_bytes(first));
+        // With room for the records of what is done, which are far shorter than the steps.
+        if bytes.len() as u64 > MAX_LOG_BYTES / 4 * 3 {
+            return Err(too_large_a_log());
+        }
         std::fs::create_dir_all(dir)?;
         // A job of this window tells its own failures, so its log may be removed, and so may its
         // hidden folder.
@@ -459,8 +473,6 @@ impl JobLog {
         let hidden = JobLogPath(crate::files::file_io::tmp_path(&path));
         std::fs::create_dir(&hidden)?;
         let made = hidden.join(&name);
-        let mut bytes = header_bytes(job, began.0, crate::features::remote::instance_id());
-        bytes.extend(records_bytes(first));
         let new = crate::files::file_io::Opening::New;
         // No other window holds it, unless one locked it in the moment before, which is told as the
         // error.
@@ -659,15 +671,13 @@ pub(crate) fn jobs_dir() -> Option<JobsFolder> {
 
 /// When no running window holds it locked. Returns the log opened, which holds its lock while it
 /// stays open, and what was read, or why it gave none. Only a regular file is opened, never through
-/// a link, and it is read as a stream of at most `MAX_DECODE_BYTES`.
+/// a link, and it is read as a stream of at most `MAX_LOG_BYTES`.
 pub(crate) fn read_job_log(
     path: &Path,
 ) -> Result<(File, LogRead), crate::files::file_io::NotLocked> {
     use crate::files::file_io::{Opening, open_if_unlocked};
     let file = open_if_unlocked(path, Opening::Existing)?;
-    let bounded = std::io::Read::take(&file, crate::images::decode::MAX_DECODE_BYTES);
-    // The parser is fed broken logs in survives_broken_job_logs.
-    let read = parse_job_log(&mut std::io::BufReader::new(bounded)).map_err(NotLocked::Failed)?;
+    let read = parse_whole_job_log(&file).map_err(NotLocked::Failed)?;
     Ok((file, read))
 }
 
@@ -678,9 +688,27 @@ pub(crate) fn read_job_log_without_lock(path: &Path) -> Result<LogRead, NotRead>
         std::io::ErrorKind::NotFound => NotRead::Gone,
         _ => NotRead::Failed(e),
     })?;
-    let bounded = std::io::Read::take(file, crate::images::decode::MAX_DECODE_BYTES);
+    parse_whole_job_log(&file).map_err(NotRead::Failed)
+}
+
+/// With an error for a log longer than `MAX_LOG_BYTES`. Cut off, it would tell that less was done
+/// than was, and be removed with photos still under the job's hidden names.
+fn parse_whole_job_log(file: &File) -> std::io::Result<LogRead> {
+    let bounded = std::io::Read::take(file, MAX_LOG_BYTES);
+    let mut reader = std::io::BufReader::new(bounded);
     // The parser is fed broken logs in survives_broken_job_logs.
-    parse_job_log(&mut std::io::BufReader::new(bounded)).map_err(NotRead::Failed)
+    let read = parse_job_log(&mut reader)?;
+    match reader.get_ref().limit() {
+        0 => Err(too_large_a_log()),
+        _ => Ok(read),
+    }
+}
+
+fn too_large_a_log() -> std::io::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::FileTooLarge,
+        "too many files for one job's log",
+    )
 }
 
 /// Those in `dir` that no running window holds locked, each held locked until it is removed or let
@@ -934,6 +962,35 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
     use std::time::{Duration, SystemTime};
+
+    /// Risk: a log cut off where its reader stops tells that less was done, and is removed with
+    /// photos left under the job's hidden names.
+    #[test]
+    fn a_log_too_long_to_be_read_whole_is_refused() {
+        let dir = temp_dir();
+        let step = |number| Record::Step {
+            number,
+            from: PathBuf::from("/photos").join("a".repeat(200)),
+            to: Some(PathBuf::from("/photos").join("b".repeat(200))),
+            fingerprint: None,
+        };
+        let steps: Vec<Record> = (0..12_000).map(step).collect();
+        let refused = super::JobLog::start_new(&dir, "rename", &steps).err();
+        let kind = refused.map(|e| e.kind());
+        assert_eq!(kind, Some(std::io::ErrorKind::FileTooLarge));
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+
+        let log = dir.join("long");
+        let mut bytes = super::header_bytes("rename", 1, "x");
+        bytes.extend(super::records_bytes(&steps));
+        fs::write(&log, &bytes).unwrap();
+        let read = super::read_job_log_without_lock(&log);
+        assert!(matches!(read, Err(super::NotRead::Failed(_))));
+        assert!(matches!(
+            super::read_job_log(&log),
+            Err(NotLocked::Failed(_))
+        ));
+    }
 
     /// With the steps their numbers name before them.
     fn every_record() -> Vec<Record> {
