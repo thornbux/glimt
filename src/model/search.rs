@@ -208,10 +208,22 @@ impl Search {
         self.query.clear();
     }
 
+    pub(crate) fn is_in_the_index(&self) -> bool {
+        self.has_term_with(&INDEX_TERMS.map(|(word, _)| word))
+    }
+
     /// Has the files read again at the next search in the index, as their keywords or comment
     /// changed.
     pub(crate) fn read_exif_again(&mut self, names: impl IntoIterator<Item = OsString>) {
         self.exif_to_read_again.extend(names);
+    }
+
+    /// F5: another program may have changed any file's keywords, comment or date. The index there
+    /// answers until they are read.
+    pub(crate) fn read_whole_index_again(&mut self) {
+        if let ExifIndex::Read(index) = &self.exif_index {
+            self.exif_to_read_again.extend(index.keys().cloned());
+        }
     }
 
     /// Whether a search in the index waits for files that are read again once their writes end.
@@ -593,6 +605,9 @@ impl crate::App {
         match term.strip_prefix("re:") {
             Some(pattern) if !pattern.is_empty() => Some(regex(self, pattern)),
             _ => {
+                if self.is_unreadable_mark(term) {
+                    return Some(Vec::new());
+                }
                 self.mark_matches(term)
                     .or_else(|| match self.config.fuzzy_search {
                         true => {
@@ -605,9 +620,6 @@ impl crate::App {
         }
     }
 
-                if self.is_unreadable_mark(term) {
-                    return Some(Vec::new());
-                }
     /// Files whose EXIF contains every word, or that a regular expression after "re:" finds.
     fn exif_matches(&mut self, ctx: &egui::Context, words: &str) -> Option<Vec<usize>> {
         let re = match words.strip_prefix("re:").map(|p| regex(p, false)) {
@@ -835,6 +847,9 @@ impl crate::App {
             (_, Some(n)) => (false, n.trim().parse::<u8>().ok()?),
             _ => return None,
         };
+        if !mark && n == 0 {
+            return Some((0..self.list.files().len()).collect());
+        }
         let hit = |(bits, stars): (u8, u8)| {
             if mark {
                 bits & (1 << (n - 1)) != 0
@@ -847,9 +862,6 @@ impl crate::App {
             (0..self.list.files().len())
                 .filter(|&i| names.contains(self.list.files()[i].as_os_str()))
                 .collect(),
-        if !mark && n == 0 {
-            return Some((0..self.list.files().len()).collect());
-        }
         )
     }
 
@@ -1456,18 +1468,6 @@ mod tests {
         }
     }
 
-    /// Risk: a photo rated by another program stays under `-stars:1`, off screen, and is deleted.
-    #[test]
-    #[cfg(feature = "marks")]
-    fn stars_are_read_again_after_the_index_is_read() {
-        let dir = crate::support::test_support::contract_folder();
-        let (mut app, ctx) = app_on(&dir);
-        app.config.read_xmp_stars = true;
-        app.search.set_exif_index(Default::default());
-        app.search.set_query("-stars:1");
-        let (_reads, rx) = mpsc::channel();
-        app.search.exif_index_rx = super::Receiving::of(rx);
-        app.read_stars_of_search_again(&ctx);
     /// Risk: a term that cannot be read, under a "not", shows every file, and Select All and Delete
     /// take those it was meant to leave out.
     #[cfg(feature = "marks")]
@@ -1501,6 +1501,18 @@ mod tests {
         }
     }
 
+    /// Risk: a photo rated by another program stays under `-stars:1`, off screen, and is deleted.
+    #[test]
+    #[cfg(feature = "marks")]
+    fn stars_are_read_again_after_the_index_is_read() {
+        let dir = crate::support::test_support::contract_folder();
+        let (mut app, ctx) = app_on(&dir);
+        app.config.read_xmp_stars = true;
+        app.search.set_exif_index(Default::default());
+        app.search.set_query("-stars:1");
+        let (_reads, rx) = mpsc::channel();
+        app.search.exif_index_rx = super::Receiving::of(rx);
+        app.read_stars_of_search_again(&ctx);
         assert!(app.search.stars_rx.is_none(), "read beside the index");
         app.search.exif_index_rx = super::Receiving::none();
         app.update_search(&ctx);
@@ -1814,6 +1826,12 @@ mod tests {
         assert_eq!(shown("date:2020..2024 every"), found(&[0]));
         assert_eq!(shown("date:2024-06-31"), (Some(Vec::new()), true));
         assert_eq!(shown("plain date:junk"), (Some(Vec::new()), true));
+        // Another program gives plain.jpg an EXIF date, and F5 finds it. Risk: a photo given a
+        // keyword or a date elsewhere is not found until the folder is left.
+        assert_eq!(shown("date:2020"), found(&[0]));
+        fs::write(dir.join("plain.jpg"), &jpeg).unwrap();
+        app.refresh(&ctx);
+        wait_until(&mut app, &ctx, |a| a.list.matches() == Some(&[0, 1][..]));
     }
 
     /// Returns its day in local time.

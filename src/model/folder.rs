@@ -2415,11 +2415,15 @@ impl crate::App {
         // Another program may have set the stars that the files hold.
         #[cfg(feature = "marks")]
         self.marks.held_by_files().forget_all();
+        self.search.read_whole_index_again();
         // A file edited elsewhere may have a new date.
         if let Some(pan) = &mut self.pan_view {
             pan.forget_dates();
         }
         self.start_listing(ctx);
+        if self.search.is_in_the_index() {
+            self.update_search(ctx);
+        }
     }
 }
 
