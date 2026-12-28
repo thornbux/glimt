@@ -70,11 +70,12 @@ const IFD: u16 = 13;
 /// The fields of IFD0 that describe the stored pixels of the file the block came from: their size,
 /// layout, strips, tiles, thumbnail, the SubIFDs of a RAW and the whole photo as a JPEG that a
 /// Panasonic RAW holds (0x002e and 0x0127, exiftool's JpgFromRaw). A copy has pixels of its own, so
-/// its block drops them, and `DNG_FIELDS` with them.
-const PIXEL_FIELDS: [u16; 25] = [
-    0x002e, 0x0127, 0x00fe, 0x00ff, 0x0100, 0x0101, 0x0102, 0x0103, 0x0106, 0x0111, 0x0115, 0x0116,
-    0x0117, 0x0118, 0x0119, 0x011c, 0x0142, 0x0143, 0x0144, 0x0145, 0x014a, 0x0152, 0x0153, 0x0201,
-    0x0202,
+/// its block drops them, and `DNG_FIELDS` with them. So it does a DNG's XMP packet (0x02bc), which
+/// the copy has as XMP, without what no longer holds (`save::derived_xmp`).
+const PIXEL_FIELDS: [u16; 26] = [
+    0x002e, 0x0127, 0x02bc, 0x00fe, 0x00ff, 0x0100, 0x0101, 0x0102, 0x0103, 0x0106, 0x0111, 0x0115,
+    0x0116, 0x0117, 0x0118, 0x0119, 0x011c, 0x0142, 0x0143, 0x0144, 0x0145, 0x014a, 0x0152, 0x0153,
+    0x0201, 0x0202,
 ];
 
 /// They describe a RAW's pixels and how to develop them.
@@ -1198,7 +1199,8 @@ fn derived_block(raw: &[u8]) -> Option<Vec<u8>> {
 /// Zeroes what may be a picture in a block whose directories and values lie at `kept`: all that
 /// lies between them, such as an uncompressed thumbnail or the photo itself, and each JPEG in a
 /// value, such as the preview in a Nikon's maker note. That one goes to the last end marker in the
-/// value, as it may hold a thumbnail with an end of its own.
+/// value, as it may hold a thumbnail with an end of its own, or to the end of a value whose last
+/// JPEG was cut, as `raw::exif` reads only the start of a file.
 fn clear_pictures(block: &mut [u8], mut kept: Vec<std::ops::Range<usize>>) {
     kept.sort_by_key(|part| part.start);
     // Those that overlap as one, so that a broken block's bytes are read once.
@@ -1221,8 +1223,11 @@ fn clear_pictures(block: &mut [u8], mut kept: Vec<std::ops::Range<usize>>) {
         if let Some(at) = value.windows(3).position(|w| w == [0xff, 0xd8, 0xff]) {
             let picture = &mut value[at..];
             let last_end = picture.windows(2).rposition(|w| w == [0xff, 0xd9]);
-            let len = last_end.map_or(picture.len(), |end| end + 2);
-            picture[..len].fill(0);
+            let picture_end = last_end.map_or(picture.len(), |end| end + 2);
+            let is_cut = part.end > len
+                || (picture[picture_end..].windows(3)).any(|w| w == [0xff, 0xd8, 0xff]);
+            let picture_end = if is_cut { picture.len() } else { picture_end };
+            picture[..picture_end].fill(0);
         }
     }
 }
@@ -2452,6 +2457,22 @@ mod tests {
         let small = super::without_maker_note(&copy).unwrap();
         assert!(super::parse(&small).contains(&("Camera", "Panasonic".into())));
         assert!(!small.windows(4).any(|w| w == b"note"));
+    }
+
+    /// Risk: a maker note longer than what was read of the RAW, with a whole thumbnail first,
+    /// leaves the start of the photo in a crop.
+    #[test]
+    fn a_picture_cut_by_the_end_of_the_block_is_cleared() {
+        let thumbnail = b"\xff\xd8\xff\xaa\xff\xd9";
+        let cut = [&b"note"[..], thumbnail, b"\xff\xd8\xffphoto"].concat();
+        for (value_end, bytes) in [
+            (1000, [&b"note"[..], thumbnail, b"photo"].concat()),
+            (8 + cut.len(), cut),
+        ] {
+            let mut block = [&b"II*\0\x08\0\0\0"[..], &bytes].concat();
+            super::clear_pictures(&mut block, vec![8..12, 12..value_end]);
+            assert!(block.ends_with(&vec![0; bytes.len() - 4]) && block[8..12] == *b"note");
+        }
     }
 
     /// Such as its size, its SubIFDs and the DNG version. The camera and the date are kept.
