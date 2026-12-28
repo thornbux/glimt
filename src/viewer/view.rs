@@ -1749,9 +1749,7 @@ impl crate::App {
                 self.zoom.last_scale = scale;
                 self.pan_within(&response, area, scale, ppp);
                 self.decode_again_if_needed(area, ppp, scale, long);
-                if !several {
-                    self.paint_blurred_background(ui, area);
-                }
+                self.paint_blurred_background(ui, area, several);
                 self.paint_shown(ctx, ui, area, scale, max_fit);
                 if self.viewing.crop.is_some() {
                     self.crop_over(ctx, ui, &response, area, scale, ppp);

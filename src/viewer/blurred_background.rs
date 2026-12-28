@@ -42,19 +42,26 @@ pub(crate) struct Backdrops {
 }
 
 impl Backdrops {
-    /// Makes `now` the copy drawn. Another image's copy becomes the one before.
-    fn show(&mut self, now: Backdrop) {
-        let is_another = |b: &Backdrop| b.texture.id() != now.texture.id();
-        if self.now.as_ref().is_none_or(is_another) {
+    /// Makes `now` the copy drawn, `None` for an image that has none. Another image's copy
+    /// becomes the one before.
+    fn show(&mut self, now: Option<Backdrop>) {
+        let id = |b: &Option<Backdrop>| b.as_ref().map(|b| b.texture.id());
+        if id(&self.now) != id(&now) {
             self.before = self.now.take();
         }
-        self.now = Some(now);
+        self.now = now;
     }
 
     /// Draws the copy over `area`, `fade` of the way (0 to 1) from the one before.
     fn paint(&self, ui: &egui::Ui, area: egui::Rect, fade: Option<f32>) {
-        if let (Some(_), Some(before)) = (fade, &self.before) {
-            before.paint(ui, area, 1.0);
+        if let (Some(t), Some(before)) = (fade, &self.before) {
+            // With no copy to cover it, the one before goes as its image does (`paint_shown`).
+            let opacity = if self.now.is_some() {
+                1.0
+            } else {
+                1.0 - t.powi(4)
+            };
+            before.paint(ui, area, opacity);
         }
         if let Some(now) = &self.now {
             now.paint(ui, area, fade.unwrap_or(1.0));
@@ -63,27 +70,34 @@ impl Backdrops {
 }
 
 impl crate::App {
-    /// Draws the blurred copy of the shown image over `area`, before the image is drawn, or
-    /// leaves the background colour with the setting off, and for an image that is transparent,
-    /// which the copy would shine through. While the shown image is decoded the copy before
-    /// stays, as the image does.
-    pub(super) fn paint_blurred_background(&mut self, ui: &mut egui::Ui, area: egui::Rect) {
+    /// Draws the blurred copy of the shown image over `area`, before the image is drawn. The
+    /// background colour stays with the setting off, with `several` images on screen, and for
+    /// an image that is transparent, which the copy would shine through. While the shown image
+    /// is decoded the copy before stays, where the image before does (`placeholder`).
+    pub(super) fn paint_blurred_background(
+        &mut self,
+        ui: &mut egui::Ui,
+        area: egui::Rect,
+        several: bool,
+    ) {
         let shown = self.list.shown();
         let loaded = self.list.loaded_images().get(&shown);
-        let has_none = self.list.files().is_empty()
+        let has_none = several
+            || self.list.files().is_empty()
             || self.list.decode_errors().contains_key(&shown)
-            || loaded.is_some_and(|l| l.has_transparency());
+            || (loaded.is_none() && self.placeholder().is_none());
         if !self.config.blurred_background || has_none {
             *self.decoding.backdrops() = Backdrops::default();
             return;
         }
         let image = loaded.map(|l| l.texture.id());
         if let Some(l) = loaded {
-            self.decoding.backdrops().show(Backdrop {
+            let copy = (!l.has_transparency()).then(|| Backdrop {
                 texture: l.blurred.clone(),
                 size: l.original_size,
                 turn: self.viewing.turn(),
             });
+            self.decoding.backdrops().show(copy);
         }
         let fade = image.and_then(|id| self.fading(ui.ctx(), 0, id));
         let clip = ui.clip_rect();
@@ -149,7 +163,9 @@ pub(crate) fn small_blurred(img: &egui::ColorImage) -> egui::ColorImage {
 #[cfg(test)]
 mod tests {
     use crate::support::test_support::{app_on, run_background_until, temp_dir};
-    use eframe::egui::{Color32, ColorImage, RawInput, Rect, Shape, TextureId, pos2, vec2};
+    use eframe::egui::{self, Color32, ColorImage, RawInput, Rect, Shape, TextureId, pos2};
+
+    const AREA: Rect = Rect::from_min_max(pos2(0.0, 0.0), pos2(800.0, 600.0));
 
     /// The copy is small, keeps the image's shape and its colours in their places, and an image
     /// of one pixel, or a line, has one too.
@@ -175,49 +191,96 @@ mod tests {
         }
     }
 
-    /// With the setting on, the copy covers the area behind the one image shown, and none is
-    /// drawn with it off, behind a transparent image, or with several panes.
+    /// The rectangle of texture `id` in what `add` draws in 800×600 points, and its opacity.
+    fn drawn(
+        ctx: &egui::Context,
+        id: TextureId,
+        mut add: impl FnMut(&mut egui::Ui),
+    ) -> Option<(Rect, u8)> {
+        let input = RawInput {
+            screen_rect: Some(AREA),
+            ..Default::default()
+        };
+        let out = ctx.run_ui(input, |ui| add(ui));
+        out.shapes.iter().find_map(|s| match &s.shape {
+            Shape::Rect(r) if s.shape.texture_id() == id => Some((r.rect, r.fill.a())),
+            Shape::Mesh(m) if m.texture_id == id => {
+                Some((m.calc_bounds(), m.vertices[0].color.a()))
+            }
+            _ => None,
+        })
+    }
+
+    /// With the setting on, the copy covers the area behind the one image shown, and stays
+    /// until another image is decoded. None is drawn with the setting off, with several panes,
+    /// behind a transparent image, or behind a video that has no frame yet.
     #[test]
     fn the_copy_covers_the_area_of_one_opaque_image() {
         let dir = temp_dir();
-        image::RgbImage::new(20, 60)
-            .save(dir.join("a.png"))
-            .unwrap();
+        for name in ["a.png", "c.png", "d.png", "e.png", "f.png"] {
+            image::RgbImage::new(20, 60).save(dir.join(name)).unwrap();
+        }
         image::RgbaImage::new(20, 60)
             .save(dir.join("b.png"))
             .unwrap();
+        std::fs::write(dir.join("g.mp4"), "").unwrap();
         let (mut app, ctx) = app_on(&dir);
         assert!(run_background_until(&mut app, &ctx, |a| !a.working()));
-        let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0));
-        // Where the copy of the shown image is drawn.
-        let drawn = |app: &mut crate::App| {
-            let input = RawInput {
-                screen_rect: Some(area),
-                ..Default::default()
-            };
-            let copy: TextureId = app.list.loaded_images()[&app.list.shown()].blurred.id();
-            let out = ctx.run_ui(input, |ui| app.image_area(&ctx, ui, false, true));
-            (out.shapes.iter()).find_map(|s| match &s.shape {
-                Shape::Rect(r) if s.shape.texture_id() == copy => Some(r.rect),
-                Shape::Mesh(m) if m.texture_id == copy => Some(m.calc_bounds()),
-                _ => None,
-            })
+        let copy_of = |app: &crate::App, k: usize| app.list.loaded_images()[&k].blurred.id();
+        let drawn = |app: &mut crate::App, id| {
+            drawn(&ctx, id, |ui| app.image_area(&ctx, ui, false, true)).map(|d| d.0)
         };
-        assert_eq!(drawn(&mut app), None, "off by default");
+        let first = copy_of(&app, 0);
+        assert_eq!(drawn(&mut app, first), None, "off by default");
         app.config.blurred_background = true;
         // It is no larger than it takes to cover the area, also when it is turned.
         for (turns, shorter_side) in [(0, 800.0), (1, 600.0)] {
-            let at = drawn(&mut app).unwrap();
-            assert!(at.expand(0.1).contains_rect(area), "{turns} turns: {at}");
+            let at = drawn(&mut app, first).unwrap();
+            assert!(at.expand(0.1).contains_rect(AREA), "{turns} turns: {at}");
             let side = at.size().min_elem();
             assert!((side - shorter_side).abs() < 0.1, "{turns} turns: {at}");
             app.turn(crate::ui::actions::Action::RotateCw);
         }
         app.config.layout = "2x1".into();
-        assert_eq!(drawn(&mut app), None, "several panes");
+        assert_eq!(drawn(&mut app, first), None, "several panes");
         app.config.layout = "1".into();
+        assert!(drawn(&mut app, first).is_some());
+        app.show_file(&ctx, 5);
+        assert!(!app.list.loaded_images().contains_key(&5));
+        assert!(drawn(&mut app, first).is_some(), "gone during a decode");
+        #[cfg(feature = "video")]
+        {
+            app.show_file(&ctx, 6);
+            assert_eq!(drawn(&mut app, first), None, "behind a video");
+        }
         app.show_file(&ctx, 1);
         assert!(run_background_until(&mut app, &ctx, |a| !a.working()));
-        assert_eq!(drawn(&mut app), None, "a transparent image");
+        let transparent = copy_of(&app, 1);
+        assert_eq!(drawn(&mut app, transparent), None, "a transparent image");
+    }
+
+    /// In a fade the new copy comes over the one before, which goes by itself when the new
+    /// image has none.
+    #[test]
+    fn a_fade_goes_from_the_copy_before() {
+        let ctx = egui::Context::default();
+        let copy = |name: &str| super::Backdrop {
+            texture: ctx.load_texture(name, ColorImage::example(), Default::default()),
+            size: [4, 3],
+            turn: (0, false),
+        };
+        let (old, new) = (copy("old"), copy("new"));
+        let (old_id, new_id) = (old.texture.id(), new.texture.id());
+        for (now, fade, seen) in [
+            (Some(new), Some(0.5), [Some(255), Some(128)]),
+            (None, Some(0.5), [Some(239), None]),
+            (None, None, [None, None]),
+        ] {
+            let mut b = super::Backdrops::default();
+            b.show(Some(old.clone()));
+            b.show(now);
+            let opacity = |id| drawn(&ctx, id, |ui| b.paint(ui, AREA, fade)).map(|d| d.1);
+            assert_eq!([opacity(old_id), opacity(new_id)], seen, "{fade:?}");
+        }
     }
 }
