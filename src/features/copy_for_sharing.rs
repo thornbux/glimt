@@ -522,8 +522,8 @@ fn is_name_free(
     }
 }
 
-/// "image-n.EXT", or "image-n" without an extension, which says the format and nothing about the
-/// photo.
+/// "image-n.EXT", or "image-n" when `path` has no extension. The extension stays, as it says the
+/// format and nothing about the photo.
 fn neutral_name(path: &Path, n: usize) -> std::ffi::OsString {
     let mut name = std::ffi::OsString::from(format!("image-{n}"));
     if let Some(ext) = path.extension() {

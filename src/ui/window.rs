@@ -326,11 +326,11 @@ impl crate::App {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             return;
         }
-        // Keywords typed and a turn not yet saved are written now, as the image is never left on
-        // the way out. A turn is tried once: a save that failed would otherwise start again at the
-        // Close sent when it ends, and count as the user's second close. A save refused before it
-        // started (while other work changes the file) is no try, so the close sent when that work
-        // ends tries it.
+        // Keywords typed, and with Save Orientation on a turn not yet saved, are written now, as
+        // the image is never left on the way out. A turn is tried once: a save that failed would
+        // otherwise start again at the Close sent when it ends, and count as the user's second
+        // close. A save refused before it started (while other work changes the file) is no try, so
+        // the close sent when that work ends tries it.
         self.save_metadata_edit(ctx);
         let shown = Some((
             self.viewing.turned_file().to_path_buf(),

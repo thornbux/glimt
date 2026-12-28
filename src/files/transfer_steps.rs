@@ -154,9 +154,10 @@ pub(crate) fn put_files(
 }
 
 /// For the Undo of a move, each with its sidecar (`put_photos`). A file that cannot go back, as
-/// when its old name is taken or a share did not answer, stays where it is and is among the files
-/// left to be undone again. One that another file has replaced at its new name is not among them,
-/// as no later Undo can take it back.
+/// when its old name is taken or the step failed, stays where it is and is among the files left to
+/// be undone again. One that another file has replaced at its new name is not among them, as no
+/// later Undo can take it back. One whose look there failed counts as replaced
+/// (`still_as_fingerprinted`).
 pub(crate) fn move_back(pairs: Vec<Moved>) -> MovedBack {
     let pairs = pairs
         .into_iter()

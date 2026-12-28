@@ -42,7 +42,7 @@ pub const CTRL_SHIFT: egui::Modifiers = egui::Modifiers {
 
 const NO_IMAGE: &str = "there is no image to act on";
 
-/// Every selected file.
+/// When the search hides every selected file.
 const HIDDEN_BY_SEARCH: &str = "the search hides the files it would act on";
 
 /// For Save List As. A tree is listed in parts and a first listing shows nothing until it ends, so

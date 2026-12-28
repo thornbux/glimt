@@ -107,9 +107,10 @@ fn svg_images() -> resvg::usvg::ImageHrefResolver<'static> {
                 .flatten()
         }),
         resolve_string: Box::new(move |href, opts| {
-            // As a browser takes no linked picture at all for an SVG shown as an image. One from
-            // ~/Downloads could otherwise show a picture from anywhere in the home folder, which a
-            // copy or a print then passes on, and a path under /net would mount a share.
+            // Only from the SVG's own folder and below, as a browser takes none at all for an SVG
+            // shown as an image. One from ~/Downloads could otherwise show a picture from anywhere
+            // in the home folder, which a copy or a print then passes on, and a path under /net
+            // would mount a share.
             let file = file_below(opts.resources_dir.as_deref()?, Path::new(href))?;
             // A folder or a pipe at the name is refused by `read_limited` below.
             let meta = crate::files::file_io::look_through(&file).metadata().ok()?;

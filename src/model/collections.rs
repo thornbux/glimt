@@ -411,7 +411,8 @@ impl crate::App {
     /// whose name has a line break is left out with a notice, because the collection keeps a name
     /// on a line. The files are held back while the add runs (`EntriesFreeToChange`). The add
     /// itself is refused only by a job log of them and by running work that takes their names away
-    /// (`Waits::ForTheirNames`), not by a Copy, a sidecar write, another add or a list being read.
+    /// or gives them to other files (`Waits::ForTheirNames`), not by a Copy, a sidecar write,
+    /// another add or a list being read.
     pub(crate) fn add_to_collection(
         &mut self,
         ctx: &egui::Context,
