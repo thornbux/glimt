@@ -381,8 +381,8 @@ It runs in a dry run and for a tag alike, also when the tag's run skips clippy a
 and it smoke-tests the bundle (*By hand*). The release job waits for it and publishes the
 bundle with the other packages, in `SHA256SUMS` and the attestations, so a broken Flatpak
 stops the release. The SDK is installed in a folder of the job's own, as an update of the image's
-stopped the tag of 0.114.0 (#355). The bundle goes on the GitHub release only: publishing to Flathub waits for 1.0 and
-the maintainer's yes (*Flathub*). The bundle names Flathub as its runtime's repository, so
+stopped the tag of 0.114.0 (#355). The bundle goes on the GitHub release only: publishing to Flathub waits until
+after 1.0.0 and for the maintainer's yes (*Flathub*). The bundle names Flathub as its runtime's repository, so
 `flatpak install --user glimt-X.Y.Z-x86_64.flatpak` fetches the runtime from there. It builds
 without the network, as Flathub does: the crates are sources in `flatpak/cargo-sources.json`,
 so a `Cargo.lock` changed without it fails there. Its Rust is pinned in the manifest by version and
@@ -410,7 +410,10 @@ flatpak run io.github.thornbux.Glimt
 
 ### Flathub
 
-Not in use until 1.0 and the maintainer's yes: Glimt's repository there does not exist yet,
+Not in use until after 1.0.0 and the maintainer's yes. Flathub's rules (read 2026-12-28) allow no
+AI-made content in its manifest and no AI tool to open or write the pull request, and AI-made code
+must be disclosed, so the maintainer writes and sends both, and what follows must be gone through
+first. Glimt's repository there does not exist yet,
 and no job of the release workflow sends anything to Flathub. Then Flathub builds from its own
 repository, `flathub/io.github.thornbux.Glimt`, not from this one.
 After each release tag, `python3 tools/flathub-manifest.py vX.Y.Z <its checkout>` writes there
