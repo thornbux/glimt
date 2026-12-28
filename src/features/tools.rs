@@ -365,13 +365,15 @@ pub fn command_words(exec: &str) -> Vec<CommandWord> {
     out
 }
 
-/// %F and %U are the files, a word with %f or %u in it is given once for each file, %% is a %, and
-/// other field codes as words of their own (%i, %c, %k) are left out, as the specification says.
+/// %F is the files and %U their file:// URIs, a word with %f or %u in it is given once for each
+/// file, %% is a %, and other field codes as words of their own (%i, %c, %k) are left out, as the
+/// specification says.
 fn arguments(words: &[CommandWord], files: &[PathBuf]) -> Vec<std::ffi::OsString> {
     let mut args = Vec::new();
     for w in words {
         match w.text.as_str() {
-            "%F" | "%U" => args.extend(files.iter().map(|f| f.as_os_str().to_owned())),
+            "%F" => args.extend(files.iter().map(|f| f.as_os_str().to_owned())),
+            "%U" => args.extend(files.iter().map(|f| file_uri(f))),
             _ if names_a_file(w, &TOOL_FILE_CODES) => {
                 args.extend(files.iter().map(|f| filled_in(w, &TOOL_FILE_CODES, f)))
             }
@@ -474,12 +476,18 @@ fn old_desktop_files_in(
     folders.chain(headers).collect()
 }
 
-/// Also inside a word without quotes (`CommandWord::fills`), and `%%` as a `%`, read from left to
-/// right. Another code stays as it is. Tools and added formats both fill their words here.
+fn file_uri(file: &Path) -> std::ffi::OsString {
+    format!("file://{}", crate::images::thumbs::uri_path(file)).into()
+}
+
+/// %f is the file and %u its URI, also inside a word without quotes (`CommandWord::fills`), and
+/// `%%` as a `%`, read from left to right. Another code stays as it is. Tools and added formats
+/// both fill their words here.
 pub fn filled_in(word: &CommandWord, file_codes: &[&str], file: &Path) -> std::ffi::OsString {
     let mut arg = std::ffi::OsString::new();
     for piece in pieces(&word.text, None) {
         match piece {
+            Piece::Code("u") if word.fills("u", file_codes) => arg.push(file_uri(file)),
             Piece::Code(code) if word.fills(code, file_codes) => arg.push(file),
             Piece::Code(other) => arg.push(format!("%{other}")),
             Piece::Text(text) => arg.push(text),
@@ -761,8 +769,9 @@ mod tests {
     }
 
     /// The desktop file of a tool is frozen in 1.x: [Desktop Entry] with Name, Exec, MimeType
-    /// (image/* too), and Hidden or NoDisplay to leave it out, and in Exec %f, %F, %u and %U for
-    /// the files and %% for a %. The other codes of the specification are dropped.
+    /// (image/* too), and Hidden or NoDisplay to leave it out, and in Exec %f and %F for
+    /// the files, %u and %U for their file:// URIs, and %% for a %. The other codes of the
+    /// specification are dropped.
     #[test]
     fn a_tools_desktop_keys_and_codes_are_kept() {
         use std::ffi::OsString;
@@ -782,18 +791,30 @@ mod tests {
         }
         let files = [PathBuf::from("/a.png"), PathBuf::from("/b.png")];
         let words = |exec: &str| super::arguments(&super::command_words(exec), &files);
-        for code in ["%f", "%F", "%u", "%U"] {
-            let all = ["x", "/a.png", "/b.png"].map(OsString::from);
-            assert_eq!(words(&format!("x {code}")), all, "{code}");
+        let uris = ["x", "file:///a.png", "file:///b.png"];
+        for (codes, all) in [
+            (["%f", "%F"], ["x", "/a.png", "/b.png"]),
+            (["%u", "%U"], uris),
+        ] {
+            for code in codes {
+                assert_eq!(
+                    words(&format!("x {code}")),
+                    all.map(OsString::from),
+                    "{code}"
+                );
+            }
         }
+        let odd = [PathBuf::from("/a b/100%æ.png")];
+        let uri = super::arguments(&super::command_words("x --of=%u"), &odd);
+        assert_eq!(uri[1], "--of=file:///a%20b/100%25%C3%A6.png");
         assert_eq!(words("x 100%% %i %c %k"), ["x", "100%"].map(OsString::from));
         // A file code inside a word is filled in too, once for each file, as an added format's is.
         let each = [
             "x",
             "--file=/a.png",
             "--file=/b.png",
-            "/a.png[0]",
-            "/b.png[0]",
+            "file:///a.png[0]",
+            "file:///b.png[0]",
         ];
         assert_eq!(words("x --file=%f %u[0]"), each.map(OsString::from));
         assert_eq!(words("x a%%f %F%"), ["x", "a%f", "%F%"].map(OsString::from));

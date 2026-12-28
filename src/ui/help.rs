@@ -445,7 +445,9 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
          file as $1, as in sh -c \"exiftool \\\"$1\\\"\" sh %f, and Glimt says when it starts \
          that a tool has %f only inside quotes\n\
          - %F once for all\n\
-         - without either it runs once in the folder.\n\n\
+         - %u and %U do the same with the files' addresses, as file:///photos/a%20b.jpg; a \
+         program that wants file names, as most do, needs %f or %F\n\
+         - without any of them it runs once in the folder.\n\n\
          A program next to the desktop file is found there. New tools show after a restart. The \
          files are given to the program directly, never through a shell. With MimeType= in the \
          desktop file, as image/x-canon-cr2;image/x-nikon-nef; or image/*, the tool is given \
@@ -1883,6 +1885,7 @@ mod tests {
             "glimt.pario.no",
             "exif.camera",
             "a.jpg",
+            "file:///photos/a%20b.jpg",
         ];
         for (heading, text) in super::MANUAL {
             for word in text.split_whitespace() {
