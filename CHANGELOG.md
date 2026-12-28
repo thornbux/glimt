@@ -5,7 +5,37 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- **`%u` and `%U` in a tool of your own now give the files' addresses**, such as
+  `file:///photos/a%20b.jpg`, as the desktop entry standard says. They gave plain file names. If a
+  tool in `~/.local/share/glimt/tools` has one of them and its program wants file names, write `%f`
+  for `%u` and `%F` for `%U`.
+
+### Added
+
+- The EXIF of Canon CR3 files: camera, lens, date, exposure, GPS place and orientation. They are
+  found and sorted by them, copies keep them, and a photo taken upright shows upright.
+
+### Fixed
+
+- Find Duplicates no longer offers a file as its own copy when a share is away for a moment.
+- Text in the info panel that could not be saved stays there, and is saved the next time you leave
+  the field. It counted as saved, and was never written.
+- A Rename Many of so many files that its log could not be read back does not start. Ended halfway,
+  it left photos with hidden names.
+- A file dialog that fails to open is told, with its reason. It was taken for Cancel.
+- Turning off "Show videos in the file list" takes the videos out of the list at once, also on a
+  slow share.
+- A text list that starts with a byte order mark, as some Windows programs write, keeps its first
+  file.
+- `glimt --action-list | head` and the like end without an error.
+- A crop drops the faces that the image's XMP marks also when they are written without a prefix.
+
 ## [0.140.0] - 2026-12-28
+
+**If you have shared crops of camera RAW files, look at them again:** a crop that an earlier version
+made may hold the whole photo, hidden in its EXIF. New crops do not.
 
 ### Fixed
 
