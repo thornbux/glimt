@@ -3505,9 +3505,9 @@ fn copy_into(
     let mode = std::fs::Permissions::from_mode(meta.mode() & 0o777);
     // Through the open file, so that a link put at the copy's name meanwhile is not followed to a
     // file of the user's.
-    out.set_permissions(mode)?;
+    if_the_mount_can(out.set_permissions(mode))?;
     #[allow(clippy::disallowed_methods)] // the copy's time, as mv keeps it
-    out.set_modified(meta.modified()?)?;
+    if_the_mount_can(out.set_modified(meta.modified()?))?;
     // A copy leaves the ACL, as cp does without -p, and a move keeps it, as mv does.
     copy_extended_attributes(from, &out, transfer == Transfer::Move);
     out.sync_all()?;
@@ -3527,6 +3527,18 @@ fn copy_into(
 }
 
 /// The name, where Glimt wrote a file whole (a copy, a temporary file) and has closed its writer,
+/// `set`, of the mode or time of a file that Glimt just made. Where every file shows as another
+/// user's (a FAT, exFAT or cifs mount without `uid=`), only that user may set them (EPERM), and
+/// some mounts have none to set. The file then has those the mount gives it, as with `cp`, and it
+/// was made private, so it is open to no more users than the mount says.
+fn if_the_mount_can(set: std::io::Result<()>) -> std::io::Result<()> {
+    use std::io::ErrorKind::{PermissionDenied, Unsupported};
+    set.or_else(|e| match e.kind() {
+        PermissionDenied | Unsupported => Ok(()),
+        _ => Err(e),
+    })
+}
+
 /// holds all of it: a regular file of `written` bytes. `writer` is what the writer's own look found
 /// of the file before the close. The standard library drops the error of a close. On a mount that
 /// sends a file at its close (rclone with its default --vfs-cache-mode off, MTP), where a sync does
@@ -5124,7 +5136,7 @@ fn create_temp_beside(readers: Readers, tmp: &Path, path: &Path) -> std::io::Res
     let file = open_new(0o600)?;
     // The set-ID and sticky bits are left out, as `copy_whole` leaves them.
     let mode = std::os::unix::fs::PermissionsExt::mode(&old.permissions()) & 0o777;
-    file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(mode))?;
+    if_the_mount_can(file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(mode)))?;
     copy_extended_attributes(path, &file, true);
     Ok(file)
 }
@@ -5250,6 +5262,17 @@ mod tests {
     use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
     /// Of edits without their lock, one to a line.
+    /// Risk: no copy and no second save of a sidecar on a mount whose files are another user's. The
+    /// release tests hold it on a real one.
+    #[test]
+    fn a_mode_that_the_mount_refuses_fails_no_write() {
+        let set = |errno| super::if_the_mount_can(Err(io::Error::from_raw_os_error(errno)));
+        for passed in [libc::EPERM, libc::ENOTSUP, libc::ENOSYS] {
+            assert!(set(passed).is_ok());
+        }
+        assert!(set(libc::EIO).is_err() && set(libc::ENOSPC).is_err());
+    }
+
     fn lock_warnings() -> String {
         let warnings = super::take_lock_warnings();
         let texts: Vec<String> = warnings.iter().map(super::Failure::text).collect();

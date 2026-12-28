@@ -95,6 +95,11 @@ if [ "$(id -u)" = 0 ]; then
         && truncate -s 16M /opt/card.img && mkfs.vfat -n CARD /opt/card.img >/dev/null \
         && mkdir -p /mnt/card; then
         loop_mount /opt/card.img /mnt/card uid=$(id -u tester),gid=$(id -g tester)
+        # And one whose files all show as root's, which everyone may write, as an fstab line with
+        # only umask=000 mounts a disk.
+        truncate -s 16M /opt/open-card.img && mkfs.vfat -n OPEN /opt/open-card.img >/dev/null \
+            && mkdir -p /mnt/open-card
+        loop_mount /opt/open-card.img /mnt/open-card umask=000
     fi
     # The sftp:// folder of the check of network folders: an sshd on localhost that lets the
     # tester in with a key. ssh finds its keys in the home folder of /etc/passwd, not in $HOME.
@@ -2436,6 +2441,32 @@ else
     answer /tmp/card-link; key ctrl+c; until_file $card/a.jpg 2
     quit
     expect "a Copy To the card of a name FAT allows lands there" "$(ls $card | grep -c '^a.jpg$')" 1
+fi
+
+section "a disk whose files show as another user's: a Copy To it, and its sidecars saved twice"
+# Only a real mount refuses the mode and the time of the user's own new file (EPERM).
+card=/mnt/card
+others=/mnt/open-card
+if ! grep -q " $others vfat " /proc/mounts; then
+    fail "no FAT file system at $others: run.sh's containers need --privileged for a loop device"
+else
+    d=/tmp/to-open-card
+    rm -rf $d $others/*; mkdir -p $d
+    convert -size 64x64 xc:red $d/a.jpg
+    config xmp_stars=true
+    start $d/a.jpg
+    answer $others; key ctrl+c; until_file $others/a.jpg 2
+    quit
+    expect "a Copy To a disk of another user's files lands there" "$(cmp $d/a.jpg $others/a.jpg 2>&1)" ""
+    note "old: 0.139.0 says Operation not permitted, and copies nothing"
+    cp $d/a.jpg $others/b.jpg
+    start $others/b.jpg
+    for stars in 2 4; do
+        key alt+$stars
+        until_ok "grep -q 'Rating[^0-9]*$stars' $others/b.jpg.xmp" 3
+    done
+    quit
+    expect "a sidecar there saved a second time" "$(grep -o 'Rating[^0-9]*[0-9]' $others/b.jpg.xmp | grep -o '[0-9]$')" 4
 fi
 
 section "the usual operations on an rclone mount and on an sftp:// folder Glimt mounts with gio"
