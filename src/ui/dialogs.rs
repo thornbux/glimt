@@ -416,7 +416,6 @@ impl crate::App {
 
     /// In a thread of its own, so the window does not freeze.
     pub(crate) fn pick(&mut self, ctx: &egui::Context, purpose: Pick) {
-        use std::os::unix::ffi::OsStringExt;
         // One at a time: a second dialog's answer would replace the first's, whose copy or move
         // would then never happen.
         if self.dialogs.file_dialog.is_some() {
@@ -474,19 +473,13 @@ impl crate::App {
             // `--remote … --wait` does not answer in between: the look at the name picked, and then
             // the answer, which carries this pointer on.
             let pointer = tx.pointer();
-            let picked = match output {
-                Err(e) => {
-                    let _ = notices
-                        .send_error(tf!("No file dialog (install zenity or kdialog): {e}", e));
+            let picked = output
+                .map_err(|e| tf!("No file dialog (install zenity or kdialog): {e}", e))
+                .and_then(path_picked)
+                .unwrap_or_else(|why| {
+                    let _ = notices.send_error(why);
                     None
-                }
-                // Cancel exits with status 1 in both.
-                Ok(o) if !o.status.success() => None,
-                Ok(mut o) => {
-                    o.stdout.pop_if(|b| *b == b'\n');
-                    Some(PathBuf::from(std::ffi::OsString::from_vec(o.stdout)))
-                }
-            };
+                });
             // The save replaces only the file the chooser asked to replace, or, when nothing was
             // there, never a file that came since.
             let at_pick = match &picked {
@@ -1602,6 +1595,26 @@ fn run_chooser(
     }
 }
 
+/// `None` for Cancel, which exits with status 1 in both choosers. Any other failure is told, with
+/// the last line of its errors, as GTK's warnings come before it.
+fn path_picked(mut chooser: std::process::Output) -> Result<Option<PathBuf>, ShownText> {
+    use std::os::unix::ffi::OsStringExt;
+    match chooser.status.code() {
+        Some(0) => {
+            chooser.stdout.pop_if(|b| *b == b'\n');
+            Ok(Some(PathBuf::from(OsString::from_vec(chooser.stdout))))
+        }
+        Some(1) => Ok(None),
+        _ => {
+            let errors = String::from_utf8_lossy(&chooser.stderr);
+            let last = errors.lines().rev().find(|line| !line.trim().is_empty());
+            let status = chooser.status.to_string();
+            let why = ShownText::from_file_text_on_one_line(last.unwrap_or(&status));
+            Err(tf!("The file dialog failed: {why}", why))
+        }
+    }
+}
+
 /// Split at `FOLDERS_SEPARATOR`. `None` when a part is not a full path, as opening the parts could
 /// then open other folders than those picked.
 fn picked_folders(answer: &[u8]) -> Option<Vec<PathBuf>> {
@@ -1658,6 +1671,25 @@ mod tests {
     use std::fs;
     use std::process;
     use std::time::Duration;
+
+    /// Risk: a file dialog that cannot open its window does nothing and says nothing, as Cancel.
+    #[test]
+    fn a_chooser_that_fails_is_told() {
+        use std::os::unix::process::ExitStatusExt;
+        let ended = |raw: i32, stdout: &str, stderr: &str| {
+            super::path_picked(process::Output {
+                status: process::ExitStatus::from_raw(raw),
+                stdout: stdout.into(),
+                stderr: stderr.into(),
+            })
+        };
+        assert_eq!(ended(0, "/a.png\n", ""), Ok(Some("/a.png".into())));
+        assert_eq!(ended(1 << 8, "", "a warning"), Ok(None));
+        let failed = ended(255 << 8, "", "a warning\ncannot open display\n\n").unwrap_err();
+        assert_eq!(failed, "The file dialog failed: cannot open display");
+        let killed = ended(11, "", "").unwrap_err();
+        assert!(killed.contains("signal: 11"), "{killed}");
+    }
 
     /// Risk: an image the search hides goes into the list, or the rows' order is lost.
     #[test]

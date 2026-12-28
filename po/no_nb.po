@@ -1204,6 +1204,10 @@ msgstr "Ingen samlinger ennå"
 msgid "No EXIF data"
 msgstr "Ingen EXIF-data"
 
+#: src/ui/dialogs.rs
+msgid "The file dialog failed: {why}"
+msgstr "Fildialogen feilet: {why}"
+
 #: src/main.rs
 msgid "No file dialog (install zenity or kdialog): {e}"
 msgstr "Ingen fildialog (installer zenity eller kdialog): {e}"

@@ -1338,6 +1338,11 @@ msgstr "Ei vielä kokoelmia"
 msgid "No EXIF data"
 msgstr "Ei EXIF-tietoja"
 
+#: src/ui/dialogs.rs
+#, fuzzy
+msgid "The file dialog failed: {why}"
+msgstr "Tiedostoikkuna epäonnistui: {why}"
+
 #: src/main.rs
 #, fuzzy
 msgid "No file dialog (install zenity or kdialog): {e}"

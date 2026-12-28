@@ -1338,6 +1338,11 @@ msgstr "Brak kolekcji"
 msgid "No EXIF data"
 msgstr "Brak danych EXIF"
 
+#: src/ui/dialogs.rs
+#, fuzzy
+msgid "The file dialog failed: {why}"
+msgstr "Okno wyboru plików nie zadziałało: {why}"
+
 #: src/main.rs
 #, fuzzy
 msgid "No file dialog (install zenity or kdialog): {e}"

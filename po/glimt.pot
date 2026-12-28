@@ -1214,6 +1214,10 @@ msgstr ""
 msgid "No EXIF data"
 msgstr ""
 
+#: src/ui/dialogs.rs
+msgid "The file dialog failed: {why}"
+msgstr ""
+
 #: src/main.rs
 msgid "No file dialog (install zenity or kdialog): {e}"
 msgstr ""

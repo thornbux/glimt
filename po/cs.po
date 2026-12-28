@@ -1503,6 +1503,11 @@ msgstr "Zatím žádné kolekce"
 msgid "No EXIF data"
 msgstr "Žádná data EXIF"
 
+#: src/ui/dialogs.rs
+#, fuzzy
+msgid "The file dialog failed: {why}"
+msgstr "Dialog pro výběr souboru selhal: {why}"
+
 #: src/main.rs
 #, fuzzy
 msgid "No file dialog (install zenity or kdialog): {e}"

@@ -1338,6 +1338,11 @@ msgstr "Ingen samlinger endnu"
 msgid "No EXIF data"
 msgstr "Ingen EXIF-data"
 
+#: src/ui/dialogs.rs
+#, fuzzy
+msgid "The file dialog failed: {why}"
+msgstr "Fildialogen mislykkedes: {why}"
+
 #: src/main.rs
 #, fuzzy
 msgid "No file dialog (install zenity or kdialog): {e}"

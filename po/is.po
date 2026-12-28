@@ -1338,6 +1338,11 @@ msgstr "Engin söfn enn"
 msgid "No EXIF data"
 msgstr "Engin EXIF-gögn"
 
+#: src/ui/dialogs.rs
+#, fuzzy
+msgid "The file dialog failed: {why}"
+msgstr "Skráarglugginn brást: {why}"
+
 #: src/main.rs
 #, fuzzy
 msgid "No file dialog (install zenity or kdialog): {e}"
