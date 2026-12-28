@@ -2821,6 +2821,11 @@ msgstr "Rückgängig"
 msgid "Nothing to undo"
 msgstr "Nichts rückgängig zu machen"
 
+#: src/files/transfer_plan.rs
+#, fuzzy
+msgid "cannot tell whether it is still the same file"
+msgstr "es lässt sich nicht feststellen, ob es noch dieselbe Datei ist"
+
 #: src/files/file_ops.rs
 #, fuzzy
 msgid "another file has taken its place"

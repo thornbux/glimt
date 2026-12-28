@@ -2821,6 +2821,11 @@ msgstr "Fortryd"
 msgid "Nothing to undo"
 msgstr "Intet at fortryde"
 
+#: src/files/transfer_plan.rs
+#, fuzzy
+msgid "cannot tell whether it is still the same file"
+msgstr "kan ikke afgøre, om det stadig er den samme fil"
+
 #: src/files/file_ops.rs
 #, fuzzy
 msgid "another file has taken its place"

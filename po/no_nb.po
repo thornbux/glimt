@@ -744,6 +744,10 @@ msgstr "Eksporterer"
 msgid "Nothing to undo"
 msgstr "Ingenting å angre"
 
+#: src/files/transfer_plan.rs
+msgid "cannot tell whether it is still the same file"
+msgstr "kan ikke avgjøre om det fortsatt er den samme filen"
+
 #: src/files/file_ops.rs
 msgid "another file has taken its place"
 msgstr "en annen fil har tatt plassen"

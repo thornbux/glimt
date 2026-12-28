@@ -2821,6 +2821,11 @@ msgstr "Ångra"
 msgid "Nothing to undo"
 msgstr "Inget att ångra"
 
+#: src/files/transfer_plan.rs
+#, fuzzy
+msgid "cannot tell whether it is still the same file"
+msgstr "kan inte avgöra om det fortfarande är samma fil"
+
 #: src/files/file_ops.rs
 #, fuzzy
 msgid "another file has taken its place"

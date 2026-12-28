@@ -928,6 +928,11 @@ msgstr "Exportando"
 msgid "Nothing to undo"
 msgstr "Nada para desfazer"
 
+#: src/files/transfer_plan.rs
+#, fuzzy
+msgid "cannot tell whether it is still the same file"
+msgstr "não é possível saber se ainda é o mesmo arquivo"
+
 #: src/files/file_ops.rs
 #, fuzzy
 msgid "another file has taken its place"

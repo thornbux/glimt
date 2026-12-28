@@ -45,7 +45,7 @@ enum PhotoBack {
 #[derive(Clone, Copy)]
 enum Fingerprints<'a> {
     Picked(&'a PickedFingerprints),
-    AtTheMove(&'a [FileFingerprint]),
+    AtTheMove(&'a [Option<FileFingerprint>]),
 }
 
 impl Fingerprints<'_> {
@@ -67,8 +67,10 @@ impl Fingerprints<'_> {
                 Ok((checked, picked.picked_as(path).ok_or_else(not_taken)?))
             }
             Fingerprints::AtTheMove(prints) => {
-                let still = crate::files::file_io::still_as_fingerprinted(path, prints[i]);
-                Ok((still.ok_or(Stayed::Replaced)?, prints[i]))
+                let print = prints[i].ok_or(Stayed::NotKnown)?;
+                let still = crate::files::file_io::still_as_fingerprinted(path, print)
+                    .map_err(Stayed::StepFailed)?;
+                Ok((still.ok_or(Stayed::Replaced)?, print))
             }
         }
     }
@@ -156,8 +158,7 @@ pub(crate) fn put_files(
 /// For the Undo of a move, each with its sidecar (`put_photos`). A file that cannot go back, as
 /// when its old name is taken or the step failed, stays where it is and is among the files left to
 /// be undone again. One that another file has replaced at its new name is not among them, as no
-/// later Undo can take it back. One whose look there failed counts as replaced
-/// (`still_as_fingerprinted`).
+/// later Undo can take it back, and neither is one without a fingerprint.
 pub(crate) fn move_back(pairs: Vec<Moved>) -> MovedBack {
     let pairs = pairs
         .into_iter()
@@ -597,12 +598,37 @@ mod tests {
         share.cannot_rename_in_one_step();
         share.unlink_fails(&to.join("a.xmp"), libc::EPERM);
         let (back, left, errors) =
-            super::move_back(vec![(from.join("a.cr2"), to.join("a.cr2"), now)]);
+            super::move_back(vec![(from.join("a.cr2"), to.join("a.cr2"), Some(now))]);
         drop(share);
         assert!(back.is_empty() && left.len() == 1, "{errors:?}");
         assert!(errors[0].contains("stays where it was"), "{}", errors[0]);
         assert_eq!(fs::read_to_string(to.join("a.cr2.xmp")).unwrap(), "own");
         assert_eq!(fs::read_dir(&from).unwrap().count(), 0);
+    }
+
+    /// Risk: a share that drops for a moment at Ctrl+Z is told as another file at the name, and the
+    /// Undo lets go of the photo (#444).
+    #[test]
+    fn a_move_whose_look_failed_can_be_undone_again() {
+        use crate::files::file_ops::with_fingerprint;
+        let dir = temp_dir();
+        let (old, new) = (dir.join("a.jpg"), dir.join("to/a.jpg"));
+        fs::create_dir_all(dir.join("to")).unwrap();
+        fs::write(&new, "a").unwrap();
+        let pair = with_fingerprint(&(old.clone(), new.clone())).unwrap();
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        share.fails(&new, libc::EIO);
+        let (back, left, errors) = super::move_back(vec![pair]);
+        assert!(back.is_empty() && left.len() == 1, "{errors:?}");
+        assert!(errors[0].contains("Input/output error"), "{}", errors[0]);
+        // Without a fingerprint, another file could have the name, so it stays.
+        let not_known = with_fingerprint(&(old.clone(), new.clone())).unwrap();
+        drop(share);
+        let (back, dropped, errors) = super::move_back(vec![not_known]);
+        assert!(back.is_empty() && dropped.is_empty() && new.exists());
+        assert!(errors[0].contains("cannot tell"), "{}", errors[0]);
+        assert_eq!(super::move_back(left).0.len(), 1);
+        assert!(old.exists());
     }
 
     /// Two RAW files of one name stem move together. When the first one's own sidecar cannot
@@ -646,7 +672,7 @@ mod tests {
         let _socket = std::os::unix::net::UnixListener::bind(to.join("a.cr2.xmp")).unwrap();
         let moved = |n: &str| {
             let now = file_io::fingerprint(&to.join(n)).unwrap();
-            (from.join(n), to.join(n), now)
+            (from.join(n), to.join(n), Some(now))
         };
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         share.cannot_rename_in_one_step();
@@ -672,7 +698,7 @@ mod tests {
         let moved = |n: &str| {
             fs::write(to.join(n), n).unwrap();
             let now = file_io::fingerprint(&to.join(n)).unwrap();
-            (from.join(n), to.join(n), now)
+            (from.join(n), to.join(n), Some(now))
         };
         let pairs = vec![moved("a.jpg"), moved("b.jpg"), moved("c.jpg")];
         lock_even_if_poisoned(&BREAKING_FILES).push(to.join("b.jpg"));
@@ -716,7 +742,7 @@ mod tests {
             MOUNT_TABLES_PARSED.get()
         );
         let moved = (put.iter())
-            .map(|(from, to)| (from.clone(), to.clone(), file_io::fingerprint(to).unwrap()))
+            .map(|(from, to)| (from.clone(), to.clone(), file_io::fingerprint(to)))
             .collect();
         MOUNT_TABLES_PARSED.set(0);
         let (back, _, errors) = super::move_back(moved);
@@ -994,7 +1020,7 @@ mod tests {
         let _socket = std::os::unix::net::UnixListener::bind(to.join("a.cr2.xmp")).unwrap();
         let moved = |n: &str| {
             let now = file_io::fingerprint(&to.join(n)).unwrap();
-            (from.join(n), to.join(n), now)
+            (from.join(n), to.join(n), Some(now))
         };
         // a.cr2 alone, and then with another RAW file of its stem, which takes the stem's sidecar.
         for pairs in [vec![moved("a.cr2")], vec![moved("a.cr2"), moved("a.nef")]] {
@@ -1143,7 +1169,7 @@ mod tests {
                 let pairs = (put.iter())
                     .map(|(f, t)| {
                         let now = file_io::fingerprint(t).unwrap();
-                        (f.clone(), t.clone(), now)
+                        (f.clone(), t.clone(), Some(now))
                     })
                     .collect();
                 let (back, left, errors) = super::move_back(pairs);
@@ -1370,7 +1396,7 @@ mod tests {
                 let job = super::Job::new("Moving", 1, jobs::JobWrites::TheFiles, Vec::new());
                 let job = Arc::new(job);
                 let picked = with_fingerprints(vec![photo.clone()]);
-                let at_move = file_io::fingerprint(&photo).unwrap();
+                let at_move = file_io::fingerprint(&photo);
                 let share = Share(SimulatedShare::over(&dir), way);
                 fault(source, target, &job, &share);
                 let (errors, counted_as) = match way {
@@ -1720,7 +1746,7 @@ mod tests {
         use crate::support::test_support::{CaseJob, CaseTo};
         match (&case.to, case.job) {
             (CaseTo::Names(before), CaseJob::UndoOfAMove) => {
-                let fingerprint = |now| file_io::fingerprint(now).unwrap();
+                let fingerprint = |now| file_io::fingerprint(now);
                 let moved = (before.iter().zip(&case.picked))
                     .map(|(before, now)| (before.clone(), now.clone(), fingerprint(now)))
                     .collect();

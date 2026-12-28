@@ -2821,6 +2821,11 @@ msgstr "Annulla"
 msgid "Nothing to undo"
 msgstr "Niente da annullare"
 
+#: src/files/transfer_plan.rs
+#, fuzzy
+msgid "cannot tell whether it is still the same file"
+msgstr "impossibile stabilire se è ancora lo stesso file"
+
 #: src/files/file_ops.rs
 #, fuzzy
 msgid "another file has taken its place"

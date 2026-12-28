@@ -1067,7 +1067,8 @@ pub(crate) fn make_sidecar(
     let inside = read_embedded(path)?;
     let _lock = lock_sidecar(path);
     // As in `fill_in_sidecar`, but nothing is told, as nobody asked for this sidecar.
-    let is_the_one_read = before.is_some_and(|f| still_as_fingerprinted(path, f).is_some());
+    let is_the_one_read =
+        before.is_some_and(|f| matches!(still_as_fingerprinted(path, f), Ok(Some(_))));
     if is_left_out() || !is_the_one_read {
         return Ok(false);
     }

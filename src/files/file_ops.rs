@@ -136,8 +136,9 @@ pub(crate) enum FilesMoved {
 
 /// A file moved or renamed, `(from, to, fingerprint)`, as Undo puts it back. The fingerprint is the
 /// file's at `to`. When Glimt itself writes the file anew there (a turn saved), it takes the new
-/// fingerprint.
-pub(crate) type Moved = (PathBuf, PathBuf, FileFingerprint);
+/// fingerprint. It is `None` when the look for it failed, as on a share that dropped for a moment.
+/// Undo then leaves the file and says so, as another file may have its name.
+pub(crate) type Moved = (PathBuf, PathBuf, Option<FileFingerprint>);
 
 /// What waits for a look at a folder before its job (its real path, its file system), which
 /// `App::wait_for_look_up_before_the_job` waits for in the background. It runs in the window's
@@ -2002,11 +2003,11 @@ impl crate::App {
                     || (to.file_name().is_some_and(|n| names.contains(n))
                         && real_path(to).is_some_and(|t| real.contains(&t)))
             };
-            // A file put there later is still told apart by it. One that is gone has nothing left
-            // to put back.
-            pairs.retain_mut(|(_, to, old)| {
-                !same(to) || fingerprint(to).map(|now| *old = now).is_some()
-            });
+            // A file put there later is still told apart by it. One whose look fails stays without
+            // (`Moved`), so that Undo tells of it.
+            for (_, to, old) in pairs.iter_mut().filter(|(_, to, _)| same(to)) {
+                *old = fingerprint(to);
+            }
         }
     }
 
@@ -2674,7 +2675,8 @@ fn names_frames_are_saved_at(
 
 /// For Undo. `None` when nothing is at `to` any more.
 pub(super) fn with_fingerprint((from, to): &(PathBuf, PathBuf)) -> Option<Moved> {
-    Some((from.clone(), to.clone(), fingerprint(to)?))
+    let look = crate::files::file_io::fingerprint_if_there(to).transpose()?;
+    Some((from.clone(), to.clone(), look.ok()))
 }
 
 /// To look up `(from, to)` pairs by the old path.
@@ -4227,7 +4229,7 @@ mod tests {
         app.file_operations.undo = Some(super::Undo::Move(vec![(
             a.clone(),
             dir.join("c.png"),
-            (None, 0, (0, 0)),
+            Some((None, 0, (0, 0))),
         )]));
         app.undo(&ctx);
         assert!(app.file_operations.undo.is_some());
@@ -6178,7 +6180,7 @@ mod tests {
         let share = SimulatedShare::over(&dir);
         share.loses_answers_from(&to.join("a.jpg"), libc::EIO);
         let (back, left, errors) =
-            super::move_back(vec![(from.join("a.jpg"), to.join("a.jpg"), now)]);
+            super::move_back(vec![(from.join("a.jpg"), to.join("a.jpg"), Some(now))]);
         drop(share);
         assert!(
             back.len() == 1 && left.is_empty() && errors.is_empty(),
@@ -6510,11 +6512,51 @@ mod tests {
         app.file_operations.undo = Some(super::Undo::Rename(vec![(
             dir.join("b.png"),
             dir.join("a.png"),
-            fingerprint,
+            Some(fingerprint),
         )]));
         open_now(&mut app, &ctx, empty.clone());
         app.undo(&ctx);
         wait_until(&mut app, &ctx, |a| !a.working());
+    }
+
+    /// Of a rename. Risk: the photo is told as replaced by another file, and Ctrl+Z lets go of it,
+    /// or a turn saved while the share is away takes the photo out of the Undo untold (#444).
+    #[test]
+    fn an_undo_is_kept_when_the_look_at_its_file_fails() {
+        let dir = temp_dir();
+        let (a, b, empty) = (dir.join("a.png"), dir.join("b.png"), dir.join("empty"));
+        fs::create_dir_all(&empty).unwrap();
+        save_images(&dir, 2, &["a.png"]);
+        let (mut app, ctx) = app_on(&empty);
+        let undo = vec![super::with_fingerprint(&(b.clone(), a.clone())).unwrap()];
+        app.file_operations.undo = Some(super::Undo::Rename(undo));
+        let share = SimulatedShare::over(&dir);
+        share.fails(&a, libc::EIO);
+        app.undo(&ctx);
+        wait_until(&mut app, &ctx, |app| {
+            !app.working() && app.file_operations.undo.is_some()
+        });
+        let told = app.notice.text().unwrap_or_default().to_owned();
+        assert!(told.contains("Input/output error"), "{told}");
+        drop(share);
+        app.undo(&ctx);
+        wait_until(&mut app, &ctx, |app| !app.working() && b.exists());
+        assert!(!a.exists() && app.file_operations.undo.is_none());
+
+        let undo = vec![super::with_fingerprint(&(a.clone(), b.clone())).unwrap()];
+        app.file_operations.undo = Some(super::Undo::Rename(undo));
+        let share = SimulatedShare::over(&dir);
+        share.fails(&b, libc::EIO);
+        app.written_anew(slice::from_ref(&b));
+        drop(share);
+        app.notice.clear();
+        app.undo(&ctx);
+        wait_until(&mut app, &ctx, |app| {
+            !app.working() && app.notice.text().is_some()
+        });
+        let told = app.notice.text().unwrap_or_default().to_owned();
+        assert!(told.contains("cannot tell"), "{told}");
+        assert!(b.exists() && !a.exists());
     }
 
     /// The window starts the next operation on them once no work runs. Risk: that operation is
@@ -8556,7 +8598,7 @@ mod tests {
         fs::write(dir.join("moved/1.png"), "turned").unwrap();
         std::os::unix::fs::symlink(dir.join("moved"), dir.join("link")).unwrap();
         let (mut app, _ctx) = app_on(&dir);
-        let none = (None, 0, (0, 0));
+        let none = Some((None, 0, (0, 0)));
         let pairs = (0..10_000).map(|n| {
             let name = format!("{n}.png");
             (

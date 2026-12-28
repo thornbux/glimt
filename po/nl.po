@@ -2821,6 +2821,11 @@ msgstr "Ongedaan maken"
 msgid "Nothing to undo"
 msgstr "Niets om ongedaan te maken"
 
+#: src/files/transfer_plan.rs
+#, fuzzy
+msgid "cannot tell whether it is still the same file"
+msgstr "kan niet bepalen of het nog hetzelfde bestand is"
+
 #: src/files/file_ops.rs
 #, fuzzy
 msgid "another file has taken its place"

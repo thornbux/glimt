@@ -14,7 +14,7 @@ use crate::files::new_names::name_in_the_way_told;
 use crate::files::rename_plan::{
     AfterAFailure, PhotoToRename, PhotosOfSteps, RenamePlan, StepEnded, StepNeeds, after_a_failure,
 };
-use crate::files::renames::{NamesAfterAFailure, RenameFailed, RenameOutcome};
+use crate::files::renames::{LeftAlone, NamesAfterAFailure, RenameFailed, RenameOutcome};
 use crate::files::transfer_plan::StepFailed;
 use crate::support::format::{ShownText, escaped_file_name, escaped_name};
 use crate::support::lang::tr;
@@ -40,13 +40,23 @@ pub(super) fn rename_undoable(
     // Each file is looked at again under its sidecar's lock, right before it is renamed
     // (`rename_files_planned_in`), because another window's Rename Many may swap its name
     // meanwhile.
-    let left_alone: Vec<usize> = (0..from.len())
-        .filter(|&k| picked.still_the_one_picked(&from[k]).is_err())
-        .collect();
-    let pairs: Vec<(PathBuf, PathBuf)> = (from.into_iter().zip(to).enumerate())
-        .filter(|(k, _)| left_alone.binary_search(k).is_err())
-        .map(|(_, pair)| pair)
-        .collect();
+    let (mut left_alone, mut pairs, mut not_looked_at) = (Vec::new(), Vec::new(), Vec::new());
+    for (k, (now, new)) in from.into_iter().zip(to).enumerate() {
+        let why = match picked.still_the_one_picked(&now) {
+            Ok(_) => {
+                pairs.push((now, new));
+                continue;
+            }
+            // Of the system, so the look failed. Glimt's own errors tell of another file.
+            Err(e) if e.raw_os_error().is_some() => {
+                not_looked_at.push((new, now.clone(), picked.picked_as(&now)));
+                LeftAlone::LookFailed(e)
+            }
+            Err(_) if undoing.is_some() && picked.picked_as(&now).is_none() => LeftAlone::NotKnown,
+            Err(_) => LeftAlone::AnotherFile,
+        };
+        left_alone.push((k, why));
+    }
     let (kept_from, kept_to) = pairs.iter().cloned().unzip();
     let renamed = match pairs.is_empty() {
         true => Ok(None),
@@ -61,19 +71,22 @@ pub(super) fn rename_undoable(
     };
     // An Undo that failed put the names back, so what it still has to do is the rename it was asked
     // to undo, from the old name to the name the file has now. A file left under a hidden name has
-    // nothing at its name, so it drops out here and the journal repairs it.
+    // nothing at its name, so it drops out here and the journal repairs it. A file whose look
+    // failed is still to be put back, whatever became of the others.
     let undo = match (undoing, result.is_ok()) {
         (None, true) => {
             let undo: Vec<Moved> = pairs.iter().filter_map(with_fingerprint).collect();
             (!undo.is_empty()).then_some(ReportedUndo::New(Undo::Rename(undo), undo_on_the_way))
         }
-        (Some(undo_taken), false) => {
-            let undo: Vec<Moved> = (pairs.iter())
+        (Some(undo_taken), is_done) => {
+            let failed = if is_done { &[][..] } else { &pairs[..] };
+            let undo: Vec<Moved> = (failed.iter())
                 .filter_map(|(now, before)| with_fingerprint(&(before.clone(), now.clone())))
+                .chain(not_looked_at)
                 .collect();
             (!undo.is_empty()).then_some(ReportedUndo::Remainder(Undo::Rename(undo), undo_taken))
         }
-        _ => None,
+        (None, false) => None,
     };
     RenameOutcome {
         result,

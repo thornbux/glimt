@@ -35,6 +35,8 @@ pub(crate) enum Stayed {
     /// Another file has taken the place of the one that a Move put there, which its Undo was to
     /// take back.
     Replaced,
+    /// No look after the Move gave its fingerprint, so its Undo cannot tell it from another file.
+    NotKnown,
     /// `new_names::name_in_the_way`.
     NameInTheWay(PathBuf),
     /// The photo's own.
@@ -75,13 +77,15 @@ impl PhotoOutcome {
     /// answer that it is gone, so it then keeps `at_move`, which a file moved back and forth keeps.
     /// A photo whose way was refused stays with `at_move`, and one whose place another file has
     /// taken is let go, as no later Undo can take it back.
-    pub(crate) fn in_the_undo(&self, at_move: FileFingerprint) -> InTheUndo {
+    pub(crate) fn in_the_undo(&self, at_move: Option<FileFingerprint>) -> InTheUndo {
         match self {
             PhotoOutcome::AtNewName(_) | PhotoOutcome::Broke(StepLeft::AtNewName) => {
                 InTheUndo::MovedBack
             }
-            PhotoOutcome::WentBack(_, now) => InTheUndo::Kept(now.unwrap_or(at_move)),
-            PhotoOutcome::Stayed(Stayed::NotAsPicked(_) | Stayed::Replaced) => InTheUndo::Dropped,
+            PhotoOutcome::WentBack(_, now) => InTheUndo::Kept(now.or(at_move)),
+            PhotoOutcome::Stayed(Stayed::NotAsPicked(_) | Stayed::Replaced | Stayed::NotKnown) => {
+                InTheUndo::Dropped
+            }
             PhotoOutcome::Stayed(
                 Stayed::NameInTheWay(_) | Stayed::StepFailed(_) | Stayed::Stopped,
             )
@@ -102,6 +106,7 @@ impl PhotoOutcome {
             PhotoOutcome::Stayed(Stayed::Replaced) => {
                 at(from, &tr("another file has taken its place"))
             }
+            PhotoOutcome::Stayed(Stayed::NotKnown) => at(from, &not_known_to_be_the_same()),
             PhotoOutcome::Stayed(Stayed::NameInTheWay(name)) => {
                 let e = std::io::Error::from(std::io::ErrorKind::AlreadyExists);
                 at(&name, &e)
@@ -119,8 +124,8 @@ pub(crate) enum InTheUndo {
     /// The Undo lets go of it.
     MovedBack,
     /// To be undone again, with this fingerprint.
-    Kept(FileFingerprint),
-    /// Another file has taken the photo's place, so the Undo lets go of it.
+    Kept(Option<FileFingerprint>),
+    /// Another file has taken the photo's place, or none can tell, so the Undo lets go of it.
     Dropped,
 }
 
@@ -253,6 +258,11 @@ impl<'a> Leaving<'a> {
     pub(crate) fn stays(&mut self, path: &Path) {
         self.moving.remove(&path.to_path_buf());
     }
+}
+
+/// Why an Undo leaves a file whose fingerprint no look gave.
+pub(super) fn not_known_to_be_the_same() -> ShownText {
+    tr("cannot tell whether it is still the same file")
 }
 
 /// For a photo that was copied or moved (`transfer`).
@@ -793,6 +803,7 @@ mod tests {
         use InTheUndo::{Dropped, Kept, MovedBack};
         use PhotoOutcome::{AtNewName as PutThere, Broke, WentBack};
         let (at_move, now) = ((Some((1, 2)), 5, (6, 0)), (Some((1, 2)), 5, (7, 0)));
+        let at_move = Some(at_move);
         let error = || io::Error::from(io::ErrorKind::PermissionDenied);
         let told = || vec![ShownText::from("a sidecar left behind")];
         let stayed = PhotoOutcome::Stayed;
@@ -801,7 +812,13 @@ mod tests {
         let rows: Vec<(PhotoOutcome, bool, bool, InTheUndo, bool)> = vec![
             (PutThere(Vec::new()), true, true, MovedBack, false),
             (PutThere(told()), true, true, MovedBack, true),
-            (WentBack(told(), Some(now)), false, false, Kept(now), true),
+            (
+                WentBack(told(), Some(now)),
+                false,
+                false,
+                Kept(Some(now)),
+                true,
+            ),
             (WentBack(told(), None), false, false, Kept(at_move), true),
             (
                 stayed(Stayed::NotAsPicked(error())),
@@ -811,6 +828,7 @@ mod tests {
                 true,
             ),
             (stayed(Stayed::Replaced), false, false, Dropped, true),
+            (stayed(Stayed::NotKnown), false, false, Dropped, true),
             (
                 stayed(Stayed::NameInTheWay(to.to_owned())),
                 false,

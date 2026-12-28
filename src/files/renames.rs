@@ -5,6 +5,7 @@ use crate::files::file_io::{ListedFile, PickedFiles};
 use crate::files::file_ops::{JobAfterLookUp, Names, ReportedUndo, UndoUntilStarted};
 use crate::files::journal;
 use crate::files::new_names::{NOT_ON_FAT, file_system_type_or_test, not_renamed, refused_on_fat};
+use crate::files::transfer_plan::not_known_to_be_the_same;
 #[cfg(feature = "marks")]
 use crate::metadata::marks::MovesKnownFrom;
 use crate::model::listing::pattern_name;
@@ -35,11 +36,21 @@ pub(crate) struct RenameJob {
     pub(super) marks_at_new_names: journal::MarksAtNewNames,
 }
 
-/// What a rename's thread answers: how it went, the places in the job of the files that an Undo
-/// left alone because other files have taken their names (in order), and the Undo it leaves.
+/// Why a rename left a file at its name.
+pub(super) enum LeftAlone {
+    /// Its name holds another file, or it was written since, or it is gone.
+    AnotherFile,
+    /// An Undo without its fingerprint (`Moved`).
+    NotKnown,
+    /// Which tells neither, so an Undo can be tried again.
+    LookFailed(std::io::Error),
+}
+
+/// What a rename's thread answers: how it went, the places in the job of the files it left alone
+/// (in order), each with why, and the Undo it leaves.
 pub(crate) struct RenameOutcome {
     pub(super) result: Result<(), RenameFailed>,
-    pub(super) left_alone: Vec<usize>,
+    pub(super) left_alone: Vec<(usize, LeftAlone)>,
     /// The Undo of a rename that went through, with the token the rename took when it started, or
     /// the remainder of an Undo that failed, with the token of Ctrl+Z's take. The outcome holds the
     /// token until the window has taken the Undo, so Ctrl+Z waits for it, and no outcome can leave
@@ -296,18 +307,22 @@ impl crate::App {
         let stopped = names == Some(NamesAfterAFailure::PutBackByAStop);
         let result = result.map_err(|e| e.text);
         let failed = result.is_err();
+        let is_left_alone = |k: usize| left_alone.binary_search_by_key(&k, |l| l.0).is_ok();
         // The files left alone are told by name, as an Undo of a move tells them.
-        let other = match job.undoing {
-            true => tr("another file has taken its place"),
-            false => tr("the file was changed meanwhile"),
-        };
         let mut errors: Vec<ShownText> = (left_alone.iter())
-            .map(|&k| {
-                tf!(
-                    "{name}: {e}",
-                    name = escaped_name(&job.from[k]),
-                    e = other.clone()
-                )
+            .map(|(k, why)| {
+                let name = escaped_name(&job.from[*k]);
+                match why {
+                    LeftAlone::LookFailed(e) => tf!("{name}: {e}", name, e),
+                    LeftAlone::NotKnown => tf!("{name}: {e}", name, e = not_known_to_be_the_same()),
+                    LeftAlone::AnotherFile => {
+                        let e = match job.undoing {
+                            true => tr("another file has taken its place"),
+                            false => tr("the file was changed meanwhile"),
+                        };
+                        tf!("{name}: {e}", name, e)
+                    }
+                }
             })
             .collect();
         let told = if !errors.is_empty() {
@@ -336,7 +351,7 @@ impl crate::App {
         // By their old names, because the list may have changed while the files were renamed. When
         // nothing was renamed, the names stay.
         let renamed: Vec<(PathBuf, PathBuf)> = (job.from.iter().zip(&job.to).enumerate())
-            .filter(|(k, _)| left_alone.binary_search(k).is_err())
+            .filter(|(k, _)| !is_left_alone(*k))
             .map(|(_, (f, t))| (f.clone(), t.clone()))
             .collect();
         // A failed rename that put every old name back takes back to each photo the marks set
@@ -373,7 +388,7 @@ impl crate::App {
         // changed while the files were renamed.
         if let Some(k) = job.shown
             && !failed
-            && left_alone.binary_search(&k).is_err()
+            && !is_left_alone(k)
             && self.is_file(self.list.shown(), &job.from[k])
             && let Ok(rel) = job.to[k].strip_prefix(self.folder.dir())
         {

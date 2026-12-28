@@ -687,11 +687,14 @@ impl PickedFiles {
     }
 
     /// With the fingerprints Glimt noted after its own operation on them. An Undo gives them, so
-    /// that it leaves alone a file another program put at the name.
-    pub(crate) fn recorded(recorded: Vec<(PathBuf, FileFingerprint)>) -> PickedFiles {
+    /// that it leaves alone a file another program put at the name. One without a fingerprint
+    /// counts as changed.
+    pub(crate) fn recorded(
+        recorded: Vec<(PathBuf, impl Into<Option<FileFingerprint>>)>,
+    ) -> PickedFiles {
         let (paths, fingerprints): (Vec<PathBuf>, Vec<Option<FileFingerprint>>) = (recorded
             .into_iter())
-        .map(|(path, f)| (path, Some(f)))
+        .map(|(path, f)| (path, f.into()))
         .unzip();
         PickedFiles::with_fingerprints(paths, Listed::default(), fingerprints)
     }
@@ -4768,11 +4771,13 @@ pub(crate) fn fingerprint(path: &Path) -> Option<FileFingerprint> {
 }
 
 /// `before` was noted after Glimt's own move of the file or link at `path`. `None` when it has
-/// another fingerprint or the look failed.
-pub(crate) fn still_as_fingerprinted(path: &Path, before: FileFingerprint) -> Option<Checked<'_>> {
-    fingerprint(path)
-        .filter(|&now| same_fingerprint(before, now))
-        .map(|_| Checked { path })
+/// another fingerprint or is gone, and the error of a look that failed, which tells neither.
+pub(crate) fn still_as_fingerprinted(
+    path: &Path,
+    before: FileFingerprint,
+) -> std::io::Result<Option<Checked<'_>>> {
+    let now = fingerprint_if_there(path)?;
+    Ok((now.filter(|&now| same_fingerprint(before, now))).map(|_| Checked { path }))
 }
 
 /// Of the file or link at `path`. NotFound when nothing is there.

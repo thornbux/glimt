@@ -2821,6 +2821,11 @@ msgstr "Afturkalla"
 msgid "Nothing to undo"
 msgstr "Ekkert að afturkalla"
 
+#: src/files/transfer_plan.rs
+#, fuzzy
+msgid "cannot tell whether it is still the same file"
+msgstr "ekki er hægt að sjá hvort þetta er enn sama skráin"
+
 #: src/files/file_ops.rs
 #, fuzzy
 msgid "another file has taken its place"

@@ -2821,6 +2821,11 @@ msgstr "Deshacer"
 msgid "Nothing to undo"
 msgstr "Nada que deshacer"
 
+#: src/files/transfer_plan.rs
+#, fuzzy
+msgid "cannot tell whether it is still the same file"
+msgstr "no se puede saber si sigue siendo el mismo archivo"
+
 #: src/files/file_ops.rs
 #, fuzzy
 msgid "another file has taken its place"
