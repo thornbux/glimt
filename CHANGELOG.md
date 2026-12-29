@@ -7,9 +7,10 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- In full screen the zoom buttons lie at the bottom, and move up only while the film strip shows.
-  Before, they always kept clear of it, which on a phone held sideways put them in the middle of the
-  image. The strip shows when the pointer is at the bottom beside the buttons, no longer on them.
+- In full screen the zoom buttons lie at the bottom, and move up only while the film strip or a
+  notice shows. Before, they always kept clear of the strip, which on a phone held sideways put them
+  in the middle of the image. The strip shows when the pointer is at the bottom well beside the
+  buttons, no longer on them, and nearer the bottom than before.
 
 ## [0.144.0] - 2026-12-29
 

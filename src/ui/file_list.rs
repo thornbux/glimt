@@ -22,7 +22,7 @@ use crate::ui::menus::{
     button, checkbox, radio_choice, scroll_menu, selectable, small_button, submenu,
 };
 use crate::ui::workers::spawn_thumbnailers;
-use crate::viewer::image_buttons::zoom_row;
+use crate::viewer::image_buttons::{SIZE, zoom_row};
 use crate::viewer::view::{Failure, broken_mark, pane_map, pane_map_size};
 use crate::{files::config, model::collections, tf, ui::theme};
 use eframe::egui;
@@ -1094,9 +1094,10 @@ impl crate::App {
             true => row.top(),
             false => row.top().max(strip.top()),
         };
+        // Also a button's width beside them, for a pointer that comes on a slant.
+        let near_buttons = row.expand2(egui::vec2(SIZE, 0.0)).with_max_y(area.bottom());
         ui.rect_contains_pointer(area.with_min_y(top))
-            && (self.panel.is_filmstrip_shown
-                || !ui.rect_contains_pointer(row.with_max_y(area.bottom())))
+            && (self.panel.is_filmstrip_shown || !ui.rect_contains_pointer(near_buttons))
     }
 
     /// Along the bottom of `area` in full screen, while the pointer is near the bottom. Returns the

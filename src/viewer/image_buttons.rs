@@ -8,7 +8,8 @@ use eframe::egui;
 
 /// In seconds, as long as the pointer stays in full screen.
 const SHOWN_FOR: f32 = 2.0;
-const SIZE: f32 = 48.0;
+/// Of a button.
+pub(crate) const SIZE: f32 = 48.0;
 const MARGIN: f32 = 16.0;
 
 /// Between the middles of two of the zoom's buttons.
@@ -21,7 +22,8 @@ impl crate::App {
     /// the second of two quick clicks can come after the first reached the end, and would turn full
     /// screen on as a double click. A tap has no pointer once the finger is off, so it shows them
     /// for as long as a movement does, and the next tap presses one. The zoom's lie over
-    /// the card of a `notice`, and are left out when it is taller than a film strip.
+    /// the card of a `notice`, and are left out when it reaches higher than a film
+    /// strip would.
     pub(super) fn image_buttons(
         &self,
         ui: &egui::Ui,
@@ -300,6 +302,9 @@ mod tests {
             let got = point_at(&mut app, pos2(middle, y));
             assert!(is_at(got, low), "{got:?} with the pointer at {y}");
         }
+        // On a slanted way from Next to Zoom In.
+        let got = point_at(&mut app, pos2(middle + 130.0, 318.0));
+        assert!(is_at(got, low), "{got:?} on a slanted way");
         // Beside them, then along the strip and up to the buttons over it, and away.
         for (x, y, want) in [
             (100.0, 360.0, high),
