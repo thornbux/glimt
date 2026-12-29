@@ -15,8 +15,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - In a narrow window the status bar's texts no longer lie on top of each other. The number of images
-  and a job's progress are cut so that Stop stays in the window, and what has no room is left out:
-  first the zoom, then the file's size, then the image's. An offer of a newer version waits for a
+  and a job's progress are cut to make room for its Stop, and what has no room is left out: first
+  the zoom, then the file's size, then the image's. An offer of a newer version waits for a
   wider window.
 
 ## [0.143.0] - 2026-12-28

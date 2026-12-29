@@ -2103,8 +2103,11 @@ impl crate::App {
     }
 
     /// The counts and sizes are on the left, and the shown image (or the pane under the pointer) on
-    /// the right. In a narrow window the counts are cut, then the job's line, so that its Stop
-    /// stays in the window, and what else has no room is left out.
+    /// the right. In a narrow window the counts are cut, then the job's line, to make room for its
+    /// Stop, and what else has no room is left out.
+    ///
+    /// shortcut: the two menus are drawn whole, so long titles can still push Stop out; cut the
+    /// sort title when that matters.
     pub(crate) fn status_bar(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
         // Waits until the bar is drawn, which reads the list's length and places as they were when
         // it began.
@@ -2166,7 +2169,6 @@ impl crate::App {
                 self.sort_menu(ctx, ui);
                 types_changed = self.types_menu(ui);
                 ui.separator();
-                // The release tests look for the hidden count on its own.
                 let job = self.file_operations.job_told().map(Job::line);
                 let button = self.width_of_job_button(ui);
                 let taken = job.as_ref().map_or(0.0, |line| {
