@@ -5,6 +5,10 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.144.1] - 2026-12-29
+
+The new candidate for 1.0, in place of 0.144.0: without serious faults in use, it becomes 1.0.0.
+
 ### Fixed
 
 - In full screen the zoom buttons lie at the bottom, and move up only while the film strip or a
@@ -5993,7 +5997,8 @@ The first release. Glimt is not 1.0 yet: it is in daily use, but expect rough ed
 - Remote control from the command line: `glimt --remote` and `--remote-all`.
 - Remembers the folder, window size and position.
 
-[Unreleased]: https://github.com/thornbux/glimt/compare/v0.144.0...HEAD
+[Unreleased]: https://github.com/thornbux/glimt/compare/v0.144.1...HEAD
+[0.144.1]: https://github.com/thornbux/glimt/compare/v0.144.0...v0.144.1
 [0.144.0]: https://github.com/thornbux/glimt/compare/v0.143.0...v0.144.0
 [0.143.0]: https://github.com/thornbux/glimt/compare/v0.142.0...v0.143.0
 [0.142.0]: https://github.com/thornbux/glimt/compare/v0.141.0...v0.142.0
