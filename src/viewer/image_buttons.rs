@@ -174,8 +174,8 @@ mod tests {
     use crate::support::test_support::{app_on, click_at, temp_dir, wait_until};
     use crate::ui::actions::Action;
     use eframe::egui::{
-        Event, Pos2, RawInput, Rect, Shape, TouchDeviceId, TouchId, TouchPhase, ViewportCommand,
-        ViewportId, pos2, vec2,
+        Event, Pos2, RawInput, Rect, Shape, TouchDeviceId, TouchId, TouchPhase, Vec2,
+        ViewportCommand, ViewportId, pos2, vec2,
     };
 
     /// The buttons show while the pointer moves and stay under one that is on them, and two quick
@@ -267,10 +267,9 @@ mod tests {
         let (mut app, ctx) = app_on(&dir);
         app.config.thumbnail_size = 2;
         wait_until(&mut app, &ctx, |a| !a.working());
-        let screen = vec2(819.0, 378.0);
         let mut time = 1.0;
         // Moves the pointer and returns the height of Zoom In, and whether the strip is drawn.
-        let mut point_at = |app: &mut crate::App, at: Pos2| {
+        let mut point_at = |app: &mut crate::App, screen: Vec2, at: Pos2| {
             let mut shapes = Vec::new();
             // A pointer is over what the frame before drew.
             for _ in 0..3 {
@@ -296,14 +295,15 @@ mod tests {
         let (low, high) = (378.0 - 40.0, 378.0 - 168.0 - 40.0);
         let is_at =
             |(y, strip): (f32, bool), want: f32| (y - want).abs() < 4.0 && strip == (want == high);
+        let screen = vec2(819.0, 378.0);
         let middle = screen.x / 2.0;
         // Straight down to the buttons.
         for y in [100.0, 250.0, 300.0, low, 377.0 - 14.0] {
-            let got = point_at(&mut app, pos2(middle, y));
+            let got = point_at(&mut app, screen, pos2(middle, y));
             assert!(is_at(got, low), "{got:?} with the pointer at {y}");
         }
         // On a slanted way from Next to Zoom In.
-        let got = point_at(&mut app, pos2(middle + 130.0, 318.0));
+        let got = point_at(&mut app, screen, pos2(middle + 130.0, 318.0));
         assert!(is_at(got, low), "{got:?} on a slanted way");
         // Beside them, then along the strip and up to the buttons over it, and away.
         for (x, y, want) in [
@@ -313,9 +313,13 @@ mod tests {
             (middle, high, high),
             (middle, 100.0, low),
         ] {
-            let got = point_at(&mut app, pos2(x, y));
+            let got = point_at(&mut app, screen, pos2(x, y));
             assert!(is_at(got, want), "{got:?} with the pointer at {x}, {y}");
         }
+        // On an upright phone there is room beside the buttons to bring the strip.
+        let upright = vec2(378.0, 819.0);
+        assert!(!point_at(&mut app, upright, pos2(189.0, 400.0)).1);
+        assert!(point_at(&mut app, upright, pos2(50.0, 819.0 - 40.0)).1);
     }
 
     /// Risk: on a touch screen the buttons go with the finger, and no tap can press one (#441).

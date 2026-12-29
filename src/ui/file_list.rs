@@ -1094,10 +1094,17 @@ impl crate::App {
             true => row.top(),
             false => row.top().max(strip.top()),
         };
-        // Also a button's width beside them, for a pointer that comes on a slant.
-        let near_buttons = row.expand2(egui::vec2(SIZE, 0.0)).with_max_y(area.bottom());
+        // Also a little beside them, for a pointer that comes on a slant from Next: up to a
+        // button's width, and less on an upright phone, where that way is steep and the strip needs
+        // the room.
+        let beside = ((area.width() - row.width()) / 8.0).clamp(0.0, SIZE);
+        let near_buttons = [
+            row.expand2(egui::vec2(beside, 0.0)),
+            row.with_max_y(area.bottom()),
+        ];
         ui.rect_contains_pointer(area.with_min_y(top))
-            && (self.panel.is_filmstrip_shown || !ui.rect_contains_pointer(near_buttons))
+            && (self.panel.is_filmstrip_shown
+                || !near_buttons.iter().any(|r| ui.rect_contains_pointer(*r)))
     }
 
     /// Along the bottom of `area` in full screen, while the pointer is near the bottom. Returns the
