@@ -8,8 +8,8 @@ images to several hundred thousand. The name *Glimt* is Norwegian for "glimpse".
 
 **Website, download, screenshots and user guide: [glimt.pario.no](https://glimt.pario.no)**
 
-> **Early days.** Glimt has not reached version 1.0. It is used every day, but rough edges are
-> to be expected. Bug reports, ideas and fixes are welcome: open an issue or send a pull request
+> **Close to 1.0.** The newest release is the candidate for version 1.0: it becomes 1.0.0 when
+> daily use finds no serious fault in it. Bug reports, ideas and fixes are welcome: open an issue or send a pull request
 > (see [CONTRIBUTING.md](CONTRIBUTING.md)). What changed in each release is in
 > [CHANGELOG.md](CHANGELOG.md); report security issues as [SECURITY.md](SECURITY.md) says.
 
@@ -33,13 +33,13 @@ images to several hundred thousand. The name *Glimt* is Norwegian for "glimpse".
 |---|---|
 | [Download](https://glimt.pario.no/download/) | The packages, and how to check a download |
 | [Getting started](https://glimt.pario.no/getting-started/) | Opening a folder, the keys used most, searching |
-| [Features](https://glimt.pario.no/features/) and [screenshots](https://glimt.pario.no/screenshots/) | What Glimt does, and what it looks like |
+| [Features](https://glimt.pario.no/features/) | What Glimt does, with screenshots |
 | [Tools and formats](https://glimt.pario.no/tools-and-formats/) | The formats, the formats you can add, the tools and how to write one |
 | [Coming from Lightroom](https://glimt.pario.no/coming-from-lightroom/) | Importing a Lightroom Classic catalog |
-| [Command line](https://glimt.pario.no/command-line/) | Start options and remote control (also `man glimt`) |
+| [Command line](https://glimt.pario.no/scripts-and-ai/#command-line) | Start options and remote control (also `man glimt`) |
 | [Scripts and AI](https://glimt.pario.no/scripts-and-ai/) | Scripts and assistants working with Glimt, safely |
-| [Troubleshooting](https://glimt.pario.no/troubleshooting/) and [FAQ](https://glimt.pario.no/faq/) | When something does not work |
-| [Files and privacy](https://glimt.pario.no/files-and-privacy/) | What Glimt writes, and that it sends nothing |
+| [FAQ](https://glimt.pario.no/faq/) and [troubleshooting](https://glimt.pario.no/faq/#when-something-does-not-work) | Questions, and when something does not work |
+| [Files and privacy](https://glimt.pario.no/faq/#files-and-privacy) | What Glimt writes, that it has no telemetry, and when it uses the network |
 | [User guide](https://glimt.pario.no/user-guide/) | The whole manual, as Help → Help Manual (F1) shows it |
 
 ## Building
@@ -138,6 +138,7 @@ install -Dm644 docs/glimt.1 ~/.local/share/man/man1/glimt.1
 | Showing images | OpenGL 3 (EGL, with the system's driver such as Mesa), xkbcommon, and the Wayland or X11 libraries; the `.deb` and `.rpm` install all but the driver | none |
 | Open / Copy / Move dialogs | `zenity` | `kdialog` |
 | Move to trash, network shares, Open With | `gio` (glib) and GVfs; in the Flatpak the desktop portals | `xdg-open` for Open With; Glimt moves files to the trash itself (`.Trash/UID` or `.Trash-UID` on another disk), but not on a network share |
+| Set as Wallpaper, the screen's colour profile, and the desktop's dark style, accent colour and contrast | `gdbus` (glib, with `gio`) | none: Glimt says why the wallpaper was not set, and leaves the rest at its defaults |
 | Import Lightroom Catalog | `sqlite3`, 3.37 or newer | none |
 | HEIC, AVIF, video previews | `ffmpeg` and `ffprobe` (8.0 or newer for HEIC) | none |
 | Full detail when zoomed into a JPEG too large for one texture or decode (a side longer than the graphics' largest texture, often 16384 pixels, or over about 180 megapixels) | `djpeg` (libjpeg-turbo-progs) | the JPEG decoded whole, at the largest texture or at 1/2, 1/4 or 1/8 of its size |
@@ -176,6 +177,7 @@ of the photo folders.
 | Distribution | Desktop | Session | How |
 |---|---|---|---|
 | Ubuntu 26.04.1 LTS (glibc 2.43, Mesa) | GNOME 50.1 | Wayland | Daily use |
+| Ubuntu 26.04.1 LTS | GNOME 50.1 | Wayland | By hand: the Flatpak bundle, and the screen reader Orca |
 | Ubuntu 26.04.1 LTS | none (Xvfb) | X11 | Automated checks and the screenshots |
 
 CI builds and tests on GitHub's current Ubuntu. Reports from other distributions and desktops
