@@ -586,8 +586,8 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
          what it found. Preferences → Start and system can check once a day, a few seconds after \
          the start; that is off until you turn it on. The site sees only your IP address, and \
          Glimt downloads nothing.\n\n\
-         A newer version shows in the status bar: a click opens the download page, and Dismiss \
-         hides it until a still newer version is out.",
+         A newer version shows in the status bar, when the bar is shown and has room for it: a \
+         click opens the download page, and Dismiss hides it until a still newer version is out.",
     ),
     (
         "Checking images",
@@ -752,7 +752,8 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
          thumbnails. The lists name the files of each folder, so turn the setting off before \
          looking at private folders. Clear saved lists removes them all, and so does turning \
          the setting off.\n\n\
-         View also shows or hides the toolbar and the folder path, and Preferences the search \
+         View also shows or hides the toolbar, the status bar and the folder path, and \
+         Preferences the search \
          field and each file's size and date in the list. While a folder is read, a thin line \
          pulses at the bottom of the file list; Preferences turns it off, and it is left out when \
          the desktop asks for less motion (animations off). A click opens a menu; with one open, \

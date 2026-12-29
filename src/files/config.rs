@@ -502,7 +502,7 @@ config! {
     auto_refresh: bool = true,
     /// By their EXIF orientation (Geeqie: "Auto rotate image using Exif information").
     auto_rotate: bool = true,
-    /// In the Types menu in the status bar, as the two below.
+    /// In the Types menu in the status bar and View → File Types, as the two below.
     list_images: bool = true,
     list_raw: bool = true,
     /// Files and folders whose names start with a dot.

@@ -2103,8 +2103,8 @@ impl crate::App {
     }
 
     /// The counts and sizes are on the left, and the shown image (or the pane under the pointer) on
-    /// the right. In a narrow window the counts are cut to leave room for a job's Stop and the
-    /// image's place, and what else has no room is left out.
+    /// the right. In a narrow window the counts are cut, then the job's line, so that its Stop
+    /// stays in the window, and what else has no room is left out.
     pub(crate) fn status_bar(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
         // Waits until the bar is drawn, which reads the list's length and places as they were when
         // it began.
@@ -2167,21 +2167,27 @@ impl crate::App {
                 types_changed = self.types_menu(ui);
                 ui.separator();
                 // The release tests look for the hidden count on its own.
-                let width = self.width_for_counts(ui, n);
-                let label = ui
-                    .scope(|ui| {
-                        ui.set_max_width(width);
-                        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
-                        ui.show_label(&left)
-                    })
-                    .inner;
-                crate::support::test_hooks::noted(&label, &hidden);
-                if let Some(counted) = &counted {
-                    crate::support::test_hooks::noted(&label, counted);
+                let job = self.file_operations.job_told().map(Job::line);
+                let button = self.width_of_job_button(ui);
+                let taken = job.as_ref().map_or(0.0, |line| {
+                    separator_width(ui) + text_width(ui, line) + button
+                });
+                let width = ui.available_width() - taken - self.width_of_place(ui, n);
+                // Beside a job in a narrow window there may be no room for them at all.
+                let shows_counts = job.is_none() || width > 0.0;
+                if shows_counts {
+                    // The release tests look for the hidden count on its own.
+                    let label = cut_label(ui, &left, width);
+                    crate::support::test_hooks::noted(&label, &hidden);
+                    if let Some(counted) = &counted {
+                        crate::support::test_hooks::noted(&label, counted);
+                    }
                 }
-                if let Some(job) = self.file_operations.job_told() {
-                    ui.separator();
-                    ui.show_label(job.line());
+                if let Some(line) = &job {
+                    if shows_counts {
+                        ui.separator();
+                    }
+                    cut_label(ui, line, ui.available_width() - button);
                     match self.file_operations.jobs() {
                         [job] => stop_or_stopping(ui, job, |ui| small_button(ui, tr("Stop"))),
                         jobs => jobs_menu(ui, jobs),
@@ -2199,19 +2205,19 @@ impl crate::App {
         }
     }
 
-    /// What a job and the image's place, in a list of `n` files, leave of the bar.
-    fn width_for_counts(&mut self, ui: &egui::Ui, n: usize) -> f32 {
-        let mut taken = 0.0;
-        if let Some(job) = self.file_operations.job_told() {
-            let button = match self.file_operations.jobs() {
-                [_] => tr("Stopping…"),
-                jobs => with_caret(&count(jobs.len(), "job"), theme::icon::CARET_UP),
-            };
-            let spacing = ui.spacing();
-            taken += separator_width(ui) + text_width(ui, &job.line()) + text_width(ui, &button);
-            taken += spacing.item_spacing.x + 2.0 * spacing.button_padding.x;
-        }
-        (ui.available_width() - taken - self.width_of_place(ui, n)).max(0.0)
+    /// Of Stop, or the button for several jobs, with the space before it. Zero without one.
+    fn width_of_job_button(&self, ui: &egui::Ui) -> f32 {
+        let text = match self.file_operations.jobs() {
+            [] => return 0.0,
+            [job] => match job.state() {
+                JobState::Running(StopButton::Shown) => tr("Stop"),
+                JobState::Stopping => tr("Stopping…"),
+                JobState::Running(StopButton::Hidden) | JobState::Finishing => return 0.0,
+            },
+            jobs => with_caret(&count(jobs.len(), "job"), theme::icon::CARET_UP),
+        };
+        let spacing = ui.spacing();
+        2.0 * spacing.item_spacing.x + 2.0 * spacing.button_padding.x + text_width(ui, &text)
     }
 
     /// Of the image's place in the list of `n` files, which stays when the rest is left out.
@@ -2254,8 +2260,8 @@ impl crate::App {
     }
 
     /// Of the shown image, or of the pane under the pointer, in a list of `n` files:
-    /// "4000 × 3000 · 2.3 MB · 3 / 16", then the zoom. Without room for all of it, the zoom is left
-    /// out first, then the file's size, then the image's.
+    /// "4000 × 3000 · 2.3 MB · 3 / 16", then the zoom. Without room for all of it, the map of the
+    /// panes is left out first, then the zoom, the file's size and the image's.
     fn status_of_shown_image(&mut self, ui: &mut egui::Ui, n: usize) {
         if n == 0 {
             return;
@@ -2642,6 +2648,16 @@ fn job_row(ui: &mut egui::Ui, job: &Job) {
         stop.widget_info(|| crate::ui::menus::spoken(egui::Role::Button, true, &said));
         crate::support::test_hooks::noted(&stop, &format!("Stop, {}", job.activity))
     });
+}
+
+/// At most `width` wide. The whole text shows under the pointer when it is cut.
+fn cut_label(ui: &mut egui::Ui, text: &ShownText, width: f32) -> egui::Response {
+    ui.scope(|ui| {
+        ui.set_max_width(width.max(0.0));
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+        ui.show_label(text)
+    })
+    .inner
 }
 
 /// On one line, as a label draws it.
@@ -3219,7 +3235,6 @@ mod tests {
         assert_eq!(left, 0, "the images were not left out");
     }
 
-    /// Risk: a Stop meant for one job also ends the other (#427).
     /// In a window as wide as a phone's the texts lay on top of each other, and Stop outside the
     /// window.
     #[test]
@@ -3260,9 +3275,11 @@ mod tests {
             let texts = texts_at(&mut app, width as f32);
             assert!(texts.iter().any(|t| t.ends_with("1 / 2")), "{texts:?}");
         }
-        let job = app.start_job_of("Copying", 3, Copies, Vec::new()).unwrap();
+        let job = app
+            .start_job_of("Copying", 3000, Copies, Vec::new())
+            .unwrap();
         let _stop = job.offer_stop();
-        for width in [480, 600, 1000] {
+        for width in [360, 420, 480, 600, 1000] {
             let texts = texts_at(&mut app, width as f32);
             assert!(texts.iter().any(|t| t == "Stop"), "{texts:?}");
         }
@@ -3288,6 +3305,7 @@ mod tests {
         assert!(!app.shows_status_bar(&ctx, later));
     }
 
+    /// Risk: a Stop meant for one job also ends the other (#427).
     #[test]
     fn a_stop_in_the_list_of_jobs_reaches_only_its_job() {
         use crate::files::jobs::JobWrites::Copies;

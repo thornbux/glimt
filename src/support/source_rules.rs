@@ -3473,11 +3473,23 @@ fn every_setting_has_a_control_in_preferences() {
         ("view_filter", "View → Filter"),
         ("sort_manager", "View → Sort Manager"),
         ("sort_move", "the sort manager's Copy and Move"),
-        ("sort", "the status bar's sort menu"),
-        ("sort_ascending", "the status bar's sort menu"),
-        ("sort_case_sensitive", "the status bar's sort menu"),
-        ("list_images", "the status bar's Types menu"),
-        ("list_raw", "the status bar's Types menu"),
+        ("sort", "the status bar's sort menu and View → Sort"),
+        (
+            "sort_ascending",
+            "the status bar's sort menu and View → Sort",
+        ),
+        (
+            "sort_case_sensitive",
+            "the status bar's sort menu and View → Sort",
+        ),
+        (
+            "list_images",
+            "the status bar's Types menu and View → File Types",
+        ),
+        (
+            "list_raw",
+            "the status bar's Types menu and View → File Types",
+        ),
         ("show_hidden", "View → Show Hidden Files"),
         ("search_case_sensitive", "the search field's Case box"),
         ("projector_pointer", "Window → Projector"),
