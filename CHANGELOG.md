@@ -5,6 +5,12 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- In full screen the zoom buttons lie at the bottom, and move up only while the film strip shows.
+  Before, they always kept clear of it, which on a phone held sideways put them in the middle of the
+  image. The strip shows when the pointer is at the bottom beside the buttons, no longer on them.
+
 ## [0.144.0] - 2026-12-29
 
 The new candidate for 1.0, in place of 0.143.0: without serious faults in use, it becomes 1.0.0.
