@@ -39,6 +39,7 @@ const LOOK: &[&str] = &[
     "Send a correction",
     "Show the file name search",
     "Show the folder path",
+    "Show the status bar",
     "Show the toolbar",
     "Small",
     "Theme",
@@ -891,6 +892,8 @@ impl crate::App {
             Action::Toolbar,
             tr("Show the toolbar"),
         );
+        let status = tr("Show the status bar");
+        self.toggle_box(ui, self.config.status_bar, Action::StatusBar, status);
         let path = tr("Show the folder path");
         self.toggle_box(ui, self.config.path_bar, Action::PathBar, path);
         let c = &mut self.config;

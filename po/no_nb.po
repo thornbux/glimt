@@ -461,6 +461,10 @@ msgid "Show Toolbar"
 msgstr "Vis verktøylinjen"
 
 #: src/ui/actions.rs
+msgid "Show Status Bar"
+msgstr "Vis statuslinja"
+
+#: src/ui/actions.rs
 msgid "Slower"
 msgstr "Tregere"
 
@@ -1934,6 +1938,10 @@ msgid "Show the toolbar"
 msgstr "Vis verktøylinjen"
 
 #: src/ui/preferences.rs
+msgid "Show the status bar"
+msgstr "Vis statuslinja"
+
+#: src/ui/preferences.rs
 msgid "Show thumbnails in the file list (T)"
 msgstr "Vis miniatyrbilder i fillisten (T)"
 
@@ -2601,6 +2609,10 @@ msgstr "ingen: tolkes som {input}"
 msgid "Sort by name"
 msgstr "Sorter etter navn"
 
+#: src/ui/menus.rs
+msgid "Sort"
+msgstr "Sortering"
+
 #: src/model/listing.rs
 msgid "Sort by number"
 msgstr "Sorter etter nummer"
@@ -2632,6 +2644,10 @@ msgstr "Sorter etter filendelse"
 #: src/ui/file_list.rs
 msgid "All types"
 msgstr "Alle typer"
+
+#: src/ui/menus.rs
+msgid "File Types"
+msgstr "Filtyper"
 
 #: src/ui/file_list.rs
 msgid "No types"

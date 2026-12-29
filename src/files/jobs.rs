@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// The files themselves (a move, delete or rename), new files from them (a copy), or only their
 /// sidecars (keywords, comments, stars, a Lightroom import).
@@ -96,6 +96,11 @@ impl Job {
         } else {
             JobState::Running(StopButton::Hidden)
         }
+    }
+
+    /// How long until it has taken more than a moment, zero once it has.
+    pub(crate) fn time_until_long(&self, now: Instant) -> Duration {
+        Duration::from_secs(1).saturating_sub(now.saturating_duration_since(self.started))
     }
 
     /// Such as "Copying 120 of 3,000…".

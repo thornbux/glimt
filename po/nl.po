@@ -555,6 +555,11 @@ msgstr "Werkbalk tonen"
 
 #: src/ui/actions.rs
 #, fuzzy
+msgid "Show Status Bar"
+msgstr "Statusbalk tonen"
+
+#: src/ui/actions.rs
+#, fuzzy
 msgid "Slower"
 msgstr "Langzamer"
 
@@ -2210,6 +2215,11 @@ msgstr "De werkbalk tonen"
 
 #: src/ui/preferences.rs
 #, fuzzy
+msgid "Show the status bar"
+msgstr "De statusbalk tonen"
+
+#: src/ui/preferences.rs
+#, fuzzy
 msgid "Show thumbnails in the file list (T)"
 msgstr "Miniaturen tonen in de bestandslijst (T)"
 
@@ -3233,6 +3243,11 @@ msgstr "geen: aangenomen als {input}"
 msgid "Sort by name"
 msgstr "Sorteren op naam"
 
+#: src/ui/menus.rs
+#, fuzzy
+msgid "Sort"
+msgstr "Sortering"
+
 #: src/model/listing.rs
 #, fuzzy
 msgid "Sort by number"
@@ -3272,6 +3287,11 @@ msgstr "Sorteren op extensie"
 #, fuzzy
 msgid "All types"
 msgstr "Alle typen"
+
+#: src/ui/menus.rs
+#, fuzzy
+msgid "File Types"
+msgstr "Bestandstypen"
 
 #: src/ui/file_list.rs
 #, fuzzy

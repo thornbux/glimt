@@ -555,6 +555,11 @@ msgstr "Mostra la barra degli strumenti"
 
 #: src/ui/actions.rs
 #, fuzzy
+msgid "Show Status Bar"
+msgstr "Mostra la barra di stato"
+
+#: src/ui/actions.rs
+#, fuzzy
 msgid "Slower"
 msgstr "Più lento"
 
@@ -2210,6 +2215,11 @@ msgstr "Mostra la barra degli strumenti"
 
 #: src/ui/preferences.rs
 #, fuzzy
+msgid "Show the status bar"
+msgstr "Mostra la barra di stato"
+
+#: src/ui/preferences.rs
+#, fuzzy
 msgid "Show thumbnails in the file list (T)"
 msgstr "Mostra miniature nell'elenco file (T)"
 
@@ -3233,6 +3243,11 @@ msgstr "nessuno: considerato {input}"
 msgid "Sort by name"
 msgstr "Ordina per nome"
 
+#: src/ui/menus.rs
+#, fuzzy
+msgid "Sort"
+msgstr "Ordinamento"
+
 #: src/model/listing.rs
 #, fuzzy
 msgid "Sort by number"
@@ -3272,6 +3287,11 @@ msgstr "Ordina per estensione"
 #, fuzzy
 msgid "All types"
 msgstr "Tutti i tipi"
+
+#: src/ui/menus.rs
+#, fuzzy
+msgid "File Types"
+msgstr "Tipi di file"
 
 #: src/ui/file_list.rs
 #, fuzzy

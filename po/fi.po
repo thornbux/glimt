@@ -555,6 +555,11 @@ msgstr "Näytä työkalupalkki"
 
 #: src/ui/actions.rs
 #, fuzzy
+msgid "Show Status Bar"
+msgstr "Näytä tilarivi"
+
+#: src/ui/actions.rs
+#, fuzzy
 msgid "Slower"
 msgstr "Hitaammin"
 
@@ -2210,6 +2215,11 @@ msgstr "Näytä työkalupalkki"
 
 #: src/ui/preferences.rs
 #, fuzzy
+msgid "Show the status bar"
+msgstr "Näytä tilarivi"
+
+#: src/ui/preferences.rs
+#, fuzzy
 msgid "Show thumbnails in the file list (T)"
 msgstr "Näytä pienoiskuvat tiedostoluettelossa (T)"
 
@@ -3233,6 +3243,11 @@ msgstr "ei profiilia: tulkitaan {input}"
 msgid "Sort by name"
 msgstr "Lajittele nimen mukaan"
 
+#: src/ui/menus.rs
+#, fuzzy
+msgid "Sort"
+msgstr "Järjestys"
+
 #: src/model/listing.rs
 #, fuzzy
 msgid "Sort by number"
@@ -3272,6 +3287,11 @@ msgstr "Lajittele tiedostopäätteen mukaan"
 #, fuzzy
 msgid "All types"
 msgstr "Kaikki tyypit"
+
+#: src/ui/menus.rs
+#, fuzzy
+msgid "File Types"
+msgstr "Tiedostotyypit"
 
 #: src/ui/file_list.rs
 #, fuzzy

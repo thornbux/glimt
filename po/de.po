@@ -555,6 +555,11 @@ msgstr "Werkzeugleiste anzeigen"
 
 #: src/ui/actions.rs
 #, fuzzy
+msgid "Show Status Bar"
+msgstr "Statusleiste anzeigen"
+
+#: src/ui/actions.rs
+#, fuzzy
 msgid "Slower"
 msgstr "Langsamer"
 
@@ -2210,6 +2215,11 @@ msgstr "Werkzeugleiste anzeigen"
 
 #: src/ui/preferences.rs
 #, fuzzy
+msgid "Show the status bar"
+msgstr "Statusleiste anzeigen"
+
+#: src/ui/preferences.rs
+#, fuzzy
 msgid "Show thumbnails in the file list (T)"
 msgstr "Vorschaubilder in der Dateiliste anzeigen (T)"
 
@@ -3233,6 +3243,11 @@ msgstr "keins: als {input} angenommen"
 msgid "Sort by name"
 msgstr "Nach Name sortieren"
 
+#: src/ui/menus.rs
+#, fuzzy
+msgid "Sort"
+msgstr "Sortierung"
+
 #: src/model/listing.rs
 #, fuzzy
 msgid "Sort by number"
@@ -3272,6 +3287,11 @@ msgstr "Nach Endung sortieren"
 #, fuzzy
 msgid "All types"
 msgstr "Alle Typen"
+
+#: src/ui/menus.rs
+#, fuzzy
+msgid "File Types"
+msgstr "Dateitypen"
 
 #: src/ui/file_list.rs
 #, fuzzy

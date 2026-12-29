@@ -555,6 +555,11 @@ msgstr "Sýna verkfærastiku"
 
 #: src/ui/actions.rs
 #, fuzzy
+msgid "Show Status Bar"
+msgstr "Sýna stöðustiku"
+
+#: src/ui/actions.rs
+#, fuzzy
 msgid "Slower"
 msgstr "Hægar"
 
@@ -2210,6 +2215,11 @@ msgstr "Sýna verkfærastikuna"
 
 #: src/ui/preferences.rs
 #, fuzzy
+msgid "Show the status bar"
+msgstr "Sýna stöðustikuna"
+
+#: src/ui/preferences.rs
+#, fuzzy
 msgid "Show thumbnails in the file list (T)"
 msgstr "Sýna smámyndir í skráalistanum (T)"
 
@@ -3233,6 +3243,11 @@ msgstr "ekkert: túlkað sem {input}"
 msgid "Sort by name"
 msgstr "Raða eftir heiti"
 
+#: src/ui/menus.rs
+#, fuzzy
+msgid "Sort"
+msgstr "Röðun"
+
 #: src/model/listing.rs
 #, fuzzy
 msgid "Sort by number"
@@ -3272,6 +3287,11 @@ msgstr "Raða eftir skráarendingu"
 #, fuzzy
 msgid "All types"
 msgstr "Allar tegundir"
+
+#: src/ui/menus.rs
+#, fuzzy
+msgid "File Types"
+msgstr "Skráargerðir"
 
 #: src/ui/file_list.rs
 #, fuzzy

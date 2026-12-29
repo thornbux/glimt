@@ -360,7 +360,7 @@ impl App {
         self.check_sidecars_window(ctx);
         crate::ui::help::window(ctx, &mut self.help, self.config.delete_key);
         self.focus_ring(ctx);
-        if !bare {
+        if !bare && self.shows_status_bar(ctx, std::time::Instant::now()) {
             self.status_bar(ctx, ui);
         }
         self.side_panel(ctx, ui, !bare);

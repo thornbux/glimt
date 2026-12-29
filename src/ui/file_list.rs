@@ -1411,14 +1411,7 @@ impl crate::App {
     /// which the caller acts on once the bar is drawn, as it changes the list.
     #[must_use]
     fn types_menu(&mut self, ui: &mut egui::Ui) -> bool {
-        let c = &mut self.config;
-        let mut all = vec![
-            (tr("Images"), &mut c.list_images),
-            (ShownText::untranslated("RAW"), &mut c.list_raw),
-        ];
-        if cfg!(feature = "video") {
-            all.push((tr("Videos"), &mut c.list_videos));
-        }
+        let all = self.types_listed();
         let on: Vec<&ShownText> = all.iter().filter(|t| *t.1).map(|t| &t.0).collect();
         let title = match on.len() {
             n if n == all.len() => tr("All types"),
@@ -1427,10 +1420,31 @@ impl crate::App {
         };
         let mut changed = false;
         submenu(ui, with_caret(&title, theme::icon::CARET_DOWN), |ui| {
-            for (label, on) in all {
-                changed |= checkbox(ui, on, label).changed();
-            }
+            changed = self.types_choices(ui);
         });
+        changed
+    }
+
+    /// Those of this build, each with its setting.
+    fn types_listed(&mut self) -> Vec<(ShownText, &mut bool)> {
+        let c = &mut self.config;
+        let mut all = vec![
+            (tr("Images"), &mut c.list_images),
+            (ShownText::untranslated("RAW"), &mut c.list_raw),
+        ];
+        if cfg!(feature = "video") {
+            all.push((tr("Videos"), &mut c.list_videos));
+        }
+        all
+    }
+
+    /// Also in the View menu, which is there without the status bar. Returns as `types_menu`.
+    #[must_use]
+    pub(crate) fn types_choices(&mut self, ui: &mut egui::Ui) -> bool {
+        let mut changed = false;
+        for (label, on) in self.types_listed() {
+            changed |= checkbox(ui, on, label).changed();
+        }
         changed
     }
 
@@ -1442,19 +1456,22 @@ impl crate::App {
 
     /// Geeqie's, in the status bar.
     fn sort_menu(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
-        let mut changed = false;
         let title = with_caret(&tr(self.config.sort.row().2), theme::icon::CARET_DOWN);
-        scroll_menu(ui, title, |ui| {
-            for (sort, _, label) in SORTS {
-                if selectable(ui, self.config.sort == sort, tr(label)).clicked() {
-                    self.config.sort = sort;
-                    changed = true;
-                }
+        scroll_menu(ui, title, |ui| self.sort_choices(ctx, ui));
+    }
+
+    /// Also in the View menu, which is there without the status bar.
+    pub(crate) fn sort_choices(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
+        let mut changed = false;
+        for (sort, _, label) in SORTS {
+            if selectable(ui, self.config.sort == sort, tr(label)).clicked() {
+                self.config.sort = sort;
+                changed = true;
             }
-            ui.separator();
-            changed |= checkbox(ui, &mut self.config.sort_ascending, tr("Ascending")).changed();
-            changed |= checkbox(ui, &mut self.config.sort_case_sensitive, tr("Case")).changed();
-        });
+        }
+        ui.separator();
+        changed |= checkbox(ui, &mut self.config.sort_ascending, tr("Ascending")).changed();
+        changed |= checkbox(ui, &mut self.config.sort_case_sensitive, tr("Case")).changed();
         if changed {
             self.config.save();
             self.sort_changed(ctx);
@@ -2067,6 +2084,22 @@ impl crate::App {
             }
         }
         go_to
+    }
+
+    /// A hidden bar comes for a job that takes more than a moment, as its Stop is there. A short
+    /// one, such as a delete, would only make the image jump.
+    pub(crate) fn shows_status_bar(&self, ctx: &egui::Context, now: Instant) -> bool {
+        if self.config.status_bar {
+            return true;
+        }
+        let waits = self.file_operations.jobs().iter();
+        let Some(wait) = waits.map(|job| job.time_until_long(now)).min() else {
+            return false;
+        };
+        if !wait.is_zero() {
+            ctx.request_repaint_after(wait);
+        }
+        wait.is_zero()
     }
 
     /// The counts and sizes are on the left, and the shown image (or the pane under the pointer) on
@@ -3233,6 +3266,26 @@ mod tests {
             let texts = texts_at(&mut app, width as f32);
             assert!(texts.iter().any(|t| t == "Stop"), "{texts:?}");
         }
+    }
+
+    /// A long copy could not be stopped, nor its progress seen, without the bar.
+    #[test]
+    fn a_hidden_status_bar_comes_for_a_long_job() {
+        use crate::files::jobs::JobWrites::Copies;
+        use crate::support::test_support::app_on;
+        use std::time::{Duration, Instant};
+        let (mut app, ctx) = app_on(Path::new("/none"));
+        let start = Instant::now();
+        let later = start + Duration::from_secs(3600);
+        assert!(app.shows_status_bar(&ctx, start));
+        app.toggle_setting(crate::ui::actions::Action::StatusBar);
+        assert!(!app.shows_status_bar(&ctx, later));
+        let job = app.start_job_of("Copying", 3, Copies, Vec::new()).unwrap();
+        assert!(!app.shows_status_bar(&ctx, start));
+        assert!(app.shows_status_bar(&ctx, later));
+        drop(job);
+        app.file_operations.drop_ended_jobs();
+        assert!(!app.shows_status_bar(&ctx, later));
     }
 
     #[test]

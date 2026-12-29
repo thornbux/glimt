@@ -555,6 +555,11 @@ msgstr "Vis værktøjslinjen"
 
 #: src/ui/actions.rs
 #, fuzzy
+msgid "Show Status Bar"
+msgstr "Vis statuslinjen"
+
+#: src/ui/actions.rs
+#, fuzzy
 msgid "Slower"
 msgstr "Langsommere"
 
@@ -2210,6 +2215,11 @@ msgstr "Vis værktøjslinjen"
 
 #: src/ui/preferences.rs
 #, fuzzy
+msgid "Show the status bar"
+msgstr "Vis statuslinjen"
+
+#: src/ui/preferences.rs
+#, fuzzy
 msgid "Show thumbnails in the file list (T)"
 msgstr "Vis miniaturer i fillisten (T)"
 
@@ -3233,6 +3243,11 @@ msgstr "ingen: tolkes som {input}"
 msgid "Sort by name"
 msgstr "Sortér efter navn"
 
+#: src/ui/menus.rs
+#, fuzzy
+msgid "Sort"
+msgstr "Sortering"
+
 #: src/model/listing.rs
 #, fuzzy
 msgid "Sort by number"
@@ -3272,6 +3287,11 @@ msgstr "Sortér efter filendelse"
 #, fuzzy
 msgid "All types"
 msgstr "Alle typer"
+
+#: src/ui/menus.rs
+#, fuzzy
+msgid "File Types"
+msgstr "Filtyper"
 
 #: src/ui/file_list.rs
 #, fuzzy

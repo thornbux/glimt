@@ -389,7 +389,9 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
          The sort menu at the bottom left sorts by name, number, date, file creation date, \
          EXIF date original, EXIF date digitized, size or extension; the Types menu beside it \
          chooses what the list shows: images, RAW files and videos. The date is when the file \
-         was last changed, its modification time.",
+         was last changed, its modification time. Both are in the View menu too.\n\n\
+         View → Show Status Bar, or Preferences, hides the bar at the bottom. It then shows only \
+         while a copy, a move or other work on files takes more than a second, for its Stop.",
     ),
     (
         "Keywords and comments",

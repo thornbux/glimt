@@ -333,6 +333,7 @@ pub const ALL: &[Action] = &[
     Action::SlideshowFaster,
     Action::SlideshowSlower,
     Action::SortManager,
+    Action::StatusBar,
     Action::Subfolders,
     Action::Thumbnails,
     Action::Toolbar,
@@ -472,6 +473,7 @@ pub(crate) const SCRIPT_ACTIONS: &[Action] = &[
     Action::Slideshow,
     Action::SlideshowFaster,
     Action::SlideshowSlower,
+    Action::StatusBar,
     Action::Subfolders,
     Action::ImageAreaGrid,
     Action::Thumbnails,
@@ -656,6 +658,7 @@ pub enum Action {
     CopyForSharing,
     /// The list as shown, as a plain list of images.
     SaveListAs,
+    StatusBar,
 }
 
 impl Action {
@@ -834,6 +837,7 @@ impl Action {
             Rate5 => "★★★★★",
             IconGrid => "View Images as Icons",
             Toolbar => "Show Toolbar",
+            StatusBar => "Show Status Bar",
             PathBar => "Show Folder Path",
             Thumbnails => "Show Thumbnails",
             ImageAreaGrid => "Thumbnails in Image Area",
@@ -983,6 +987,7 @@ impl Action {
             Rate5 => "\u{e46a}", // star
             IconGrid => "\u{ec8c}",                            // grid-nine
             Toolbar => "\u{eca0}",                             // toolbox
+            StatusBar => "\u{e5a2}",                           // rows
             PathBar => "\u{e89c}",                             // signpost
             Thumbnails => "\u{e836}",                          // images
             ImageAreaGrid => "\u{e464}",                       // squares-four
@@ -1032,12 +1037,12 @@ impl Action {
             | PaneRight | PaneUp | PaneDown | Animate | Subfolders | HiddenFiles
             | OpenCollection | ImportLightroom | SaveListAs | RenameCollection
             | TrashCollection | FindDuplicates | CheckImages | BackUp | FocusSearch | NextPage
-            | PreviousPage | IconGrid | Toolbar | PathBar | Thumbnails | ImageAreaGrid
-            | GridNames | InfoPanel | ExifWindow | FocusKeywords | SortManager | PanView
-            | FolderTree | Refresh | Slideshow | PauseSlideshow | RandomOrder | SlideshowFaster
-            | SlideshowSlower | LeaveFullScreen | NewWindow | WindowTitle | WindowName
-            | Projector | ProjectorPointer | Help | Shortcuts | KeyboardMap | About
-            | CheckForUpdates | CheckSidecars => Target::NoFile,
+            | PreviousPage | IconGrid | Toolbar | StatusBar | PathBar | Thumbnails
+            | ImageAreaGrid | GridNames | InfoPanel | ExifWindow | FocusKeywords | SortManager
+            | PanView | FolderTree | Refresh | Slideshow | PauseSlideshow | RandomOrder
+            | SlideshowFaster | SlideshowSlower | LeaveFullScreen | NewWindow | WindowTitle
+            | WindowName | Projector | ProjectorPointer | Help | Shortcuts | KeyboardMap
+            | About | CheckForUpdates | CheckSidecars => Target::NoFile,
             #[cfg(feature = "marks")]
             SelectMark1 | SelectMark2 | SelectMark3 | SelectMark4 | SelectMark5 | SelectMark6 => {
                 Target::NoFile
@@ -1403,6 +1408,7 @@ impl crate::App {
             }
             Action::PathBar
             | Action::Toolbar
+            | Action::StatusBar
             | Action::InfoPanel
             | Action::SortManager
             | Action::FullScreenInfo

@@ -42,6 +42,7 @@ setting sort_manager
 setting sort_move
 setting folder_tree
 setting toolbar
+setting status_bar
 setting decode_threads
 setting cpu_use
 setting animation_mb
@@ -278,6 +279,7 @@ script Shortcuts
 script Slideshow
 script SlideshowFaster
 script SlideshowSlower
+script StatusBar
 script Subfolders
 script Thumbnails
 script Toolbar

@@ -415,6 +415,8 @@ config! {
     /// Folders as a tree from / (Ctrl+T) instead of the subfolders of the current one.
     folder_tree: bool = false,
     toolbar: bool = true,
+    /// When it is off, the bar shows only while a file job takes more than a moment.
+    status_bar: bool = true,
     /// For all threads: much less memory, and decoding is up to about 8 % slower. It is read only
     /// at startup, because glibc must be set before threads start. It is glibc's M_ARENA_MAX, so
     /// with another C library or allocator it is ignored.

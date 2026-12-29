@@ -716,10 +716,21 @@ impl crate::App {
             menu_toggle(ui, chosen, mode == 2, Action::FitHeight);
             menu_toggle(ui, chosen, mode == 3, Action::FitFill);
         });
+        let ctx = ui.ctx().clone();
+        scroll_menu(ui, with_icon(ui, theme::icon::SORT, tr("Sort")), |ui| {
+            self.sort_choices(&ctx, ui)
+        });
+        let types = with_icon(ui, theme::icon::IMAGE, tr("File Types"));
+        submenu(ui, types, |ui| {
+            if self.types_choices(ui) {
+                self.types_changed(&ctx);
+            }
+        });
         menu_item(ui, chosen, Action::FullScreen);
         menu_item(ui, chosen, Action::HideFileList);
         let c = &self.config;
         menu_toggle(ui, chosen, c.toolbar, Action::Toolbar);
+        menu_toggle(ui, chosen, c.status_bar, Action::StatusBar);
         menu_toggle(ui, chosen, c.path_bar, Action::PathBar);
         menu_toggle(ui, chosen, c.folder_tree, Action::FolderTree);
         let subfolders = self.folder.subfolders_this_session();
@@ -1145,6 +1156,7 @@ impl crate::App {
         let flag = match action {
             Action::PathBar => &mut c.path_bar,
             Action::Toolbar => &mut c.toolbar,
+            Action::StatusBar => &mut c.status_bar,
             Action::FullScreenInfo => &mut c.full_screen_info,
             Action::IconGrid => &mut c.icon_grid,
             Action::FolderTree => &mut c.folder_tree,

@@ -575,6 +575,11 @@ msgstr "Zobrazit nástrojovou lištu"
 
 #: src/ui/actions.rs
 #, fuzzy
+msgid "Show Status Bar"
+msgstr "Zobrazit stavový řádek"
+
+#: src/ui/actions.rs
+#, fuzzy
 msgid "Slower"
 msgstr "Pomaleji"
 
@@ -2418,6 +2423,11 @@ msgstr "Zobrazit nástrojovou lištu"
 
 #: src/ui/preferences.rs
 #, fuzzy
+msgid "Show the status bar"
+msgstr "Zobrazit stavový řádek"
+
+#: src/ui/preferences.rs
+#, fuzzy
 msgid "Show thumbnails in the file list (T)"
 msgstr "Zobrazit náhledy v seznamu souborů (T)"
 
@@ -3259,6 +3269,11 @@ msgstr "žádný: bráno jako {input}"
 msgid "Sort by name"
 msgstr "Řadit podle názvu"
 
+#: src/ui/menus.rs
+#, fuzzy
+msgid "Sort"
+msgstr "Řazení"
+
 #: src/model/listing.rs
 #, fuzzy
 msgid "Sort by number"
@@ -3298,6 +3313,11 @@ msgstr "Řadit podle přípony"
 #, fuzzy
 msgid "All types"
 msgstr "Všechny typy"
+
+#: src/ui/menus.rs
+#, fuzzy
+msgid "File Types"
+msgstr "Typy souborů"
 
 #: src/ui/file_list.rs
 #, fuzzy

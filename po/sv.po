@@ -555,6 +555,11 @@ msgstr "Visa verktygsfältet"
 
 #: src/ui/actions.rs
 #, fuzzy
+msgid "Show Status Bar"
+msgstr "Visa statusfältet"
+
+#: src/ui/actions.rs
+#, fuzzy
 msgid "Slower"
 msgstr "Långsammare"
 
@@ -2210,6 +2215,11 @@ msgstr "Visa verktygsfältet"
 
 #: src/ui/preferences.rs
 #, fuzzy
+msgid "Show the status bar"
+msgstr "Visa statusfältet"
+
+#: src/ui/preferences.rs
+#, fuzzy
 msgid "Show thumbnails in the file list (T)"
 msgstr "Visa miniatyrer i fillistan (T)"
 
@@ -3233,6 +3243,11 @@ msgstr "ingen: tolkas som {input}"
 msgid "Sort by name"
 msgstr "Sortera efter namn"
 
+#: src/ui/menus.rs
+#, fuzzy
+msgid "Sort"
+msgstr "Sortering"
+
 #: src/model/listing.rs
 #, fuzzy
 msgid "Sort by number"
@@ -3272,6 +3287,11 @@ msgstr "Sortera efter filändelse"
 #, fuzzy
 msgid "All types"
 msgstr "Alla typer"
+
+#: src/ui/menus.rs
+#, fuzzy
+msgid "File Types"
+msgstr "Filtyper"
 
 #: src/ui/file_list.rs
 #, fuzzy

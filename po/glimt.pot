@@ -471,6 +471,10 @@ msgid "Show Toolbar"
 msgstr ""
 
 #: src/ui/actions.rs
+msgid "Show Status Bar"
+msgstr ""
+
+#: src/ui/actions.rs
 msgid "Slower"
 msgstr ""
 
@@ -1944,6 +1948,10 @@ msgid "Show the toolbar"
 msgstr ""
 
 #: src/ui/preferences.rs
+msgid "Show the status bar"
+msgstr ""
+
+#: src/ui/preferences.rs
 msgid "Show thumbnails in the file list (T)"
 msgstr ""
 
@@ -2611,6 +2619,10 @@ msgstr ""
 msgid "Sort by name"
 msgstr ""
 
+#: src/ui/menus.rs
+msgid "Sort"
+msgstr ""
+
 #: src/model/listing.rs
 msgid "Sort by number"
 msgstr ""
@@ -2641,6 +2653,10 @@ msgstr ""
 
 #: src/ui/file_list.rs
 msgid "All types"
+msgstr ""
+
+#: src/ui/menus.rs
+msgid "File Types"
 msgstr ""
 
 #: src/ui/file_list.rs
