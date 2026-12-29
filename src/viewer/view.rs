@@ -33,6 +33,9 @@ pub(crate) const LAYOUTS: [(&str, &str, [usize; 2]); 4] = [
     ("2x2", "Four (2 × 2)", [2, 2]),
 ];
 
+/// Of one pane in `pane_map`.
+const MAP_CELL: egui::Vec2 = egui::vec2(9.0, 7.0);
+
 /// How long a warning stays under later notices once drawn, so that it can be read and read out.
 const READ_TIME: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -2361,10 +2364,14 @@ fn decode_box(
     [w.max(pw), h.max(ph)]
 }
 
+pub(crate) fn pane_map_size([cols, rows]: [usize; 2]) -> egui::Vec2 {
+    egui::vec2(cols as f32, rows as f32) * (MAP_CELL + egui::vec2(2.0, 2.0))
+}
+
 /// A small map of the panes in the status bar, with pane `on` filled in.
 pub(crate) fn pane_map(ui: &mut egui::Ui, [cols, rows]: [usize; 2], on: usize) {
-    let cell = egui::vec2(9.0, 7.0);
-    let size = egui::vec2(cols as f32, rows as f32) * (cell + egui::vec2(2.0, 2.0));
+    let cell = MAP_CELL;
+    let size = pane_map_size([cols, rows]);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
     let v = ui.visuals();
     for k in 0..cols * rows {

@@ -22,7 +22,7 @@ use crate::ui::menus::{
     button, checkbox, radio_choice, scroll_menu, selectable, small_button, submenu,
 };
 use crate::ui::workers::spawn_thumbnailers;
-use crate::viewer::view::{Failure, broken_mark, pane_map};
+use crate::viewer::view::{Failure, broken_mark, pane_map, pane_map_size};
 use crate::{files::config, model::collections, tf, ui::theme};
 use eframe::egui;
 use std::collections::HashMap;
@@ -2070,7 +2070,8 @@ impl crate::App {
     }
 
     /// The counts and sizes are on the left, and the shown image (or the pane under the pointer) on
-    /// the right.
+    /// the right. In a narrow window the counts are cut to leave room for a job's Stop and the
+    /// image's place, and what else has no room is left out.
     pub(crate) fn status_bar(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
         // Waits until the bar is drawn, which reads the list's length and places as they were when
         // it began.
@@ -2133,7 +2134,14 @@ impl crate::App {
                 types_changed = self.types_menu(ui);
                 ui.separator();
                 // The release tests look for the hidden count on its own.
-                let label = ui.show_label(left);
+                let width = self.width_for_counts(ui, n);
+                let label = ui
+                    .scope(|ui| {
+                        ui.set_max_width(width);
+                        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                        ui.show_label(&left)
+                    })
+                    .inner;
                 crate::support::test_hooks::noted(&label, &hidden);
                 if let Some(counted) = &counted {
                     crate::support::test_hooks::noted(&label, counted);
@@ -2146,7 +2154,8 @@ impl crate::App {
                         jobs => jobs_menu(ui, jobs),
                     }
                 }
-                self.update_offer(ui);
+                let room = ui.available_width() - self.width_of_place(ui, n);
+                self.update_offer(ui, room);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     self.status_of_shown_image(ui, n);
                 });
@@ -2157,58 +2166,92 @@ impl crate::App {
         }
     }
 
-    /// Of the shown image, or of the pane under the pointer, in a list of `n` files.
+    /// What a job and the image's place, in a list of `n` files, leave of the bar.
+    fn width_for_counts(&mut self, ui: &egui::Ui, n: usize) -> f32 {
+        let mut taken = 0.0;
+        if let Some(job) = self.file_operations.job_told() {
+            let button = match self.file_operations.jobs() {
+                [_] => tr("Stopping…"),
+                jobs => with_caret(&count(jobs.len(), "job"), theme::icon::CARET_UP),
+            };
+            let spacing = ui.spacing();
+            taken += separator_width(ui) + text_width(ui, &job.line()) + text_width(ui, &button);
+            taken += spacing.item_spacing.x + 2.0 * spacing.button_padding.x;
+        }
+        (ui.available_width() - taken - self.width_of_place(ui, n)).max(0.0)
+    }
+
+    /// Of the image's place in the list of `n` files, which stays when the rest is left out.
+    fn width_of_place(&mut self, ui: &egui::Ui, n: usize) -> f32 {
+        if n == 0 {
+            return 0.0;
+        }
+        let (idx, _) = self.image_in_status_bar();
+        let position = self.position_in_status_bar(idx);
+        let place = status_line(None, None, &position, &self.page_in_status_bar(idx));
+        2.0 * ui.spacing().item_spacing.x + text_width(ui, &place)
+    }
+
+    fn position_in_status_bar(&mut self, idx: usize) -> ShownText {
+        if idx == self.list.shown() {
+            self.status_position()
+        } else {
+            self.status_position_of(idx)
+        }
+    }
+
+    /// The page or frame shown of image `idx`, empty for an image that has one only.
+    fn page_in_status_bar(&self, idx: usize) -> ShownText {
+        let loaded = self.list.loaded_images().get(&idx);
+        match loaded.filter(|_| idx == self.list.shown()) {
+            Some(loaded) if loaded.pages > 1 => tf!(
+                " page {n}/{pages}",
+                n = self.viewing.page() + 1,
+                pages = loaded.pages
+            ),
+            Some(loaded) => self.viewing.frame().map_or_else(ShownText::default, |k| {
+                tf!(
+                    " frame {n}/{frames}",
+                    n = k + 1,
+                    frames = loaded.frames.len()
+                )
+            }),
+            None => ShownText::default(),
+        }
+    }
+
+    /// Of the shown image, or of the pane under the pointer, in a list of `n` files:
+    /// "4000 × 3000 · 2.3 MB · 3 / 16", then the zoom. Without room for all of it, the zoom is left
+    /// out first, then the file's size, then the image's.
     fn status_of_shown_image(&mut self, ui: &mut egui::Ui, n: usize) {
         if n == 0 {
             return;
         }
-        // "4000 × 3000 · 2.3 MB · 3 / 16", then the zoom.
         let (idx, scale) = self.image_in_status_bar();
         // Left out until it is known.
         let bytes = self.file_details(idx).map(|(bytes, _)| bytes);
-        let position = if idx == self.list.shown() {
-            self.status_position()
-        } else {
-            self.status_position_of(idx)
-        };
-        match self.list.loaded_images().get(&idx) {
-            Some(loaded) => {
-                if let Some(scale) = scale {
-                    let percent = ShownText::number((scale * 100.0).round());
-                    ui.show_label(ShownText::concat([
-                        &percent,
-                        &ShownText::untranslated(" %"),
-                    ]));
-                    ui.separator();
-                }
-                let page = if loaded.pages > 1 && idx == self.list.shown() {
-                    tf!(
-                        " page {n}/{pages}",
-                        n = self.viewing.page() + 1,
-                        pages = loaded.pages
-                    )
-                } else if let Some(k) = self.viewing.frame().filter(|_| idx == self.list.shown()) {
-                    tf!(
-                        " frame {n}/{frames}",
-                        n = k + 1,
-                        frames = loaded.frames.len()
-                    )
-                } else {
-                    ShownText::default()
-                };
-                ui.show_label(status_line(
-                    Some(loaded.original_size),
-                    bytes,
-                    &position,
-                    &page,
-                ));
-            }
-            None => {
-                ui.show_label(status_line(None, bytes, &position, &ShownText::default()));
+        let position = self.position_in_status_bar(idx);
+        let page = self.page_in_status_bar(idx);
+        let loaded = self.list.loaded_images().get(&idx);
+        let size = loaded.map(|loaded| loaded.original_size);
+        let lines = [(size, bytes), (size, None), (None, None)]
+            .map(|(size, bytes)| status_line(size, bytes, &position, &page));
+        if let Some(scale) = scale.filter(|_| loaded.is_some()) {
+            let percent = ShownText::number((scale * 100.0).round());
+            let zoom = ShownText::concat([&percent, &ShownText::untranslated(" %")]);
+            let width = text_width(ui, &zoom) + separator_width(ui) + text_width(ui, &lines[0]);
+            if width <= ui.available_width() {
+                ui.show_label(zoom);
+                ui.separator();
             }
         }
-        if self.status_bar.pane_layout != [1, 1] {
-            pane_map(ui, self.status_bar.pane_layout, self.status_bar.pane);
+        let room = ui.available_width();
+        if let Some(line) = lines.iter().find(|line| text_width(ui, line) <= room) {
+            ui.show_label(line);
+        }
+        let layout = self.status_bar.pane_layout;
+        if layout != [1, 1] && pane_map_size(layout).x <= ui.available_width() {
+            pane_map(ui, layout, self.status_bar.pane);
         }
     }
 
@@ -2566,6 +2609,18 @@ fn job_row(ui: &mut egui::Ui, job: &Job) {
         stop.widget_info(|| crate::ui::menus::spoken(egui::Role::Button, true, &said));
         crate::support::test_hooks::noted(&stop, &format!("Stop, {}", job.activity))
     });
+}
+
+/// On one line, as a label draws it.
+pub(crate) fn text_width(ui: &egui::Ui, text: &ShownText) -> f32 {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let galley = ui.painter().layout_shown(text, font, egui::Color32::WHITE);
+    galley.size().x.ceil()
+}
+
+/// With the space on both sides of it.
+pub(crate) fn separator_width(ui: &egui::Ui) -> f32 {
+    6.0 + 2.0 * ui.spacing().item_spacing.x
 }
 
 /// `caret` is the icon that says it opens a menu.
@@ -3132,6 +3187,54 @@ mod tests {
     }
 
     /// Risk: a Stop meant for one job also ends the other (#427).
+    /// In a window as wide as a phone's the texts lay on top of each other, and Stop outside the
+    /// window.
+    #[test]
+    fn a_narrow_status_bar_keeps_its_texts_apart() {
+        use crate::files::jobs::JobWrites::Copies;
+        use crate::support::test_support::{
+            app_on, save_images, temp_dir, texts_drawn, wait_until,
+        };
+        let dir = temp_dir();
+        save_images(&dir, 40, &["a.png", "b.png"]);
+        let (mut app, ctx) = app_on(&dir);
+        wait_until(&mut app, &ctx, |a| {
+            a.list.loaded_images().contains_key(&0) && a.status_bar.folder_total().is_some()
+        });
+        let texts_at = |app: &mut crate::App, width: f32| {
+            let mut draw = || {
+                texts_drawn(&ctx, Vec::new(), |ui| {
+                    ui.set_max_width(width);
+                    app.status_bar(&ctx, ui)
+                })
+            };
+            draw();
+            let mut texts = draw();
+            texts.sort_by(|a, b| a.1.left().total_cmp(&b.1.left()));
+            for pair in texts.windows(2) {
+                assert!(pair[0].1.right() <= pair[1].1.left(), "{width}: {pair:?}");
+            }
+            assert!(
+                texts.last().unwrap().1.right() <= width,
+                "{width}: {texts:?}"
+            );
+            texts.into_iter().map(|(t, _)| t).collect::<Vec<_>>()
+        };
+        let wide = texts_at(&mut app, 1000.0);
+        assert!(wide.iter().any(|t| t.starts_with("40 × 40 · ")), "{wide:?}");
+        assert!(wide.iter().any(|t| t.ends_with(" %")), "{wide:?}");
+        for width in [370, 420, 480, 540, 600, 700] {
+            let texts = texts_at(&mut app, width as f32);
+            assert!(texts.iter().any(|t| t.ends_with("1 / 2")), "{texts:?}");
+        }
+        let job = app.start_job_of("Copying", 3, Copies, Vec::new()).unwrap();
+        let _stop = job.offer_stop();
+        for width in [480, 600, 1000] {
+            let texts = texts_at(&mut app, width as f32);
+            assert!(texts.iter().any(|t| t == "Stop"), "{texts:?}");
+        }
+    }
+
     #[test]
     fn a_stop_in_the_list_of_jobs_reaches_only_its_job() {
         use crate::files::jobs::JobWrites::Copies;

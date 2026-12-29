@@ -6,6 +6,7 @@ use crate::support::format::{Shown, ShownText};
 use crate::support::lang::tr;
 use crate::support::threads::{self, Busy, Receiving, Took, Unwaited};
 use crate::tf;
+use crate::ui::file_list::{separator_width, text_width};
 use eframe::egui;
 use std::time::{Duration, Instant};
 
@@ -172,13 +173,18 @@ impl crate::App {
     }
 
     /// A link to the download page, and Dismiss, which hides the offer until a still newer version
-    /// is found.
-    pub(crate) fn update_offer(&mut self, ui: &mut egui::Ui) {
+    /// is found. Not in less `room` than both take.
+    pub(crate) fn update_offer(&mut self, ui: &mut egui::Ui, room: f32) {
         let Some(version) = self.update_to_offer() else {
             return;
         };
-        ui.separator();
         let text = tf!("Glimt {version} is available", version);
+        let between = ui.spacing().item_spacing.x + 2.0 * ui.spacing().button_padding.x;
+        let texts = text_width(ui, &text) + text_width(ui, &tr("Dismiss"));
+        if separator_width(ui) + texts + between > room {
+            return;
+        }
+        ui.separator();
         if crate::ui::menus::link(ui, text).clicked() {
             open_url(DOWNLOAD_URL);
         }
