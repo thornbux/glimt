@@ -5,6 +5,19 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- View → Show Status Bar, also in Preferences and as the setting status_bar, hides the bar at the
+  bottom. It is on by default. A hidden bar shows while work on files takes more than a second, for
+  its progress and its Stop. An offer of a newer version is not seen while the bar is hidden.
+- The View menu has Sort and File Types, which were only in the status bar.
+
+### Fixed
+
+- In a narrow window the status bar's texts no longer lie on top of each other. The number of images
+  is cut, and what has no room is left out: first the zoom, then the file's size, then the image's.
+  An offer of a newer version waits for a wider window.
+
 ## [0.143.0] - 2026-12-28
 
 The candidate for 1.0: without serious faults in use, it becomes 1.0.0.
