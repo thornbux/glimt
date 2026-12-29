@@ -11,14 +11,17 @@ const SHOWN_FOR: f32 = 2.0;
 const SIZE: f32 = 48.0;
 const MARGIN: f32 = 16.0;
 
+/// Between the middles of two of the zoom's buttons.
+const STEP: f32 = SIZE + 8.0;
+
 impl crate::App {
     /// Draws the buttons while the pointer moves in `area` or is on one of them, and returns the
-    /// action of the one clicked. The zoom's lie `zoom_above_bottom`, which leaves the film strip
-    /// its place. An end of the list has no button that way, but its place still takes the click:
+    /// action of the one clicked. The zoom's lie `zoom_above_bottom`, above a film strip that is
+    /// shown. An end of the list has no button that way, but its place still takes the click:
     /// the second of two quick clicks can come after the first reached the end, and would turn full
     /// screen on as a double click. A tap has no pointer once the finger is off, so it shows them
-    /// for as long as a movement does, and the next tap presses one. The zoom's are left out where
-    /// they would lie under the card of a `notice`.
+    /// for as long as a movement does, and the next tap presses one. The zoom's lie over
+    /// the card of a `notice`, and are left out when it is taller than a film strip.
     pub(super) fn image_buttons(
         &self,
         ui: &egui::Ui,
@@ -58,14 +61,19 @@ impl crate::App {
                 Action::ZoomFit,
                 Action::ZoomIn,
             ];
-            let y = area.bottom() - above - MARGIN - SIZE / 2.0;
-            let step = SIZE + 8.0;
-            let first = area.center().x - 1.5 * step;
-            let row = egui::vec2(3.0 * step + SIZE, SIZE);
-            let row = egui::Rect::from_center_size(egui::pos2(area.center().x, y), row);
-            if !notice.is_some_and(|card| card.intersects(row)) {
+            let above = match notice {
+                Some(card) if card.intersects(zoom_row(area, above)) => area.bottom() - card.top(),
+                _ => above,
+            };
+            let row = zoom_row(area, above);
+            let first = row.left() + SIZE / 2.0;
+            if above <= self.filmstrip_height() {
                 for (n, action) in zooms.into_iter().enumerate() {
-                    buttons.push((action, egui::pos2(first + n as f32 * step, y), true));
+                    buttons.push((
+                        action,
+                        egui::pos2(first + n as f32 * STEP, row.center().y),
+                        true,
+                    ));
                 }
             }
         }
@@ -131,6 +139,12 @@ impl crate::App {
         }
         clicked
     }
+}
+
+/// Of the zoom's four buttons in `area`, `above` its bottom.
+pub(crate) fn zoom_row(area: egui::Rect, above: f32) -> egui::Rect {
+    let middle = egui::pos2(area.center().x, area.bottom() - above - MARGIN - SIZE / 2.0);
+    egui::Rect::from_center_size(middle, egui::vec2(3.0 * STEP + SIZE, SIZE))
 }
 
 /// The seconds since a finger was on the image in `area`, not on a window or a menu over it.
@@ -237,6 +251,66 @@ mod tests {
         app.notice.clear();
         app.config.image_buttons = false;
         assert_eq!(draw(&mut app, 70.4, true, vec![]).0, [false; 3]);
+    }
+
+    /// On a phone held sideways the row lay in the middle of the image, above the place of a film
+    /// strip that was not shown. The strip must not come on the way to a button, nor go on the way
+    /// from it up to one, as the button would move away from the pointer.
+    #[test]
+    fn the_zoom_lies_at_the_bottom_until_the_film_strip_shows() {
+        let dir = temp_dir();
+        for name in ["a.png", "b.png", "c.png"] {
+            image::RgbImage::new(40, 30).save(dir.join(name)).unwrap();
+        }
+        let (mut app, ctx) = app_on(&dir);
+        app.config.thumbnail_size = 2;
+        wait_until(&mut app, &ctx, |a| !a.working());
+        let screen = vec2(819.0, 378.0);
+        let mut time = 1.0;
+        // Moves the pointer and returns the height of Zoom In, and whether the strip is drawn.
+        let mut point_at = |app: &mut crate::App, at: Pos2| {
+            let mut shapes = Vec::new();
+            // A pointer is over what the frame before drew.
+            for _ in 0..3 {
+                time += 0.1;
+                let input = RawInput {
+                    events: vec![Event::PointerMoved(at)],
+                    time: Some(time),
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, screen)),
+                    ..Default::default()
+                };
+                shapes = ctx
+                    .run_ui(input, |ui| app.image_area(&ctx, ui, true, true))
+                    .shapes;
+            }
+            let icon = Action::ZoomIn.icon();
+            let zoom = shapes.iter().find_map(|s| match &s.shape {
+                Shape::Text(t) if t.galley.text() == icon => Some(t.visual_bounding_rect()),
+                _ => None,
+            });
+            let height = zoom.unwrap().center().y;
+            (height.round(), app.filmstrip_shown_height() > 0.0)
+        };
+        let (low, high) = (378.0 - 40.0, 378.0 - 168.0 - 40.0);
+        let is_at =
+            |(y, strip): (f32, bool), want: f32| (y - want).abs() < 4.0 && strip == (want == high);
+        let middle = screen.x / 2.0;
+        // Straight down to the buttons.
+        for y in [100.0, 250.0, 300.0, low, 377.0 - 14.0] {
+            let got = point_at(&mut app, pos2(middle, y));
+            assert!(is_at(got, low), "{got:?} with the pointer at {y}");
+        }
+        // Beside them, then along the strip and up to the buttons over it, and away.
+        for (x, y, want) in [
+            (100.0, 360.0, high),
+            (middle, 340.0, high),
+            (middle, 220.0, high),
+            (middle, high, high),
+            (middle, 100.0, low),
+        ] {
+            let got = point_at(&mut app, pos2(x, y));
+            assert!(is_at(got, want), "{got:?} with the pointer at {x}, {y}");
+        }
     }
 
     /// Risk: on a touch screen the buttons go with the finger, and no tap can press one (#441).

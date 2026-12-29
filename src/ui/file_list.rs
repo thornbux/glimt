@@ -22,6 +22,7 @@ use crate::ui::menus::{
     button, checkbox, radio_choice, scroll_menu, selectable, small_button, submenu,
 };
 use crate::ui::workers::spawn_thumbnailers;
+use crate::viewer::image_buttons::zoom_row;
 use crate::viewer::view::{Failure, broken_mark, pane_map, pane_map_size};
 use crate::{files::config, model::collections, tf, ui::theme};
 use eframe::egui;
@@ -236,6 +237,8 @@ pub(crate) struct Panel {
     scroll_now: bool,
     /// View → Thumbnails in Image Area (G).
     area_grid: AreaGrid,
+    /// In the last frame of full screen.
+    is_filmstrip_shown: bool,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
@@ -258,6 +261,7 @@ impl Default for Panel {
             scroll_to_shown: true,
             scroll_now: false,
             area_grid: AreaGrid::Off,
+            is_filmstrip_shown: false,
         }
     }
 }
@@ -1070,6 +1074,31 @@ impl crate::App {
         self.thumb().y + 24.0
     }
 
+    /// What the strip takes of the bottom, zero while it is hidden.
+    pub(crate) fn filmstrip_shown_height(&self) -> f32 {
+        match self.panel.is_filmstrip_shown {
+            true => self.filmstrip_height(),
+            false => 0.0,
+        }
+    }
+
+    /// Whether the pointer shows the strip. The zoom buttons lie at the bottom without it and above
+    /// it with it. So the pointer does not bring it on its way to a button, which would move away,
+    /// and it stays while the pointer goes from it up to one.
+    fn wants_filmstrip(&self, ui: &egui::Ui, area: egui::Rect, strip: egui::Rect) -> bool {
+        if !self.config.image_buttons {
+            return ui.rect_contains_pointer(strip);
+        }
+        let row = zoom_row(area, self.filmstrip_shown_height());
+        let top = match self.panel.is_filmstrip_shown {
+            true => row.top(),
+            false => row.top().max(strip.top()),
+        };
+        ui.rect_contains_pointer(area.with_min_y(top))
+            && (self.panel.is_filmstrip_shown
+                || !ui.rect_contains_pointer(row.with_max_y(area.bottom())))
+    }
+
     /// Along the bottom of `area` in full screen, while the pointer is near the bottom. Returns the
     /// image clicked.
     pub(crate) fn filmstrip(&mut self, ui: &egui::Ui, area: egui::Rect) -> Option<usize> {
@@ -1077,7 +1106,8 @@ impl crate::App {
         let height = self.filmstrip_height();
         let strip =
             egui::Rect::from_min_max(egui::pos2(area.left(), area.bottom() - height), area.max);
-        if !ui.rect_contains_pointer(strip) {
+        self.panel.is_filmstrip_shown = self.wants_filmstrip(ui, area, strip);
+        if !self.panel.is_filmstrip_shown {
             return None;
         }
         let k = ((area.width() / cell.x) as isize - 1).max(0) / 2;

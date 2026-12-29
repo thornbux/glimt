@@ -3,7 +3,7 @@
 
 pub(crate) mod blurred_background;
 pub(crate) mod crop;
-mod image_buttons;
+pub(crate) mod image_buttons;
 pub(crate) mod large_image;
 pub(crate) mod pan;
 pub(crate) mod save_as;

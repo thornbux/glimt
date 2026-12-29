@@ -737,8 +737,8 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
          %path%, %folder%, %app% and %id% (what glimt --name or --remote reaches it by), such as \
          %app%: %folder%. Window → Set Window Title… gives \
          this window a template of its own until it closes, as glimt --remote title does.\n\n\
-         Moving the pointer to the bottom shows a film strip of the images around the shown one; a \
-         click on one shows it. Thumbnails are read from ~/.cache/thumbnails, which the file \
+         Moving the pointer to the bottom, beside the zoom buttons there, shows a film strip of \
+         the images around the shown one; a click on one shows it. Thumbnails are read from ~/.cache/thumbnails, which the file \
          manager shares; new ones are saved there only with Save new thumbnails on in \
          Preferences. They are small copies of the pictures, kept in the home folder after the \
          files: those of photos on an encrypted volume or a stick that is taken away stay \
