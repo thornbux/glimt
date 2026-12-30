@@ -5,6 +5,11 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- The update check gives the website the name Glimt, without a version. Before, it gave the name
+  and version of curl.
+
 ## [1.0.0] - 2026-12-30
 
 The first stable release. The names of settings, options, `--remote` commands and actions, and the
