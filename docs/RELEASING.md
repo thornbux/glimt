@@ -288,7 +288,7 @@ folder and the EXIF timings. Screenshots of the steps are in
 `cargo audit` runs in the release workflow, which stops on a vulnerable crate. Warnings, such
 as an unmaintained crate, do not stop it. `.cargo/audit.toml` lists the advisories left out,
 each with its reason; a new one needs the maintainer's yes. Between releases,
-`.github/workflows/audit.yml` runs it every Monday and when `Cargo.lock` changes, and
+`.github/workflows/audit.yml` runs it every day and when `Cargo.lock` changes, and
 Dependabot (`.github/dependabot.yml`) proposes updates of the crates and the pinned actions.
 `.github/workflows/update.yml` opens a pull request every Tuesday with `cargo update` (also of
 the crates that Cargo.toml does not name) and the files made from Cargo.lock. It starts CI on

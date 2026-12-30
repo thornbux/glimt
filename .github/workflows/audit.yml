@@ -1,11 +1,11 @@
-# Known vulnerabilities in the crates Glimt uses (RustSec), every Monday and when Cargo.lock
+# Known vulnerabilities in the crates Glimt uses (RustSec), every day and when Cargo.lock
 # changes: the release workflow checks too, but a crate found vulnerable between releases
 # should not wait for the next one. Warnings (an unmaintained crate) do not fail it.
 name: Audit
 
 on:
   schedule:
-    - cron: "17 5 * * 1"
+    - cron: "17 5 * * *"
   push:
     branches: [main]
     paths: [Cargo.lock]
