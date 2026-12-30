@@ -56,12 +56,11 @@ standard error, which are for people to read.
   (`lock_kind` lines, for a lock file of `file_io::open_and_lock` and for a job log, which a
   plan of `journal::start_journal` and a delete log of `delete_log_in` each are): a lock
   of another kind (fcntl) would keep every name and
-  exclude nothing. The folders of the logs of Glimt 0.92 and older (`renames/`, `moves/` and
-  `deletes/`, with their lists beside them) were taken out in 0.95, which no longer reads them;
+  exclude nothing;
 - the words of a job log (`job_record` lines, from `job_log::HEADER`, `VERSION`, `JOB_KINDS`
   and `RECORD_KINDS`), and the kind of its lock (`lock_kind job log`, of `JobLog::start`). A
-  new kind is one that older releases pass over: `via` (0.119), the hidden name of a Rename
-  Folder to another case, which a start of 0.118 or older leaves the folder at;
+  new kind is one that a Glimt without it passes over, as with `via`, the hidden name of a
+  Rename Folder to another case;
 - the words of the groups in the sharing file (`sharing` lines, `Group::key`), and the names
   of the single tags and parts it holds (`sharing_tag` lines, from
   `shared_copy::names_of_single_tags`): each EXIF tag's name, one of each form a tag or part
@@ -96,9 +95,8 @@ Every `--remote` command gets an answer. A query is answered with what it asks f
 command is answered with nothing when it was done, and with `not done: <reason>` when it was
 not: a `run` refused while a dialog is open or a field has the focus, an action that
 `App::why_refused` refuses, or a command or choice the window does not know.
-The client then exits with `NOT_DONE` (3). A window from a version before these answers closes
-the connection without one, which the client takes as done. "Done" means that the command was
-taken; with `--wait` the client sends it after the word `wait`, and the window answers only when
+The client then exits with `NOT_DONE` (3). A window that closes the connection without an answer
+is taken to have done the command. "Done" means that the command was taken; with `--wait` the client sends it after the word `wait`, and the window answers only when
 its work has ended, `done` or `not done: <reason>` when a write failed meanwhile
 (`answer_awaited_outcomes`).
 
@@ -126,23 +124,20 @@ hand:
 - `GLIMT_FORMAT_MEMORY_MB`, which an added format's program finds its memory limit in, and the
   folders `glimt/tools` and `glimt/formats` in `$XDG_DATA_DIRS`, read after the user's own;
 - the formats inside the files Glimt owns: `key=value` read by name, the marks file's
-  `bits\tstars\tpath` (bit 128 since 0.132: the user took the stars off, whatever the file
-  holds), the keyword tree's `A|B|C`, a path to a line, and the update check's
+  `bits\tstars\tpath` (bit 128: the user took the stars off, whatever the file holds), the
+  keyword tree's `A|B|C`, a path to a line, and the update check's
   `last_update_check` (YYYY-MM-DD, UTC) and `dismissed_update_version` (X.Y.Z);
 - the website's `https://glimt.pario.no/release.json`, `{"version": "X.Y.Z"}`, which the
-  update check of every released Glimt since 0.118.0 reads, so the website keeps its place and
-  its field;
+  update check of every released Glimt reads, so the website keeps its place and its field;
 - the reserved `%` codes of `Exec`, which the manual names.
 
-Glimt 0.96.0 dropped every old name that 0.74.0 to 0.80.0 had renamed (the settings' and window
-state's keys, the actions, `--remote prev`, a theme, the folders `plugins` and `decoders` and
-the header `[Glimt Decoder]`). Glimt 0.107.0 renamed a few more before 1.0 (`sort=date`,
-`show_subfolders`, `remember_dir`, the state's `last_dir` and the action `ThumbnailGrid`), and
-the release after 0.142.0 one more (`xmp_stars`), and 1.0.0 the last five (`enlarge`,
-`desktop_profile`, `new_sidecars`, `sort_move` and `layout_names`): each is read once, by
-`config::old_names_mapped` and `parse_last_folder`, so that no user loses a choice in the
-upgrade, and written only under its new name. From 1.0 on, a frozen name that misleads its
-reader is renamed only through a table of old names, one for each kind of name, beside the code
+Glimt also reads some old names: the settings `show_subfolders`, `remember_dir`, `xmp_stars`,
+`enlarge`, `desktop_profile`, `new_sidecars`, `sort_move` and `layout_names`, the value
+`sort=date`, the state's `last_dir` and the action `ThumbnailGrid`. Each is read by
+`config::old_names_mapped` or `parse_last_folder`, so that no user loses a choice in an
+upgrade, and written only under its new name.
+
+A frozen name that misleads its reader is renamed only through a table of old names, one for each kind of name, beside the code
 that reads it. The first rename of a kind adds its table, and with it:
 
 - Glimt reads the old name too, forever, and writes only the new one. When a settings or state
