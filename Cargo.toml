@@ -103,6 +103,8 @@ disallowed_methods = "deny"
 inherits = "release"
 incremental = true
 codegen-units = 256
+# A number that wraps in a parser of file contents fails a test here. The release lets it wrap.
+overflow-checks = true
 
 # The .deb package (cargo deb), built by the release workflow.
 [package.metadata.deb]
