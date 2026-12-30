@@ -16,8 +16,18 @@ const RELEASE_URL: &str = "https://glimt.pario.no/release.json";
 
 /// `-q` comes first, because curl reads it only there: it then reads no ~/.curlrc, whose `-o` would
 /// make every check fail and whose `-L` would follow a redirect. A proxy set only in ~/.curlrc is
-/// not used, and one in the environment still is.
-const CURL_OPTIONS: [&str; 6] = ["-q", "-fsS", "--proto", "=https", "--max-time", "10"];
+/// not used, and one in the environment still is. The user agent tells the website's log that Glimt
+/// asks, and not which version, because Preferences says that the site sees only the IP address.
+const CURL_OPTIONS: [&str; 8] = [
+    "-q",
+    "-fsS",
+    "--proto",
+    "=https",
+    "--max-time",
+    "10",
+    "--user-agent",
+    "Glimt",
+];
 
 /// The page that the status bar's offer opens.
 const DOWNLOAD_URL: &str = "https://glimt.pario.no/download/";
