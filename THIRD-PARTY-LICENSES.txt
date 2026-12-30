@@ -517,7 +517,7 @@ unicode-ident 1.0.27 (LICENSE-MIT)
 x11-dl 2.21.0 (LICENSE-MIT)
 zbus-lockstep-macros 0.5.2 (LICENSE-MIT)
 zbus-lockstep 0.5.2 (LICENSE-MIT)
-zvariant_utils 4.2.0 (LICENSE)
+zvariant_utils 4.2.1 (LICENSE)
 ------------------------------------------------------------------------------
 
 Permission is hereby granted, free of charge, to any
@@ -9564,11 +9564,11 @@ Portions of ICU4X may have been adapted from ICU4C and/or ICU4J.
 ICU 1.8.1 to ICU 57.1 © 1995-2016 International Business Machines Corporation and others.
 
 ==============================================================================
-zbus 5.19.0 (LICENSE)
-zbus_macros 5.19.0 (LICENSE)
+zbus 5.19.2 (LICENSE)
+zbus_macros 5.19.2 (LICENSE)
 zbus_names 4.3.5 (LICENSE)
 zbus_xml 5.2.1 (LICENSE)
-zvariant 5.15.1 (LICENSE)
+zvariant 5.15.2 (LICENSE)
 zvariant_derive 5.15.1 (LICENSE)
 ------------------------------------------------------------------------------
 

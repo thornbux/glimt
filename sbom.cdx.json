@@ -1,7 +1,7 @@
 {
  "bomFormat": "CycloneDX",
  "specVersion": "1.5",
- "serialNumber": "urn:uuid:9f6915f9-32a8-5ee2-86c8-4214525adec9",
+ "serialNumber": "urn:uuid:a3e1fa96-52d6-52a4-bb4e-64309ec23d13",
  "version": 1,
  "metadata": {
   "tools": {
@@ -7310,20 +7310,20 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:cargo/zbus@5.19.0",
+   "bom-ref": "pkg:cargo/zbus@5.19.2",
    "name": "zbus",
-   "version": "5.19.0",
+   "version": "5.19.2",
    "description": "API for D-Bus communication",
    "licenses": [
     {
      "expression": "MIT"
     }
    ],
-   "purl": "pkg:cargo/zbus@5.19.0",
+   "purl": "pkg:cargo/zbus@5.19.2",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "5db4be7c075cb421e4b7ee645541604239bd243ba7c357511f4ff3a74b555907"
+     "content": "ab2f4ff70bd33dde7eeb4f4cc8d227d919fdbb45227c26ea72e4e343fb9ffd7b"
     }
    ],
    "externalReferences": [
@@ -7335,20 +7335,20 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:cargo/zbus_macros@5.19.0",
+   "bom-ref": "pkg:cargo/zbus_macros@5.19.2",
    "name": "zbus_macros",
-   "version": "5.19.0",
+   "version": "5.19.2",
    "description": "proc-macros for zbus",
    "licenses": [
     {
      "expression": "MIT"
     }
    ],
-   "purl": "pkg:cargo/zbus_macros@5.19.0",
+   "purl": "pkg:cargo/zbus_macros@5.19.2",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "2990635d09ade6df1868f72f8cac69a876a90981e8bd3c40b1be413f8dc88f40"
+     "content": "c7c03dd632319a517712c52b4839b3ea69b4fe702dc4d695886db808dc5307bd"
     }
    ],
    "externalReferences": [
@@ -7610,20 +7610,20 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:cargo/zvariant@5.15.1",
+   "bom-ref": "pkg:cargo/zvariant@5.15.2",
    "name": "zvariant",
-   "version": "5.15.1",
+   "version": "5.15.2",
    "description": "D-Bus & GVariant encoding & decoding (deprecated: merged into zbus)",
    "licenses": [
     {
      "expression": "MIT"
     }
    ],
-   "purl": "pkg:cargo/zvariant@5.15.1",
+   "purl": "pkg:cargo/zvariant@5.15.2",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "80bf6d6cd6a4b601acb64cfb8284cdc643fcfa75ef26ae3c46ec8aa4e8a1fbb7"
+     "content": "e00fd8728c81d48b67a05acc60dae50faeefd3e22affd54593d1012f6d766346"
     }
    ],
    "externalReferences": [
@@ -7660,20 +7660,20 @@
   },
   {
    "type": "library",
-   "bom-ref": "pkg:cargo/zvariant_utils@4.2.0",
+   "bom-ref": "pkg:cargo/zvariant_utils@4.2.1",
    "name": "zvariant_utils",
-   "version": "4.2.0",
+   "version": "4.2.1",
    "description": "Various utilities used internally by the zvariant crate.",
    "licenses": [
     {
      "expression": "MIT"
     }
    ],
-   "purl": "pkg:cargo/zvariant_utils@4.2.0",
+   "purl": "pkg:cargo/zvariant_utils@4.2.1",
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "bad0294361a320b694a328460dc73add56c306150f5cb6bfafc44446120008a3"
+     "content": "4ffb822eb6f6c1e6270fb5b36ed350e44ac6ae864ac333f9e055d72007b507da"
     }
    ],
    "externalReferences": [
@@ -7710,7 +7710,7 @@
     "pkg:cargo/atspi-common@0.13.0",
     "pkg:cargo/phf@0.14.0",
     "pkg:cargo/serde@1.0.230",
-    "pkg:cargo/zvariant@5.15.1"
+    "pkg:cargo/zvariant@5.15.2"
    ]
   },
   {
@@ -7732,7 +7732,7 @@
     "pkg:cargo/futures-lite@2.7.0",
     "pkg:cargo/futures-util@0.3.34",
     "pkg:cargo/serde@1.0.230",
-    "pkg:cargo/zbus@5.19.0"
+    "pkg:cargo/zbus@5.19.2"
    ]
   },
   {
@@ -7906,9 +7906,9 @@
     "pkg:cargo/static_assertions@1.1.0",
     "pkg:cargo/zbus-lockstep-macros@0.5.2",
     "pkg:cargo/zbus-lockstep@0.5.2",
-    "pkg:cargo/zbus@5.19.0",
+    "pkg:cargo/zbus@5.19.2",
     "pkg:cargo/zbus_names@4.3.5",
-    "pkg:cargo/zvariant@5.15.1"
+    "pkg:cargo/zvariant@5.15.2"
    ]
   },
   {
@@ -7916,7 +7916,7 @@
    "dependsOn": [
     "pkg:cargo/atspi-common@0.13.0",
     "pkg:cargo/serde@1.0.230",
-    "pkg:cargo/zbus@5.19.0"
+    "pkg:cargo/zbus@5.19.2"
    ]
   },
   {
@@ -8460,7 +8460,7 @@
     "pkg:cargo/serde@1.0.230",
     "pkg:cargo/tiff@0.11.3",
     "pkg:cargo/winit@0.30.13",
-    "pkg:cargo/zbus@5.19.0"
+    "pkg:cargo/zbus@5.19.2"
    ]
   },
   {
@@ -9901,18 +9901,18 @@
     "pkg:cargo/syn@2.0.119",
     "pkg:cargo/zbus-lockstep@0.5.2",
     "pkg:cargo/zbus_xml@5.2.1",
-    "pkg:cargo/zvariant@5.15.1"
+    "pkg:cargo/zvariant@5.15.2"
    ]
   },
   {
    "ref": "pkg:cargo/zbus-lockstep@0.5.2",
    "dependsOn": [
     "pkg:cargo/zbus_xml@5.2.1",
-    "pkg:cargo/zvariant@5.15.1"
+    "pkg:cargo/zvariant@5.15.2"
    ]
   },
   {
-   "ref": "pkg:cargo/zbus@5.19.0",
+   "ref": "pkg:cargo/zbus@5.19.2",
    "dependsOn": [
     "pkg:cargo/async-broadcast@0.7.2",
     "pkg:cargo/async-executor@1.14.1",
@@ -9936,21 +9936,21 @@
     "pkg:cargo/tracing@0.1.44",
     "pkg:cargo/uuid@1.29.3",
     "pkg:cargo/winnow@1.0.5",
-    "pkg:cargo/zbus_macros@5.19.0",
+    "pkg:cargo/zbus_macros@5.19.2",
     "pkg:cargo/zbus_names@4.3.5",
-    "pkg:cargo/zvariant@5.15.1"
+    "pkg:cargo/zvariant@5.15.2"
    ]
   },
   {
-   "ref": "pkg:cargo/zbus_macros@5.19.0",
+   "ref": "pkg:cargo/zbus_macros@5.19.2",
    "dependsOn": [
     "pkg:cargo/proc-macro-crate@3.5.0",
     "pkg:cargo/proc-macro2@1.0.107",
     "pkg:cargo/quote@1.0.47",
     "pkg:cargo/syn@3.0.10",
     "pkg:cargo/zbus_names@4.3.5",
-    "pkg:cargo/zvariant@5.15.1",
-    "pkg:cargo/zvariant_utils@4.2.0"
+    "pkg:cargo/zvariant@5.15.2",
+    "pkg:cargo/zvariant_utils@4.2.1"
    ]
   },
   {
@@ -9958,7 +9958,7 @@
    "dependsOn": [
     "pkg:cargo/serde@1.0.230",
     "pkg:cargo/winnow@1.0.5",
-    "pkg:cargo/zvariant@5.15.1"
+    "pkg:cargo/zvariant@5.15.2"
    ]
   },
   {
@@ -9967,7 +9967,7 @@
     "pkg:cargo/serde@1.0.230",
     "pkg:cargo/winnow@1.0.5",
     "pkg:cargo/zbus_names@4.3.5",
-    "pkg:cargo/zvariant@5.15.1"
+    "pkg:cargo/zvariant@5.15.2"
    ]
   },
   {
@@ -10020,7 +10020,7 @@
    ]
   },
   {
-   "ref": "pkg:cargo/zvariant@5.15.1",
+   "ref": "pkg:cargo/zvariant@5.15.2",
    "dependsOn": [
     "pkg:cargo/endi@1.1.1",
     "pkg:cargo/enumflags2@0.7.12",
@@ -10028,7 +10028,7 @@
     "pkg:cargo/winnow@1.0.5",
     "pkg:cargo/zcheapstr@1.4.0",
     "pkg:cargo/zvariant_derive@5.15.1",
-    "pkg:cargo/zvariant_utils@4.2.0"
+    "pkg:cargo/zvariant_utils@4.2.1"
    ]
   },
   {
@@ -10038,11 +10038,11 @@
     "pkg:cargo/proc-macro2@1.0.107",
     "pkg:cargo/quote@1.0.47",
     "pkg:cargo/syn@3.0.10",
-    "pkg:cargo/zvariant_utils@4.2.0"
+    "pkg:cargo/zvariant_utils@4.2.1"
    ]
   },
   {
-   "ref": "pkg:cargo/zvariant_utils@4.2.0",
+   "ref": "pkg:cargo/zvariant_utils@4.2.1",
    "dependsOn": [
     "pkg:cargo/proc-macro2@1.0.107",
     "pkg:cargo/quote@1.0.47",

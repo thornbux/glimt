@@ -1,7 +1,3 @@
 # Advisories that `cargo audit` leaves out, each with its reason and when it goes.
 [advisories]
-ignore = [
-    # zbus 5. AccessKit's newest accesskit_unix needs it, so no update takes it out. Glimt's own
-    # code uses only the session bus. Goes with the move to zbus 6 (#350).
-    "RUSTSEC-2026-0724",
-]
+ignore = []
