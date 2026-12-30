@@ -5,6 +5,12 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-30
+
+The first stable release. The names of settings, options, `--remote` commands and actions, and the
+files Glimt keeps, stay valid through all of 1.x: names are added, and an old one is never taken away.
+The program is that of 0.144.1 but for what is below.
+
 ### Changed
 
 - Five settings have names that say what they do: enlarge_small_images (was enlarge),
@@ -6004,7 +6010,8 @@ The first release. Glimt is not 1.0 yet: it is in daily use, but expect rough ed
 - Remote control from the command line: `glimt --remote` and `--remote-all`.
 - Remembers the folder, window size and position.
 
-[Unreleased]: https://github.com/thornbux/glimt/compare/v0.144.1...HEAD
+[Unreleased]: https://github.com/thornbux/glimt/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/thornbux/glimt/compare/v0.144.1...v1.0.0
 [0.144.1]: https://github.com/thornbux/glimt/compare/v0.144.0...v0.144.1
 [0.144.0]: https://github.com/thornbux/glimt/compare/v0.143.0...v0.144.0
 [0.143.0]: https://github.com/thornbux/glimt/compare/v0.142.0...v0.143.0
