@@ -5,6 +5,13 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Five settings have names that say what they do: enlarge_small_images (was enlarge),
+  use_desktop_profile (desktop_profile), make_missing_sidecars (new_sidecars), sort_manager_moves
+  (sort_move) and pane_names (layout_names). A settings file with the old names is still read, and
+  the next save writes the new ones. An older Glimt reads that file without these five choices.
+
 ## [0.144.1] - 2026-12-29
 
 The new candidate for 1.0, in place of 0.144.0: without serious faults in use, it becomes 1.0.0.
