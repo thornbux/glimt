@@ -125,6 +125,10 @@ impl crate::App {
     }
 
     fn start_update_check(&mut self, ctx: &egui::Context, asked: Asked) {
+        // The website's log would count each test run as a user.
+        if cfg!(test) {
+            panic!("a test must not reach the network");
+        }
         let (tx, rx) = std::sync::mpsc::channel();
         self.update_check.asking = Receiving::of(rx);
         self.update_check.asked = asked;

@@ -2004,6 +2004,8 @@ mod tests {
             Action::BackUp,
             Action::NewWindow,
             Action::OpenWith,
+            // It starts curl and reaches the network.
+            Action::CheckForUpdates,
             // These open the home folder and the temporary folder, with their subfolders once
             // Include Subfolders is on, so the test would decode every file of the other tests
             // there.
