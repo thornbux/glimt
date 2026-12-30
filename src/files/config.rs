@@ -1404,6 +1404,11 @@ mod tests {
         assert_eq!(config.keys.to_string(), "ImageAreaGrid=Ctrl+G;Next=N");
         assert_eq!(super::Config::parse_checked(old).1, Vec::<String>::new());
         let saved = super::Config::default().to_text();
+        // A setting under an old name would be read as another one.
+        for (old, _) in super::OLD_SETTING_KEYS {
+            let set = super::Config::default().set(old, "");
+            assert_eq!(set, None, "{old} is a setting now");
+        }
         let text = super::merged(&config.to_text(), &config.to_text(), old);
         for gone in [
             "show_subfolders",
