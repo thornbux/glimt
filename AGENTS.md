@@ -90,8 +90,7 @@ what it means. A list of choices grows at its end only (`config::NAMED`). A sett
 out of use is still read, and ignored.
 
 What is frozen, the tests that hold it, the answers of `--remote` and how a frozen name is
-renamed through a table of old names are in [docs/FROZEN.md](docs/FROZEN.md). Before 1.0 a
-frozen name may still be taken away, but only when the maintainer asks; an agent asks first.
+renamed through a table of old names are in [docs/FROZEN.md](docs/FROZEN.md).
 
 ## Language
 

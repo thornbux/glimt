@@ -8,9 +8,9 @@ images to several hundred thousand. The name *Glimt* is Norwegian for "glimpse".
 
 **Website, download, screenshots and user guide: [glimt.pario.no](https://glimt.pario.no)**
 
-> **Close to 1.0.** The newest release is the candidate for version 1.0: it becomes 1.0.0 when
-> daily use finds no serious fault in it. Bug reports, ideas and fixes are welcome: open an issue or send a pull request
-> (see [CONTRIBUTING.md](CONTRIBUTING.md)). What changed in each release is in
+> **Version 1.** Settings, scripts and the files Glimt keeps stay valid through all of 1.x
+> ([docs/FROZEN.md](docs/FROZEN.md)). Bug reports, ideas and fixes are welcome: open an issue or
+> send a pull request (see [CONTRIBUTING.md](CONTRIBUTING.md)). What changed in each release is in
 > [CHANGELOG.md](CHANGELOG.md); report security issues as [SECURITY.md](SECURITY.md) says.
 
 ![Glimt with thumbnails in the file list](docs/screenshots/main.png)

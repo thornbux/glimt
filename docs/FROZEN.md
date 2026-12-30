@@ -16,12 +16,6 @@ whose settings file does not hold the setting, as when there is none yet or it w
 Nor are the words of notices, of `--help` and of the reasons on
 standard error, which are for people to read.
 
-Before 1.0 the maintainer may still take a name or format away that should not go into 1.0. The
-tests below hold the names until then too, so such a change takes its line out of the frozen file,
-and an agent asks before it does (AGENTS.md, *What an agent decides, and what it asks*). A file
-Glimt owns that a kill can leave behind (a plan or log cut short) is still put right once by the
-release that drops its format, so that no user's file or mark is lost in the upgrade.
-
 `src/frozen-1.0.txt` pins these names, taken from the code's own tables:
 
 - the settings' keys (`setting` lines); the values of each `config::NAMED` list in order

@@ -2,8 +2,8 @@
 
 ## Supported versions
 
-Fixes go into the next release; only the latest release is supported. Glimt is not 1.0 yet,
-so there are no maintained older lines.
+Fixes go into the next release; only the latest release is supported, and no older
+line is maintained.
 
 ## Reporting a vulnerability
 
