@@ -43,7 +43,6 @@ Small modules keep `#[cfg(test)] mod tests` at their end.
 Comments say why, or what a reader cannot see from the code, and nothing else. Code without a
 comment is the normal case. They are written for someone new to the code, in plain English prose:
 short sentences, one thought to a sentence, no punctuation in place of "because", "when" and "so".
-All of them were gone through in 0.138.
 
 Not written:
 

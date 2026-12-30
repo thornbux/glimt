@@ -144,8 +144,7 @@ every language but `no_nb.po`. How, and what the tests of `lang` hold, is in
   extension list behind `#[cfg(feature = "...")]`, and its settings shown in Preferences only
   when built in. Never break the default build. "Tool"
   means only the desktop files in Edit → Tools, and "added format" only those in
-  `glimt/formats`. They were once plugins and decoder plugins, whose old folders 0.96.0 no
-  longer reads.
+  `glimt/formats`.
 - **A file operation** (one that starts a job or background work) joins the contract in
   file_ops.rs's tests, and one that leaves a photo or a sidecar under a hidden name between two
   steps keeps a job log: src/files/AGENTS.md, *A file operation*.

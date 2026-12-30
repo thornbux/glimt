@@ -47,8 +47,7 @@ standing authorization below covering it.
 - **A standing authorization.** Since 2026-11-28 the maintainer has authorized each next
   planned release to be rolled out without asking for the bump, the tag, `main` or the website,
   once its audit is done with no must fix known and every check is green (GitHub's own run of the
-  release tests is not waited for, see *The steps*), until the maintainer withdraws it. It does
-  not cover 1.0: its work, branch, bump and tag wait for the maintainer's explicit yes.
+  release tests is not waited for, see *The steps*), until the maintainer withdraws it.
   Everything else is asked as before (AGENTS.md, *What an agent decides, and what it asks*),
   and a red check stops the rollout and is reported.
 
@@ -168,9 +167,8 @@ branch made from it and merged back into it; `main` gets the release branch only
    (`gh run list --branch release-X.Y.Z`): the last run of each workflow, on the commit to be
    tagged, is green (*Release tests* is not waited for, as step 4 says), and every earlier run
    that failed was read and its cause found and fixed. A test that fails now
-   and then on CI's slower runners is a bug of the test or of Glimt, never noise: in 0.101.0 one
-   stopped the tag's workflow and hid a real bug, and another had failed on the release branch
-   of 0.100.0 unseen.
+   and then on CI's slower runners is a bug of the test or of Glimt, never noise: one
+   that stopped a tag's workflow hid a real bug.
 7. **The tag.** `main` is fast-forwarded to the tested commit
    (`git merge --ff-only release-X.Y.Z`). If it cannot be, the release branch is first rebased
    onto `main` or merged with it, and steps 2 to 6 run again on the new commit. The tag
@@ -191,7 +189,7 @@ branch made from it and merged back into it; `main` gets the release branch only
 9. **Flathub and the website.** Glimt is not on Flathub yet, so nothing is sent there. Once
    Glimt is on Flathub, a pull request to its repository follows each tag (below). The website
    (glimt-web) is updated when the maintainer asks. Its `release.json`, which the update check
-   of every Glimt since 0.118.0 reads, is updated by glimt-web's `tools/manual.py` at each
+   of every Glimt reads, is updated by glimt-web's `tools/manual.py` at each
    release, so a website deploy after the tag is what offers the new version.
 
 ## The release tests
@@ -381,8 +379,8 @@ It runs in a dry run and for a tag alike, also when the tag's run skips clippy a
 and it smoke-tests the bundle (*By hand*). The release job waits for it and publishes the
 bundle with the other packages, in `SHA256SUMS` and the attestations, so a broken Flatpak
 stops the release. The SDK is installed in a folder of the job's own, as an update of the image's
-stopped the tag of 0.114.0 (#355). The bundle goes on the GitHub release only: publishing to Flathub waits until
-after 1.0.0 and for the maintainer's yes (*Flathub*). The bundle names Flathub as its runtime's repository, so
+can stop a tag (#355). The bundle goes on the GitHub release only: publishing to Flathub waits
+for the maintainer's yes (*Flathub*). The bundle names Flathub as its runtime's repository, so
 `flatpak install --user glimt-X.Y.Z-x86_64.flatpak` fetches the runtime from there. It builds
 without the network, as Flathub does: the crates are sources in `flatpak/cargo-sources.json`,
 so a `Cargo.lock` changed without it fails there. Its Rust is pinned in the manifest by version and
@@ -410,7 +408,7 @@ flatpak run io.github.thornbux.Glimt
 
 ### Flathub
 
-Not in use until after 1.0.0 and the maintainer's yes. Flathub's rules (read 2026-12-28) allow no
+Not in use until the maintainer's yes. Flathub's rules (read 2026-12-28) allow no
 AI-made content in its manifest and no AI tool to open or write the pull request, and AI-made code
 must be disclosed, so the maintainer writes and sends both, and what follows must be gone through
 first. Glimt's repository there does not exist yet,

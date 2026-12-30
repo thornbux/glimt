@@ -96,9 +96,9 @@ command is answered with nothing when it was done, and with `not done: <reason>`
 not: a `run` refused while a dialog is open or a field has the focus, an action that
 `App::why_refused` refuses, or a command or choice the window does not know.
 The client then exits with `NOT_DONE` (3). A window that closes the connection without an answer
-is taken to have done the command. "Done" means that the command was taken; with `--wait` the client sends it after the word `wait`, and the window answers only when
-its work has ended, `done` or `not done: <reason>` when a write failed meanwhile
-(`answer_awaited_outcomes`).
+is taken to have done the command. "Done" means that the command was taken; with `--wait` the
+client sends it after the word `wait`, and the window answers only when its work has ended,
+`done` or `not done: <reason>` when a write failed meanwhile (`answer_awaited_outcomes`).
 
 In a kiosk, `--remote` stays the operator's control. A kiosk refuses only the actions it does
 not allow (`KIOSK_ACTIONS`): turning full screen on or off, and a `run` of any other action.
@@ -137,8 +137,9 @@ Glimt also reads some old names: the settings `show_subfolders`, `remember_dir`,
 `config::old_names_mapped` or `parse_last_folder`, so that no user loses a choice in an
 upgrade, and written only under its new name.
 
-A frozen name that misleads its reader is renamed only through a table of old names, one for each kind of name, beside the code
-that reads it. The first rename of a kind adds its table, and with it:
+A frozen name that misleads its reader is renamed only through a table of old names, one for
+each kind of name, beside the code that reads it. The first rename of a
+kind adds its table, and with it:
 
 - Glimt reads the old name too, forever, and writes only the new one. When a settings or state
   file holds both, the new one counts.
