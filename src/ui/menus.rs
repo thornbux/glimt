@@ -463,7 +463,7 @@ impl crate::App {
 
     /// Whether the desktop's screen profile goes before the chosen one.
     pub(crate) fn set_desktop_profile(&mut self, on: bool, ctx: &egui::Context) {
-        self.config.desktop_profile = on;
+        self.config.use_desktop_profile = on;
         self.config.save();
         if on {
             self.desktop_settings.ask_screen_profile(ctx);
@@ -475,7 +475,7 @@ impl crate::App {
     /// the background.
     pub(crate) fn choose_screen_profile(&mut self, ctx: &egui::Context) {
         let path = match self.desktop_settings.screen_profile() {
-            Some(p) if self.config.desktop_profile => p.to_owned(),
+            Some(p) if self.config.use_desktop_profile => p.to_owned(),
             _ => self.config.screen_profile.clone(),
         };
         let asked = ProfileAsked::Screen {

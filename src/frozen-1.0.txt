@@ -15,14 +15,11 @@ setting keep_recent
 setting confirm_delete
 setting confirm_trash
 setting delete_key
-setting enlarge
 setting slideshow_repeat
 setting layout
-setting layout_names
 setting animate
 setting color_management
 setting screen_profile
-setting desktop_profile
 setting input_profile
 setting rendering_intent
 setting language
@@ -39,7 +36,6 @@ setting wheel_zoom
 setting thumbnails
 setting save_thumbnails
 setting sort_manager
-setting sort_move
 setting folder_tree
 setting toolbar
 setting decode_threads
@@ -570,9 +566,13 @@ setting dismissed_update_version
 job_record record via
 setting read_xmp_stars
 setting check_sidecars_types
-setting new_sidecars
 setting image_buttons
 setting blurred_background
 setting write_xmp_stars
 setting status_bar
 script StatusBar
+setting enlarge_small_images
+setting use_desktop_profile
+setting make_missing_sidecars
+setting sort_manager_moves
+setting pane_names

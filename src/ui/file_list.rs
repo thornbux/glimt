@@ -1333,8 +1333,9 @@ impl crate::App {
                 ui.show_strong(tr("Sort Manager"));
                 ui.horizontal(|ui| {
                     let c = &mut self.config;
-                    let changed = radio_choice(ui, &mut c.sort_move, false, tr("Copy")).changed()
-                        | radio_choice(ui, &mut c.sort_move, true, tr("Move")).changed();
+                    let changed = radio_choice(ui, &mut c.sort_manager_moves, false, tr("Copy"))
+                        .changed()
+                        | radio_choice(ui, &mut c.sort_manager_moves, true, tr("Move")).changed();
                     if changed {
                         c.save();
                     }
@@ -1364,7 +1365,7 @@ impl crate::App {
                                 let picked =
                                     crate::files::file_io::PickedFiles::listed(files.collect());
                                 use crate::files::file_io::Transfer;
-                                let transfer = match self.config.sort_move {
+                                let transfer = match self.config.sort_manager_moves {
                                     true => Transfer::Move,
                                     false => Transfer::Copy,
                                 };

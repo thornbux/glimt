@@ -2808,7 +2808,7 @@ pub(crate) fn test_config() -> crate::files::config::Config {
         remote_control: false,
         keep_recent: false,
         save_thumbnails: false,
-        desktop_profile: false,
+        use_desktop_profile: false,
         remember_folder: false,
         // English, not the system's language: other tests read the texts and numbers it sets.
         language: "en".into(),

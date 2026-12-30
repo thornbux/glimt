@@ -176,10 +176,15 @@ const OLD_LAST_FOLDER: &str = "last_dir";
 
 /// That older releases wrote, each with the key it is read as now. The next save writes the new
 /// key. When a file holds both, the new one counts (`old_names_mapped`).
-const OLD_SETTING_KEYS: [(&str, &str); 3] = [
+const OLD_SETTING_KEYS: [(&str, &str); 8] = [
     ("show_subfolders", "include_subfolders"),
     ("remember_dir", "remember_folder"),
     ("xmp_stars", "write_xmp_stars"),
+    ("enlarge", "enlarge_small_images"),
+    ("desktop_profile", "use_desktop_profile"),
+    ("new_sidecars", "make_missing_sidecars"),
+    ("sort_move", "sort_manager_moves"),
+    ("layout_names", "pane_names"),
 ];
 
 /// That Glimt 0.106 and older wrote, as (key, old value, the value it is read as now), read as
@@ -336,7 +341,7 @@ config! {
     delete_key: bool = true,
     slideshow_random: bool = false,
     /// Zoom to fit also enlarges images smaller than the window (Geeqie: "Allow enlargement").
-    enlarge: bool = true,
+    enlarge_small_images: bool = true,
     /// From the first image after the last. When this is off, it stops there.
     slideshow_repeat: bool = true,
     /// Off, short or long, as an index into FADES.
@@ -348,7 +353,7 @@ config! {
     /// commas. The other layouts change all their images together.
     slideshow_one_image_at_a_time: String = String::new(),
     /// In layouts with several panes, each image's file name in its pane.
-    layout_names: bool = false,
+    pane_names: bool = false,
     /// Animated GIF and WebP files play (A). When this is off, the first frame is shown.
     animate: bool = true,
     /// Embedded ICC profiles are converted to sRGB, or to the screen profile.
@@ -358,7 +363,7 @@ config! {
     screen_profile: String = String::new(),
     /// From colord, before `screen_profile` when there is one (Geeqie's "Use system screen profile
     /// if available").
-    desktop_profile: bool = true,
+    use_desktop_profile: bool = true,
     /// For images that have none: srgb, adobe, p3 or an ICC file.
     input_profile: String = "srgb".to_owned(),
     /// An image's own ICC profile (or Adobe RGB from its EXIF) counts. When this is off, the input
@@ -383,7 +388,7 @@ config! {
     read_xmp_stars: bool = false,
     /// Make XMP sidecars for the images of a folder when it is opened, from what is inside them
     /// (the file types chosen in Check Sidecars, on local disks that stay in the computer).
-    new_sidecars: bool = false,
+    make_missing_sidecars: bool = false,
     /// The file list holds the images of all subfolders too, with their folders in the name. The
     /// top folders show while the tree is read.
     include_subfolders: bool = false,
@@ -411,7 +416,7 @@ config! {
     /// On the right (Shift+S), with folders to copy or move the selected files to.
     sort_manager: bool = false,
     /// The sort manager moves the files. When this is off, it copies them.
-    sort_move: bool = false,
+    sort_manager_moves: bool = false,
     /// Folders as a tree from / (Ctrl+T) instead of the subfolders of the current one.
     folder_tree: bool = false,
     toolbar: bool = true,
@@ -1384,13 +1389,17 @@ mod tests {
 
     /// A settings file of an older release keeps every choice, --check-config finds nothing wrong
     /// in it, and the next save writes only the new names. Risk: a user loses Include Subfolders,
-    /// the last folder, the sort order, the stars in sidecars or an own key in the upgrade.
+    /// the last folder, the sort order, the stars in sidecars, an own key or one of the five
+    /// settings renamed in 1.0.0 in the upgrade.
     #[test]
     fn names_renamed_before_1_0_are_read_once() {
         let old = "# mine\nshow_subfolders=true\nremember_dir = true\nsort=date\nxmp_stars=true\n\
-                   keys=ThumbnailGrid=Ctrl+G;Next=N\n";
+                   enlarge=false\ndesktop_profile=false\nnew_sidecars=true\nsort_move=true\n\
+                   layout_names=true\nkeys=ThumbnailGrid=Ctrl+G;Next=N\n";
         let config = super::Config::parse(old);
         assert!(config.include_subfolders && config.remember_folder && config.write_xmp_stars);
+        assert!(!config.enlarge_small_images && !config.use_desktop_profile);
+        assert!(config.make_missing_sidecars && config.sort_manager_moves && config.pane_names);
         assert_eq!(config.sort, listing::Sort::Modified);
         assert_eq!(config.keys.to_string(), "ImageAreaGrid=Ctrl+G;Next=N");
         assert_eq!(super::Config::parse_checked(old).1, Vec::<String>::new());
@@ -1401,6 +1410,11 @@ mod tests {
             "remember_dir",
             "sort=date",
             "xmp_stars",
+            "enlarge=",
+            "desktop_profile",
+            "new_sidecars",
+            "sort_move",
+            "layout_names",
             "keys=ThumbnailGrid",
         ] {
             assert!(
@@ -1550,7 +1564,10 @@ mod tests {
             !Config::default().slideshow_random
                 && Config::parse("slideshow_random=true").slideshow_random
         );
-        assert!(Config::default().enlarge && !Config::parse("enlarge=false").enlarge);
+        assert!(
+            Config::default().enlarge_small_images
+                && !Config::parse("enlarge_small_images=false").enlarge_small_images
+        );
         assert!(Config::default().wheel_zoom && !Config::parse("wheel_zoom=false").wheel_zoom);
         assert!(Config::default().thumbnails && !Config::parse("thumbnails=false").thumbnails);
         assert!(Config::default().save_thumbnails);

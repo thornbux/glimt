@@ -144,7 +144,8 @@ Glimt 0.96.0 dropped every old name that 0.74.0 to 0.80.0 had renamed (the setti
 state's keys, the actions, `--remote prev`, a theme, the folders `plugins` and `decoders` and
 the header `[Glimt Decoder]`). Glimt 0.107.0 renamed a few more before 1.0 (`sort=date`,
 `show_subfolders`, `remember_dir`, the state's `last_dir` and the action `ThumbnailGrid`), and
-the release after 0.142.0 one more (`xmp_stars`): each is read once, by
+the release after 0.142.0 one more (`xmp_stars`), and 1.0.0 the last five (`enlarge`,
+`desktop_profile`, `new_sidecars`, `sort_move` and `layout_names`): each is read once, by
 `config::old_names_mapped` and `parse_last_folder`, so that no user loses a choice in the
 upgrade, and written only under its new name. From 1.0 on, a frozen name that misleads its
 reader is renamed only through a table of old names, one for each kind of name, beside the code

@@ -1216,7 +1216,7 @@ impl crate::App {
                 return;
             }
             ui.separator();
-            if checkbox(ui, &mut self.config.layout_names, tr("Show File Names")).changed() {
+            if checkbox(ui, &mut self.config.pane_names, tr("Show File Names")).changed() {
                 self.config.save();
             }
             ui.show_weak(tr("Slideshow in this layout:"));
@@ -1277,7 +1277,7 @@ impl crate::App {
         let fade = k.and_then(|k| self.fading(ui.ctx(), k, now));
         let loaded = self.list.loaded_images().get(&i)?;
         let ppp = ui.ctx().pixels_per_point();
-        let look = (self.config.enlarge, self.config.fit_mode);
+        let look = (self.config.enlarge_small_images, self.config.fit_mode);
         let zoom = zoom.map(|z| (z, self.zoom.offset));
         let (at, scale) = placed(rect, loaded.original_size, ppp, look, zoom);
         let uv = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
@@ -1472,7 +1472,7 @@ impl crate::App {
         let [w, h] = loaded.original_size.map(|n| n as f32);
         let (uw, uh) = if turns % 2 == 1 { (h, w) } else { (w, h) };
         let fit = fit_scale(area.size() * ppp, [uw, uh], self.config.fit_mode);
-        let fit = if self.config.enlarge {
+        let fit = if self.config.enlarge_small_images {
             fit
         } else {
             fit.min(1.0)
@@ -1581,7 +1581,7 @@ impl crate::App {
                 let response = ui.allocate_rect(input, egui::Sense::click_and_drag());
                 #[cfg(feature = "accessibility")]
                 self.speak_image(ui, &response);
-                let max_fit = if self.config.enlarge {
+                let max_fit = if self.config.enlarge_small_images {
                     f32::INFINITY
                 } else {
                     1.0
@@ -1807,7 +1807,7 @@ impl crate::App {
             [cols, rows]
         };
         self.status_bar.panes_shown(pane, grid, shown, &self.list);
-        if panes.len() > 1 && self.config.layout_names && !self.list.files().is_empty() {
+        if panes.len() > 1 && self.config.pane_names && !self.list.files().is_empty() {
             let shown = std::iter::once(self.list.shown()).chain(self.images_in_other_panes());
             for (rect, i) in panes.iter().zip(shown) {
                 self.paint_name(ui, *rect, i);
@@ -1893,7 +1893,7 @@ impl crate::App {
             ui.set_clip_rect(area.intersect(clip));
             let shown = match &fade {
                 Some((t, old, orig)) => {
-                    let look = (self.config.enlarge, mode);
+                    let look = (self.config.enlarge_small_images, mode);
                     let zoom = self.zoom.level.map(|z| (z, self.zoom.offset));
                     let at = placed(area, *orig, ppp, look, zoom).0;
                     let uv1 = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));

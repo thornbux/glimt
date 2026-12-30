@@ -3112,7 +3112,7 @@ mod tests {
         let keywords = "><dc:subject><rdf:Bag><rdf:li>Oslo</rdf:li></rdf:Bag></dc:subject>";
         crate::metadata::xmp::jpeg_holding(&dir.join("a.jpg"), keywords);
         let (mut app, ctx) = app_on(&dir);
-        app.config.new_sidecars = true;
+        app.config.make_missing_sidecars = true;
         app.config.check_sidecars_types = "JPEG".into();
         app.list.set_files(Vec::new());
         let (tx, rx) = mpsc::channel();

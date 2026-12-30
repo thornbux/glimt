@@ -479,7 +479,7 @@ impl crate::App {
         let c = &mut self.config;
         changed |= checkbox(
             ui,
-            &mut c.enlarge,
+            &mut c.enlarge_small_images,
             tr("Enlarge small images to fit the window"),
         )
         .changed();
@@ -633,7 +633,7 @@ impl crate::App {
         }
         changed |= checkbox(
             ui,
-            &mut self.config.new_sidecars,
+            &mut self.config.make_missing_sidecars,
             tr("Make missing XMP sidecars when a folder is opened"),
         )
         .tip(tr(
@@ -780,7 +780,7 @@ impl crate::App {
             if radio(ui, own_file, &label).clicked() {
                 self.pick(&ui.ctx().clone(), Pick::InputProfile);
             }
-            let mut desktop = self.config.desktop_profile;
+            let mut desktop = self.config.use_desktop_profile;
             if checkbox(ui, &mut desktop, tr("Use the desktop's screen profile"))
                 .tip(tr("From colord, which GNOME and KDE set"))
                 .changed()
@@ -788,7 +788,7 @@ impl crate::App {
                 self.set_desktop_profile(desktop, ui.ctx());
             }
             let from_desktop = (self.desktop_settings.screen_profile().map(str::to_owned))
-                .filter(|_| self.config.desktop_profile);
+                .filter(|_| self.config.use_desktop_profile);
             ui.horizontal(|ui| {
                 ui.show_label(tr("Screen profile:"));
                 if let Some(path) = from_desktop {

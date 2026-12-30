@@ -227,7 +227,10 @@ impl App {
         let awaited = decoding.images_awaited().clone();
         let mut app = App {
             ctx: ctx.clone(),
-            desktop_settings: crate::ui::theme::DesktopSettings::new(ctx, config.desktop_profile),
+            desktop_settings: crate::ui::theme::DesktopSettings::new(
+                ctx,
+                config.use_desktop_profile,
+            ),
             folder: crate::model::folder::Folder::new(remembered, read.recent, read.sort_folders),
             list: List::default(),
             file_operations: crate::files::file_ops::FileOperations::new(ctx, &busy),

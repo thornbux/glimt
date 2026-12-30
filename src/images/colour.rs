@@ -1161,7 +1161,7 @@ mod tests {
         *lock_even_if_poisoned(&super::SCREEN_WAIT.0) = None;
         let config = crate::files::config::Config {
             color_management: true,
-            desktop_profile: true,
+            use_desktop_profile: true,
             ..Default::default()
         };
         super::set_up_colour(&config);

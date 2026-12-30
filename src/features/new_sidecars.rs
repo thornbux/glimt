@@ -1,4 +1,4 @@
-//! New XMP sidecars made by themselves when a folder is opened (the setting `new_sidecars`), from
+//! New XMP sidecars made by themselves when a folder is opened (`make_missing_sidecars`), from
 //! the stars, keywords, comments and alt texts inside its images. Edit → Check Sidecars does the
 //! same on request, and also adds to the sidecars that are there.
 
@@ -70,7 +70,7 @@ impl crate::App {
         // A `--remote … --wait` is answered once nothing is written, so it would wait for these.
         let is_working = self.working_besides_image() || self.remote.awaits_an_outcome();
         let new = self.dialogs.new_sidecars();
-        if !self.config.new_sidecars || !is_one_folder {
+        if !self.config.make_missing_sidecars || !is_one_folder {
             let open = is_one_folder.then(|| self.folder.dir());
             if new.looked_in.as_deref() != open || new.found_rx.is_some() || !new.found.is_empty() {
                 *new = new.left();
@@ -265,7 +265,7 @@ mod tests {
             wait_until(app, &ctx, |a| {
                 let new = a.dialogs.new_sidecars_seen();
                 let is_done = new.looked_in.is_some() && new.found_rx.is_none();
-                (!a.config.new_sidecars || (is_done && new.found.is_empty()))
+                (!a.config.make_missing_sidecars || (is_done && new.found.is_empty()))
                     && a.file_operations.jobs().is_empty()
             });
         };
@@ -274,7 +274,7 @@ mod tests {
         assert!(!made.exists(), "the setting is off");
 
         app.config.check_sidecars_types = "JPEG".into();
-        app.config.new_sidecars = true;
+        app.config.make_missing_sidecars = true;
         looks(&mut app);
         assert!(!made.exists(), "the folder was open already");
         app.config.check_sidecars_types.clear();
@@ -311,7 +311,7 @@ mod tests {
             xmp::jpeg_holding(&dir.join(name), keywords);
         }
         let (mut app, ctx) = app_on(&dir);
-        app.config.new_sidecars = true;
+        app.config.make_missing_sidecars = true;
         app.dialogs.new_sidecars().looked_in = Some(app.folder.dir().to_path_buf());
         wait_until(&mut app, &ctx, |a| !a.working());
         #[cfg(feature = "marks")]
@@ -369,7 +369,7 @@ mod tests {
             names.iter().filter(|name| is_made(name)).count()
         };
         let (mut app, ctx) = app_on(&dir);
-        app.config.new_sidecars = true;
+        app.config.make_missing_sidecars = true;
         app.dialogs.new_sidecars().looked_in = Some(app.folder.dir().to_path_buf());
         let files: Vec<_> = (0..5).map(|i| app.listed_file(i)).collect();
         let is_done = |a: &crate::App| {

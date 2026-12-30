@@ -3468,11 +3468,11 @@ fn every_setting_has_a_control_in_preferences() {
     const ELSEWHERE: &[(&str, &str)] = &[
         ("layout", "View → Layout"),
         ("slideshow_one_image_at_a_time", "View → Layout"),
-        ("layout_names", "View → Layout"),
+        ("pane_names", "View → Layout"),
         ("fit_mode", "View → Zoom"),
         ("view_filter", "View → Filter"),
         ("sort_manager", "View → Sort Manager"),
-        ("sort_move", "the sort manager's Copy and Move"),
+        ("sort_manager_moves", "the sort manager's Copy and Move"),
         ("sort", "the status bar's sort menu and View → Sort"),
         (
             "sort_ascending",

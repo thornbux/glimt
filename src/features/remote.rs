@@ -3185,7 +3185,7 @@ mod tests {
         let (mut app, ctx) = app_on(&dir);
         // The folder was open when the setting was turned on, so it is not looked in.
         app.make_new_sidecars(&ctx);
-        app.config.new_sidecars = true;
+        app.config.make_missing_sidecars = true;
         let lock = crate::metadata::xmp::lock_sidecar(&dir.join("a.jpg"));
         let files = [0, 1].map(|i| app.listed_file(i)).into();
         app.write_new_sidecars(&ctx, files);

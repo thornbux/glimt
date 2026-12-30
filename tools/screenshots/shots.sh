@@ -129,7 +129,7 @@ move 700 650; sleep 1
 cshot lightroom-import
 quit
 
-config layout_names=true
+config pane_names=true
 start --layout 2x2 $P/Summer/alpine_lake.jpg
 sleep 4
 cshot layout
