@@ -11,6 +11,16 @@ The first stable release. The names of settings, options, `--remote` commands an
 files Glimt keeps, stay valid through all of 1.x: names are added, and an old one is never taken away.
 The program is that of 0.144.1 but for what is below.
 
+What Glimt 1.0 is, for those who meet it here:
+
+- An image viewer for Linux that shows the first image of 500,000 about as soon as that of five.
+- It shows RAW, HEIC and the other formats a photographer meets, with the colours of the screen's
+  profile, and takes more formats through programs you add.
+- Stars, keywords and comments go to XMP sidecars that darktable and digiKam read, and a Lightroom
+  Classic catalog can be imported.
+- Copy and Move never overwrite a file, and Undo takes back a move, a rename or a trashed file.
+- Scripts steer it with `glimt --remote`, and the interface is in fifteen languages.
+
 ### Changed
 
 - Five settings have names that say what they do: enlarge_small_images (was enlarge),
