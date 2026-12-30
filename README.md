@@ -138,7 +138,7 @@ install -Dm644 docs/glimt.1 ~/.local/share/man/man1/glimt.1
 | Showing images | OpenGL 3 (EGL, with the system's driver such as Mesa), xkbcommon, and the Wayland or X11 libraries; the `.deb` and `.rpm` install all but the driver | none |
 | Open / Copy / Move dialogs | `zenity` | `kdialog` |
 | Move to trash, network shares, Open With | `gio` (glib) and GVfs; in the Flatpak the desktop portals | `xdg-open` for Open With; Glimt moves files to the trash itself (`.Trash/UID` or `.Trash-UID` on another disk), but not on a network share |
-| Set as Wallpaper, the screen's colour profile, and the desktop's dark style, accent colour and contrast | `gdbus` (glib, with `gio`) | none: Glimt says why the wallpaper was not set, and leaves the rest at its defaults |
+| Set as Wallpaper, the screen's colour profile, and the desktop's dark style, accent colour, contrast, text size and reduced motion | `gdbus` (glib, with `gio`) | none: Glimt says why the wallpaper was not set, and leaves the rest at its defaults |
 | Import Lightroom Catalog | `sqlite3`, 3.37 or newer | none |
 | HEIC, AVIF, video previews | `ffmpeg` and `ffprobe` (8.0 or newer for HEIC) | none |
 | Full detail when zoomed into a JPEG too large for one texture or decode (a side longer than the graphics' largest texture, often 16384 pixels, or over about 180 megapixels) | `djpeg` (libjpeg-turbo-progs) | the JPEG decoded whole, at the largest texture or at 1/2, 1/4 or 1/8 of its size |
