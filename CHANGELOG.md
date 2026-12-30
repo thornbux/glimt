@@ -18,6 +18,12 @@ The program is that of 0.144.1 but for what is below.
   (sort_move) and pane_names (layout_names). A settings file with the old names is still read, and
   the next save writes the new ones. An older Glimt reads that file without these five choices.
 
+### Security
+
+- The D-Bus library is zbus 5.19.2: before, a message from another program of the same session could
+  use up memory or cut Glimt off from the desktop (RUSTSEC-2026-0724, RUSTSEC-2026-0740,
+  RUSTSEC-2026-0741).
+
 ## [0.144.1] - 2026-12-29
 
 The new candidate for 1.0, in place of 0.144.0: without serious faults in use, it becomes 1.0.0.
