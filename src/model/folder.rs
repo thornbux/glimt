@@ -118,6 +118,8 @@ pub(crate) struct Folder {
     listing_sends_parts: bool,
     /// What the list shown was read and sorted as, and whether it was read whole.
     listed_as: Option<(ListedAs, ListRead)>,
+    /// While a type is turned off, the list as it was before, to turn it on again from.
+    before_types_off: Option<ListBeforeTypesOff>,
     /// The last listing failed, so the list is not of what the folder holds.
     could_not_be_read: bool,
     /// The list's own rows put in the order chosen in the Sort menu (`App::sort_changed`), and the
@@ -222,6 +224,7 @@ impl Folder {
             lists_tree_in_parts: false,
             listing_sends_parts: false,
             listed_as: None,
+            before_types_off: None,
             could_not_be_read: false,
             resorted_rx: Receiving::none(),
             resorted_version: 0,
@@ -663,6 +666,7 @@ impl Folder {
     /// forgotten.
     fn listing_starts(&mut self) {
         self.listings_started += 1;
+        self.before_types_off = None;
         self.relist_when_done = false;
         self.change_waits = false;
         self.changes_seen = ChangesSeen::default();
@@ -731,6 +735,15 @@ enum ListRead {
     Whole,
     /// A folder was left out, or the rows were not taken and the folder is read again.
     PartsLeftOut,
+}
+
+/// The rows of a list read whole as `types`. They hold as long as nothing but the types changed the
+/// list since, which `version` tells. The next listing lets them go, so they take memory only
+/// until the folder changes.
+struct ListBeforeTypesOff {
+    rows: Rows,
+    types: Types,
+    version: usize,
 }
 
 /// Since the last listing began.
@@ -2365,18 +2378,40 @@ impl crate::App {
     }
 
     /// Fits the list to the types just ticked or unticked with no read of the folder, and returns
-    /// false when it has to be read: the list was not read whole, a listing runs, or a type that it
-    /// was read without is ticked.
+    /// false when it has to be read: the list was not read whole, a listing runs, or a type is
+    /// ticked that the list was read without, or after the list changed in another way.
     pub(crate) fn fit_list_to_types(&mut self, ctx: &egui::Context) -> bool {
         let types = self.shown_types();
         if self.folder.is_listing() {
             return false;
         }
-        match &mut self.folder.listed_as {
-            Some((listed, ListRead::Whole)) if types.are_among(listed.1) => listed.1 = types,
-            _ => return false,
+        let Some((listed, ListRead::Whole)) = &self.folder.listed_as else {
+            return false;
+        };
+        let (mut listed, version) = (listed.clone(), self.list.version());
+        let before = (self.folder.before_types_off.take()).filter(|b| b.version == version);
+        let mut before = match before {
+            Some(before) => before,
+            None if types.are_among(listed.1) => ListBeforeTypesOff {
+                rows: self.list.rows().clone(),
+                types: listed.1,
+                version,
+            },
+            None => return false,
+        };
+        if types.are_among(listed.1) {
+            self.leave_out_types_not_shown(ctx);
+        } else if types.are_among(before.types) {
+            let mut rows = before.rows.clone();
+            rows.retain(|name| types.hold_name(Path::new(name)));
+            self.take_listing(ctx, rows, true, (&ReadWhole::default(), None));
+        } else {
+            return false;
         }
-        self.leave_out_types_not_shown(ctx);
+        listed.1 = types;
+        self.folder.listed_as = Some((listed, ListRead::Whole));
+        before.version = self.list.version();
+        self.folder.before_types_off = (types != before.types).then_some(before);
         true
     }
 
@@ -6039,6 +6074,41 @@ mod tests {
         wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         assert_eq!(at_once, app.list.files());
         assert_eq!(at_once.len(), 3);
+    }
+
+    /// Risk: a file deleted while its type is off comes back to the list, or the list comes back in
+    /// another order.
+    #[test]
+    fn a_type_turned_on_again_comes_back_without_a_listing() {
+        let dir = temp_dir();
+        for name in ["a.png", "c.png"] {
+            image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
+        }
+        fs::write(dir.join("b.raf"), "raw").unwrap();
+        let (mut app, ctx) = app_on(&dir);
+        for sort in [listing::Sort::Name, listing::Sort::Modified] {
+            (app.config.sort, app.config.list_raw) = (sort, true);
+            app.start_listing(&ctx);
+            wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
+            let whole = app.list.rows().clone();
+            assert_eq!(whole.len(), 3);
+            for images in [true, false] {
+                (app.config.list_raw, app.config.list_images) = (false, images);
+                app.types_changed(&ctx);
+                (app.config.list_raw, app.config.list_images) = (true, true);
+                app.types_changed(&ctx);
+                assert!(!app.folder.is_listing());
+                assert_eq!(app.list.rows(), &whole);
+                assert!(app.folder.before_types_off.is_none());
+            }
+        }
+        app.config.list_raw = false;
+        app.types_changed(&ctx);
+        app.remove_indices(&ctx, &[0]);
+        app.config.list_raw = true;
+        app.types_changed(&ctx);
+        assert!(app.folder.is_listing(), "the list changed meanwhile");
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
     }
 
     /// A hundred looks wait at most `WALK_WAITS_FOR_IMAGES_AT_MOST` in all, so the walk never stops
