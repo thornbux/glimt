@@ -6451,7 +6451,7 @@ mod tests {
                 .unwrap();
             }
         });
-        threads::at_once(edits, drop);
+        threads::all_at_once(edits, drop);
         let mut lines: Vec<String> = (fs::read_to_string(&file).unwrap().lines())
             .map(str::to_owned)
             .collect();

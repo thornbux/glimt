@@ -2135,9 +2135,9 @@ pub fn list_tree(
 /// so far. It ends when `stop` is set, and on a share waits between folders while the window waits
 /// for an image. With `starts` it reads only those folders, and the folders in them that are not
 /// what `known` says they were (`walk_by_from`). An error when `dir` itself could not be read.
-/// Returns with the tree what the walk passed over. On a share that serves several readers well,
-/// the folders that come next are read ahead (`read_ahead::readers_on`), and the walk takes them in
-/// the same order.
+/// Returns with the tree what the walk passed over. On a share that may serve several readers, the
+/// folders that come next are read ahead (`read_ahead::readers_on`), and the walk takes them in the
+/// same order.
 pub fn walk_tree(
     (dir, some): (&Path, Option<SomeOfATree>),
     types: Types,
@@ -2156,13 +2156,13 @@ pub fn walk_tree(
     };
     let has_link = std::sync::atomic::AtomicBool::new(false);
     let read = |folder: &Path| {
+        let gives_way = || awaited.holds_the_walk_at(std::time::Instant::now(), None);
+        let gave_way = gives_way();
         wait_for_reads_that_go_first(stop, awaited, None, WALK_WAITS_FOR_IMAGES_AT_MOST);
-        // The walk works out itself where a link leads.
-        if stop.load(Relaxed) || !matches!(crate::files::file_io::is_link(folder), Ok(false)) {
-            return None;
-        }
         let mut gate = ReadsFirst::new(Default::default(), awaited.clone(), true);
-        Some(FolderReadAhead {
+        // The walk works out itself where a link leads.
+        let is_folder = || matches!(crate::files::file_io::is_link(folder), Ok(false));
+        let what = (!stop.load(Relaxed) && is_folder()).then(|| FolderReadAhead {
             identity: crate::files::base::identity::disk_identity(folder),
             state: FolderState::of(folder, crate::files::file_io::look_through),
             listed: list_folder_after(
@@ -2172,7 +2172,13 @@ pub fn walk_tree(
                 &mut || has_link.store(true, Relaxed),
                 None,
             ),
-        })
+        });
+        let listed = what.as_ref().and_then(|read| read.listed.as_ref().ok());
+        read_ahead::Read {
+            names: listed.map_or(0, |(folders, files)| folders.len() + files.len()),
+            what,
+            gave_way: gave_way || gives_way(),
+        }
     };
     read_ahead::with_readers(readers, read, |ahead| {
         let told = (awaited, counted, &has_link);

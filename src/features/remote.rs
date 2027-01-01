@@ -1354,7 +1354,7 @@ fn read_each_answer(
     // Reading an answer does not panic, and a panic there is passed on.
     let reading =
         (sent.into_iter()).map(|(stream, path)| move || (read_answer(stream, command), path));
-    crate::support::threads::at_once(reading, |(answer, path)| each(path, answer));
+    crate::support::threads::all_at_once(reading, |(answer, path)| each(path, answer));
 }
 
 fn client_limit(command: &str) -> std::time::Duration {

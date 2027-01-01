@@ -3895,7 +3895,7 @@ mod tests {
                 }
             }
         });
-        threads::at_once(adds, drop);
+        threads::all_at_once(adds, drop);
         assert_eq!(read(&path).keywords.len(), 80);
     }
 
@@ -4253,7 +4253,7 @@ mod tests {
         type Work<'a> = Box<dyn FnOnce() -> bool + Send + 'a>;
         let mut read_through = false;
         let works: [Work; 2] = [Box::new(swap), Box::new(read)];
-        threads::at_once(works, |found| read_through |= found);
+        threads::all_at_once(works, |found| read_through |= found);
         assert!(!read_through, "read through a link swapped in");
     }
 

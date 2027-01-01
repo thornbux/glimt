@@ -920,7 +920,7 @@ fn on_all_cores<T: Send>(
     let mut results: Vec<(usize, Option<T>)> = Vec::new();
     // A panic outside the catch of each file is passed on, not taken for no results.
     let workers = (0..threads).map(|_| &worker);
-    crate::support::threads::at_once(workers, |out| results.extend(out));
+    crate::support::threads::all_at_once(workers, |out| results.extend(out));
     results.sort_unstable_by_key(|r| r.0);
     let mut all: Vec<Option<T>> = (0..paths.len()).map(|_| None).collect();
     for (i, v) in results {

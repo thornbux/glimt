@@ -4497,7 +4497,7 @@ mod tests {
                 super::save_rotated(path, false, 1, false, 90).unwrap();
             }
         });
-        threads::at_once(saves, drop);
+        threads::all_at_once(saves, drop);
         let pixel = |p: &Path| {
             let img = image::open(p).unwrap().into_rgb8();
             (img.dimensions(), *img.get_pixel(0, 0))

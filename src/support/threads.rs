@@ -1045,24 +1045,44 @@ pub(crate) fn in_parts<T: Sync, R: Send>(
     let work = &work;
     let parts = (items.chunks(chunk).enumerate()).map(|(c, part)| move || work(part, c * chunk));
     let mut results = Vec::new();
-    at_once(parts, |part| results.extend(part));
+    all_at_once(parts, |part| results.extend(part));
     results
+}
+
+/// As `at_once`, for works of which none may be left out: a thread that the system refuses panics
+/// the caller, once the works started before it have ended.
+pub(crate) fn all_at_once<'a, R: Send + 'a, W: FnOnce() -> R + Send + 'a>(
+    works: impl IntoIterator<Item = W>,
+    each: impl FnMut(R),
+) {
+    if let Err(e) = at_once(works, each) {
+        std::panic::resume_unwind(Box::new(format!("a thread was refused: {e}")));
+    }
 }
 
 /// Runs each of `works` in a thread of its own, and gives what each returns to `each`, in the order
 /// of `works`, as soon as that work and those before it have ended. The threads end before this
 /// returns, so the works may borrow what the caller holds, and the thread that calls this holds the
-/// busy pointer for them, if any. A work that panics panics the caller too. This is the one place a
-/// scope's thread is started (clippy.toml).
+/// busy pointer for them, if any. A work that panics panics the caller too. An error when the
+/// system refuses a thread: the work it was for and those after it are then not run. This is the
+/// one place a scope's thread is started (clippy.toml).
 pub(crate) fn at_once<'a, R: Send + 'a, W: FnOnce() -> R + Send + 'a>(
     works: impl IntoIterator<Item = W>,
     mut each: impl FnMut(R),
-) {
+) -> std::io::Result<()> {
     std::thread::scope(|s| {
         let mut running = Vec::new();
+        let mut refused = Ok(());
         for work in works {
             #[allow(clippy::disallowed_methods)] // the one place a scope's thread starts
-            running.push(s.spawn(work));
+            let started = std::thread::Builder::new().spawn_scoped(s, work);
+            match started {
+                Ok(started) => running.push(started),
+                Err(e) => {
+                    refused = Err(e);
+                    break;
+                }
+            }
         }
         for running in running {
             each(
@@ -1071,7 +1091,8 @@ pub(crate) fn at_once<'a, R: Send + 'a, W: FnOnce() -> R + Send + 'a>(
                     .unwrap_or_else(|e| std::panic::resume_unwind(e)),
             );
         }
-    });
+        refused
+    })
 }
 
 /// In microseconds: a frame's own work, which other threads busy at the same moment (summing the
