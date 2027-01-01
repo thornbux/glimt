@@ -1410,7 +1410,12 @@ impl crate::App {
                 }
             });
             let plain = save.as_ref().and_then(|(dir, types, recursive, _)| {
-                let key = ListKey::of(&listing::real_dir(dir), *recursive, *types, order);
+                let key = ListKey::of(
+                    &crate::files::base::paths::real_dir(dir),
+                    *recursive,
+                    *types,
+                    order,
+                );
                 Some((saved_list::unpacked(&key, &sorted)?, key))
             });
             if tx.send(sorted).is_err() {
@@ -2513,7 +2518,7 @@ fn look_up(paths: &[PathBuf]) -> Found {
         // By its real path, as one folder opened alone, because marks and stars are kept by that
         // name. A file stands for its folder.
         let dir = match is_dir {
-            true => listing::real_dir(p),
+            true => crate::files::base::paths::real_dir(p),
             false => {
                 let real = listing::real_path(p);
                 real.parent().map_or(real.clone(), Path::to_path_buf)
@@ -2559,7 +2564,7 @@ fn look_up(paths: &[PathBuf]) -> Found {
     // The real path once here, so ⬆ .. and "remember folder" need no system calls later, and marks,
     // stars and `--remote select` find the files whichever way the folder was named.
     Found::Folder {
-        dir: listing::real_dir(&dir),
+        dir: crate::files::base::paths::real_dir(&dir),
         file_type: file.as_deref().map_or(Types::NONE, Types::of),
         file,
         is_there,
@@ -2819,7 +2824,6 @@ pub(crate) fn read_sort_folders() -> Vec<PathBuf> {
 mod tests {
     use crate::files::file_io;
     use crate::files::jobs;
-    use crate::files::new_names;
     use crate::model::listing;
     use crate::support::format;
     use crate::support::test_support::{
@@ -3041,7 +3045,7 @@ mod tests {
             fs::create_dir_all(d.join("sub")).unwrap();
             save_images(d, 2, &["a.png"]);
         }
-        let dir = listing::real_dir(&dir);
+        let dir = crate::files::base::paths::real_dir(&dir);
         let (x, y, z) = (dir.join("x"), dir.join("y"), dir.join("z"));
         let (mut app, ctx) = app_on(&x);
         app.open_folders(&ctx, vec![x.clone(), y.clone()]);
@@ -3071,7 +3075,7 @@ mod tests {
             fs::create_dir_all(d).unwrap();
         }
         let typo = dir.join("typo");
-        let real = |p: &Path| listing::real_dir(p);
+        let real = |p: &Path| crate::files::base::paths::real_dir(p);
         let found = super::look_up(&[x.clone(), typo.clone(), y.clone()]);
         assert!(matches!(found, super::Found::Folders(f) if f == [real(&x), real(&y)]));
         // With one left, it opens alone.
@@ -3218,7 +3222,7 @@ mod tests {
         // A link to itself cannot be read through, also by root.
         std::os::unix::fs::symlink(dir.join("loop"), dir.join("loop")).unwrap();
         let (mut app, ctx) = app_on(&dir);
-        let real = listing::real_dir(&dir);
+        let real = crate::files::base::paths::real_dir(&dir);
         let folders = ["a", "b", "loop"].map(|f| real.join(f)).to_vec();
         app.open_folders_found(&ctx, folders);
         let listed = |app: &mut crate::App| {
@@ -3259,7 +3263,7 @@ mod tests {
         save_images(&dir, 2, &["a.png"]);
         save_images(&dir, 2, &["sub/b.png"]);
         let (mut app, ctx) = app_on(&dir);
-        let dir = listing::real_dir(&dir);
+        let dir = crate::files::base::paths::real_dir(&dir);
         app.folder.subfolders_this_session = true;
         open_now(&mut app, &ctx, dir.clone());
         wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
@@ -3332,7 +3336,7 @@ mod tests {
         let larger = image::RgbImage::from_fn(64, 64, noise);
         larger.save(dir.join("sub/b.png")).unwrap();
         let (mut app, ctx) = app_on(&dir);
-        let dir = listing::real_dir(&dir);
+        let dir = crate::files::base::paths::real_dir(&dir);
         app.folder.subfolders_this_session = true;
         open_now(&mut app, &ctx, dir.clone());
         wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
@@ -3423,7 +3427,7 @@ mod tests {
         let dir = temp_dir();
         save_images(&dir, 2, &["a.png", "b.png"]);
         let (mut app, ctx) = app_on(&dir);
-        let dir = listing::real_dir(&dir);
+        let dir = crate::files::base::paths::real_dir(&dir);
         let listed = |app: &mut crate::App| {
             wait_until(app, &ctx, |a| !a.folder.is_listing());
         };
@@ -3527,7 +3531,7 @@ mod tests {
         let nothing_kept = super::Folder::new(None, Vec::new(), Vec::new());
         assert_eq!(nothing_kept.place_to_remember(), None);
         let (mut app, ctx) = app_on(&x);
-        let x = listing::real_dir(&x);
+        let x = crate::files::base::paths::real_dir(&x);
         assert_eq!(app.folder.place_to_remember(), Some(x.as_path()));
         app.open_folders(&ctx, vec![x.clone(), y.clone()]);
         app.receive_looked_up(&ctx, std::time::Duration::from_secs(5));
@@ -4213,7 +4217,7 @@ mod tests {
     fn a_mount_made_below_the_tree_has_it_read_whole_once() {
         let (dir, mut app, ctx) = tree_shown(&["s1/a.png", "s2/b.png"], &[]);
         let mut read = |sub: &str, mounted: Option<&str>| {
-            new_names::test_mount(&dir.join(sub), mounted);
+            crate::files::base::mounts::test_mount(&dir.join(sub), mounted);
             read_changes(&mut app, &ctx, vec![dir.join("s1")])
         };
         let one = [
@@ -4960,7 +4964,7 @@ mod tests {
         assert_eq!(app.list.files(), ["top.png"]);
         // On a share, with an image awaited, the walk waits a second between folders, so each
         // folder comes in a part of its own.
-        new_names::test_mount(&dir, Some("cifs"));
+        crate::files::base::mounts::test_mount(&dir, Some("cifs"));
         (app.decoding.images_awaited()).set(vec![dir.join("awaited.png")]);
         app.config.slideshow_subfolders = true;
         app.config.slideshow_random = false;
@@ -4975,7 +4979,7 @@ mod tests {
         {
             parts.push(part);
         }
-        new_names::test_mount(&dir, None);
+        crate::files::base::mounts::test_mount(&dir, None);
         let names_of =
             |part: &[super::ListedName]| part.iter().map(|f| f.0.clone()).collect::<Vec<_>>();
         let parts_names: Vec<Vec<std::ffi::OsString>> = parts.iter().map(|p| names_of(p)).collect();
@@ -5281,7 +5285,7 @@ mod tests {
         assert_eq!(app.list.selected(), &[0, 2].into());
         let c = &app.config;
         let order = (c.sort, c.sort_ascending, c.sort_case_sensitive);
-        let real = listing::real_dir(&dir);
+        let real = crate::files::base::paths::real_dir(&dir);
         let key = crate::model::saved_list::ListKey::of(&real, false, app.shown_types(), order);
         wait_until(&mut app, &ctx, |_| {
             file_io::wait_for_queued_writes();
@@ -5349,7 +5353,7 @@ mod tests {
         save_images(&dir, 2, &["a.png"]);
         save_images(&dir, 2, &["sub/b.png"]);
         let (mut app, ctx) = app_on(&dir);
-        let dir = listing::real_dir(&dir);
+        let dir = crate::files::base::paths::real_dir(&dir);
         app.folder.subfolders_this_session = true;
         open_now(&mut app, &ctx, dir.clone());
         wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
@@ -5393,7 +5397,7 @@ mod tests {
         }
         let (mut app, ctx) = app_on(&dir);
         app.config.auto_refresh = false;
-        let dir = listing::real_dir(&dir);
+        let dir = crate::files::base::paths::real_dir(&dir);
         app.folder.subfolders_this_session = true;
         open_now(&mut app, &ctx, dir.clone());
         wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
@@ -5794,12 +5798,12 @@ mod tests {
     /// Risk: a video player started on the share waits behind 500,000 looks that nobody waits for.
     #[test]
     fn sizes_on_a_share_are_not_summed() {
+        use crate::files::base::mounts::test_mount;
         use crate::support::format::{NOT_COUNTED_ON_A_SHARE, size_text};
-        use new_names::test_mount;
         let dir = temp_dir();
         fs::create_dir_all(dir.join("sub")).unwrap();
         save_images(&dir, 2, &["a.png", "sub/b.png"]);
-        let dir = listing::real_dir(&dir);
+        let dir = crate::files::base::paths::real_dir(&dir);
         test_mount(&dir, Some("cifs"));
         let (mut app, ctx) = app_on(&dir);
         app.folder.subfolders_this_session = true;
@@ -5852,12 +5856,12 @@ mod tests {
     /// Such as a NAS at ~/Pictures/nas. The folder alone, without its subfolders, is summed.
     #[test]
     fn a_share_mounted_inside_the_tree_is_not_summed() {
+        use crate::files::base::mounts::test_mount;
         use format::NOT_COUNTED_ON_A_SHARE;
-        use new_names::test_mount;
         let dir = temp_dir();
         fs::create_dir_all(dir.join("nas")).unwrap();
         save_images(&dir, 2, &["a.png", "nas/b.png"]);
-        let dir = listing::real_dir(&dir);
+        let dir = crate::files::base::paths::real_dir(&dir);
         test_mount(&dir.join("nas"), Some("cifs"));
         let (mut app, ctx) = app_on(&dir);
         app.folder.subfolders_this_session = true;
@@ -5890,11 +5894,11 @@ mod tests {
     /// said to be on a network folder.
     #[test]
     fn a_collection_with_subfolders_on_is_not_taken_for_a_tree() {
-        use new_names::test_mount;
+        use crate::files::base::mounts::test_mount;
         let dir = temp_dir();
         fs::create_dir_all(dir.join("nas")).unwrap();
         save_images(&dir, 2, &["a.png"]);
-        let dir = listing::real_dir(&dir);
+        let dir = crate::files::base::paths::real_dir(&dir);
         let collection = dir.join("c.gqv");
         let entry = format!("#GQview collection\n\"{}\"\n", dir.join("a.png").display());
         fs::write(&collection, entry).unwrap();
@@ -6183,7 +6187,7 @@ mod tests {
             took < Duration::from_millis(200),
             "a disk of its own: {took:?}"
         );
-        new_names::test_mount(&dir, Some("cifs"));
+        crate::files::base::mounts::test_mount(&dir, Some("cifs"));
         app.start_listing(&ctx);
         let mut fed = feed(&mut app);
         // The image became awaited after the walk's wait before the folder, and is decoded while
@@ -6209,7 +6213,7 @@ mod tests {
             took >= Duration::from_millis(900) && took < Duration::from_millis(2500),
             "a second in all: {took:?}"
         );
-        new_names::test_mount(&dir, None);
+        crate::files::base::mounts::test_mount(&dir, None);
         awaited.set(Vec::new());
     }
 
@@ -6227,7 +6231,7 @@ mod tests {
         app.folder.include_subfolders(true);
         app.start_listing(&ctx);
         wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
-        new_names::test_mount(&dir, Some("cifs"));
+        crate::files::base::mounts::test_mount(&dir, Some("cifs"));
         let awaited = app.decoding.images_awaited().clone();
         let names = |prefix: &str, n: usize| -> Vec<super::ListedName> {
             (0..n)
@@ -6260,7 +6264,7 @@ mod tests {
             took >= Duration::from_millis(1800) && took < Duration::from_millis(4500),
             "the whole list's sort paused in each hundred looks: {took:?}"
         );
-        new_names::test_mount(&dir, None);
+        crate::files::base::mounts::test_mount(&dir, None);
         awaited.set(Vec::new());
     }
 
@@ -7567,7 +7571,7 @@ mod tests {
     /// before the slideshow's next image.
     #[test]
     fn a_collections_sizes_on_a_share_wait_for_the_images_awaited() {
-        use new_names::test_mount;
+        use crate::files::base::mounts::test_mount;
         use std::time::{Duration, Instant};
         let dir = temp_dir();
         save_images(&dir, 2, &["a.png"]);
@@ -7620,7 +7624,7 @@ mod tests {
     /// sizes (`LOOKS_PER_PAUSE`), so the keys wait with a budget of their own.
     #[test]
     fn a_sorted_collections_keys_on_a_share_wait_for_the_images_awaited() {
-        use new_names::test_mount;
+        use crate::files::base::mounts::test_mount;
         use std::sync::atomic::Ordering;
         use std::time::{Duration, Instant};
         use threads::Took;

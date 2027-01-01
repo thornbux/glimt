@@ -368,7 +368,7 @@ impl Listing {
             return None;
         }
         let order = (self.by, self.ascending, self.case);
-        let dir = listing::real_dir(&self.dir);
+        let dir = crate::files::base::paths::real_dir(&self.dir);
         Some(ListKey::of(&dir, self.recursive, self.types, order))
     }
 
@@ -492,7 +492,7 @@ impl Listing {
     /// tree has to be read: the open folder is gone, there is a new mount below it, or the names
     /// need it (`TreeNames::need_the_whole_tree`).
     fn folders_to_walk(&self, changed: &BTreeSet<PathBuf>) -> Option<Vec<PathBuf>> {
-        let mounts = crate::files::new_names::mounts_below_or_test(&self.dir);
+        let mounts = crate::files::base::mounts::mounts_below_or_test(&self.dir);
         if !mounts.is_subset(&self.known.names.mounts) {
             return None;
         }
@@ -662,7 +662,7 @@ impl Listing {
         };
         // Before the walk, so that a mount made during it is seen later.
         let mounts = match self.recursive {
-            true => crate::files::new_names::mounts_below_or_test(&self.dir),
+            true => crate::files::base::mounts::mounts_below_or_test(&self.dir),
             false => HashSet::new(),
         };
         let mut sent = self.parts.parts_sent();

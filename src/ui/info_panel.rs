@@ -1364,7 +1364,6 @@ pub(crate) fn read_keyword_tree() -> Vec<String> {
 mod tests {
     use crate::files::file_io;
     use crate::files::jobs;
-    use crate::model::listing;
     use crate::support::test_support::{
         SimulatedShare, app_on, assert_panel_slides, contract_folder, draw_until_answered,
         open_now, run_background_until, save_images, saved_lists_held, temp_dir, unlisted,
@@ -2009,8 +2008,8 @@ mod tests {
         save_images(&dir, 4, &["a.png"]);
         save_images(&other, 4, &["c.png"]);
         let (mut app, ctx) = app_on(&dir);
-        let dir = listing::real_dir(&dir);
-        let other = listing::real_dir(&other);
+        let dir = crate::files::base::paths::real_dir(&dir);
+        let other = crate::files::base::paths::real_dir(&other);
         let file = dir.join("a.png");
         app.set_remember_file_lists(true);
         app.refresh(&ctx);
@@ -2140,7 +2139,7 @@ mod tests {
         let (mut app, ctx) = app_on(&start);
         // The folder is read again only for a refusal (`ListIsOld`), not for the change.
         app.config.auto_refresh = false;
-        let a = listing::real_dir(&dir).join("a.png");
+        let a = crate::files::base::paths::real_dir(&dir).join("a.png");
         open_now(&mut app, &ctx, a.clone());
         assert_eq!(app.list.files(), ["a.png"]);
         assert!(app.folder.is_listing() && app.list.identity(0).is_none());
@@ -2173,7 +2172,7 @@ mod tests {
         save_images(&dir, 4, &["a.png"]);
         let (mut app, ctx) = app_on(&start);
         app.config.auto_refresh = false;
-        let a = listing::real_dir(&dir).join("a.png");
+        let a = crate::files::base::paths::real_dir(&dir).join("a.png");
         open_now(&mut app, &ctx, a.clone());
         read_panel(&mut app, &ctx);
         let read = app.info_panel.metadata_edit.as_ref().unwrap();

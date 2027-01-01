@@ -6,7 +6,7 @@
 //! (`middle_of_swap`, `journal::done_by_names`): each photo followed by its sidecars, and in a swap
 //! first all of them to hidden names, then all of them from there, in the same order.
 
-use crate::files::base::StepFailed;
+use crate::files::base::step::StepFailed;
 use crate::files::journal::MarksAtNewNames;
 use crate::metadata::xmp;
 use std::collections::{HashMap, HashSet};

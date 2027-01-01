@@ -2358,7 +2358,6 @@ fn notice_layout(notice: &Notice, width: f32) -> egui::text::LayoutJob {
 
 #[cfg(test)]
 mod tests {
-    use crate::files::new_names;
     use crate::images::decode;
     use crate::model::listing;
     use crate::support::test_support::{app_on, save_images, temp_dir, wait_until};
@@ -2504,7 +2503,7 @@ mod tests {
         let tree = dir.join("tree");
         fs::create_dir_all(tree.join("sub")).unwrap();
         fs::write(tree.join("sub").join("1.jpg"), "x").unwrap();
-        new_names::test_mount(&tree, Some("cifs"));
+        crate::files::base::mounts::test_mount(&tree, Some("cifs"));
         let walk = {
             let (tree, awaited) = (tree.clone(), app.decoding.images_awaited().clone());
             threads::spawn_in_a_test(move || {
@@ -2520,7 +2519,7 @@ mod tests {
             app.receive_decoded(&ctx);
         }
         let walked = walk.join().unwrap();
-        new_names::test_mount(&tree, None);
+        crate::files::base::mounts::test_mount(&tree, None);
         assert!(waited, "the walk waits for the next image");
         assert!(walked);
         assert!(app.list.loaded_images().contains_key(&4), "decoded");
@@ -2747,7 +2746,7 @@ mod tests {
     /// also while it waits at the gate for the image awaited.
     #[test]
     fn an_image_read_ahead_that_was_passed_leaves_the_decoders_at_once() {
-        use new_names::test_mount;
+        use crate::files::base::mounts::test_mount;
         use std::sync::atomic::{AtomicBool, AtomicUsize};
         use std::sync::{Arc, Mutex};
         use std::time::{Duration, Instant};
@@ -2801,7 +2800,7 @@ mod tests {
     /// With more images read ahead than decoders, one is still left for the image awaited (#295).
     #[test]
     fn a_decoder_is_left_for_the_image_awaited() {
-        use new_names::test_mount;
+        use crate::files::base::mounts::test_mount;
         use std::sync::atomic::{AtomicBool, AtomicUsize};
         use std::sync::{Arc, Mutex};
         use std::time::{Duration, Instant};

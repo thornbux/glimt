@@ -4,7 +4,7 @@
 //! digiKam read too, and read from it, or else from the XMP inside the image. `update_sidecar`
 //! writes the stars too, and `follow` takes sidecars along when their files move.
 
-use crate::files::base::StepFailed;
+use crate::files::base::step::StepFailed;
 use crate::files::config::fits_on_a_line;
 use crate::files::file_io::{
     Checked, IfMissing, ListedFile, StandsAlone, StepOutcome, Stepped, Transfer, copy_never_over,
@@ -1389,7 +1389,7 @@ fn folder_id(side: &Path) -> Option<DiskIdentity> {
 /// noserverino and sshfs make inode numbers up, and they can change while the path stays, so two
 /// writers of one sidecar there could take two locks. There a sidecar is locked by its real path.
 fn folder_id_from(folder: &Path, meta: &std::fs::Metadata) -> Option<DiskIdentity> {
-    let real = crate::model::listing::real_dir(folder);
+    let real = crate::files::base::paths::real_dir(folder);
     let inodes_last = crate::files::file_io::disk_facts(&real).inodes_last();
     Some(match inodes_last {
         true => crate::images::save::disk_identity_from_metadata(folder, meta),
@@ -2239,10 +2239,8 @@ pub(crate) fn jpeg_holding(path: &Path, properties: &str) {
 #[cfg(test)]
 mod tests {
     use crate::files::file_io;
-    use crate::files::new_names;
     use crate::images::decode;
     use crate::images::save;
-    use crate::model::listing;
     use crate::support::test_support::{SimulatedShare, broken, save_images, temp_dir};
     use crate::support::threads;
     use std::collections::HashSet;
@@ -2546,13 +2544,13 @@ mod tests {
         let (card, link) = (dir.join("card"), dir.join("link"));
         fs::create_dir_all(&card).unwrap();
         std::os::unix::fs::symlink(&card, &link).unwrap();
-        let card = listing::real_dir(&card);
+        let card = crate::files::base::paths::real_dir(&card);
         // A file system whose type could not be read is in `DiskFacts`' own test, as no test can
         // make the mount table unreadable for one folder.
         let folder_id_on = |kind: &str| {
-            new_names::test_mount(&card, Some(kind));
+            crate::files::base::mounts::test_mount(&card, Some(kind));
             let id = super::folder_id(&super::sidecar(&card.join("a.jpg")));
-            new_names::test_mount(&card, None);
+            crate::files::base::mounts::test_mount(&card, None);
             id
         };
         for kind in ["vfat", "exfat", "fuse.sshfs", "cifs", "fuseblk"] {
@@ -2561,13 +2559,13 @@ mod tests {
         for kind in ["ext4", "btrfs", "xfs", "tmpfs", "overlay", "nfs4"] {
             assert!(matches!(folder_id_on(kind), Some(Ok(_))), "{kind}");
         }
-        new_names::test_mount(&card, Some("vfat"));
+        crate::files::base::mounts::test_mount(&card, Some("vfat"));
         let real = super::sidecar(&card.join("a.jpg"));
         let by_path = super::sidecar_hash(&real, None);
         let through_link = super::sidecar(&link.join("a.jpg"));
         let hashes = [&real, &through_link]
             .map(|side| super::sidecar_hash(side, super::folder_id(side).as_ref()));
-        new_names::test_mount(&card, None);
+        crate::files::base::mounts::test_mount(&card, None);
         assert_eq!(hashes, [by_path, by_path]);
     }
 
@@ -2629,11 +2627,11 @@ mod tests {
         // One that a test takes for a FAT card is not taken for the folder that was there.
         fs::rename(&photos, dir.join("old")).unwrap();
         fs::create_dir_all(&photos).unwrap();
-        let real = listing::real_dir(&photos);
-        new_names::test_mount(&real, Some("vfat"));
+        let real = crate::files::base::paths::real_dir(&photos);
+        crate::files::base::mounts::test_mount(&real, Some("vfat"));
         let side = super::sidecar(&photos.join("0.jpg"));
         let (known, fresh) = (super::known_folder_id(&side), super::folder_id(&side));
-        new_names::test_mount(&real, None);
+        crate::files::base::mounts::test_mount(&real, None);
         assert_eq!(known, fresh);
         assert_eq!(known, Some(Err(real)));
     }
@@ -2645,7 +2643,7 @@ mod tests {
     fn each_sidecar_job_looks_its_folders_up_again() {
         use crate::support::test_support::{app_on, unlisted_with, wait_until};
         let dir = temp_dir();
-        let dir = listing::real_dir(&dir);
+        let dir = crate::files::base::paths::real_dir(&dir);
         let photo = dir.join("a.jpg");
         fs::write(&photo, "jpg").unwrap();
         let side = super::sidecar(&photo);
@@ -2671,16 +2669,16 @@ mod tests {
         let fresh = || super::sidecar_hash(&side, super::folder_id(&side).as_ref());
         let wait = Duration::from_secs(5);
         let done = |app: &crate::App| !app.file_operations.is_writing_sidecars();
-        new_names::test_mount(&dir, Some("ext4"));
+        crate::files::base::mounts::test_mount(&dir, Some("ext4"));
         lock_in_a_job(&mut app);
         let first = hashes.recv_timeout(wait);
         wait_until(&mut app, &ctx, done);
         // At the same device and inode, and its sidecars are locked by their real paths.
-        new_names::test_mount(&dir, Some("vfat"));
+        crate::files::base::mounts::test_mount(&dir, Some("vfat"));
         lock_in_a_job(&mut app);
         let second = hashes.recv_timeout(wait);
         let fresh_on_fat = fresh();
-        new_names::test_mount(&dir, None);
+        crate::files::base::mounts::test_mount(&dir, None);
         assert_ne!(first.unwrap(), fresh_on_fat);
         assert_eq!(
             second.unwrap(),

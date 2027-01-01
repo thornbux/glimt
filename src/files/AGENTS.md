@@ -117,7 +117,7 @@ says.
     `Done`, `NotDone` or `MaybeDone`, which a match of its `outcome()` (a `file_io::StepOutcome`)
     names each of, never with `_`. Its field is file_io's own, so no other module makes one or
     makes one outcome into another: `map` and `map_err` keep the judgement. A job's log takes the
-    judgement as a `base::StepFailed`, which the caller's match names. The `file_io::StepError` a failure
+    judgement as a `step::StepFailed`, which the caller's match names. The `file_io::StepError` a failure
     carries keeps its number and kind inside file_io: a caller asks it (`found_nothing`,
     `is_name_taken`, `crosses_devices`, `is_interrupted`, `is_name_too_long`, and
     `where_the_file_is`, which looks at both names), and a new question is a new method there.

@@ -7,7 +7,7 @@
 //! (`write_later`), and the collections in another (`write_later_in_user_folders`), so a share that
 //! stopped answering does not hold the settings. `flush` waits for both before Glimt ends.
 
-use crate::files::base::StepFailed;
+use crate::files::base::step::StepFailed;
 use crate::support::format::{Shown, ShownText};
 use crate::support::notice::Failure;
 #[cfg(test)]
@@ -2785,10 +2785,10 @@ pub(crate) fn sync_file_system_of(folder: &Path) -> std::io::Result<()> {
 
 /// One sync of the whole file system that holds `folder` puts every file written to it on disk as
 /// surely as a sync of each file, as `sync_file_system_of` counts on. It reads the type the mount
-/// itself has here (`new_names::mounted_type_or_test`), so that no caller can hand it the type udev
+/// itself has here (`mounts::mounted_type_or_test`), so that no caller can hand it the type udev
 /// found on the disk (`file_system_type`) (#165). False when the type cannot be read.
 pub(crate) fn is_put_on_disk_by_one_sync(folder: &Path) -> bool {
-    crate::files::new_names::mounted_type_or_test(folder)
+    crate::files::base::mounts::mounted_type_or_test(folder)
         .is_some_and(|kind| sync_of_the_whole_commits(&kind))
 }
 
@@ -4612,18 +4612,18 @@ fn has_lasting_inodes(kind: &str) -> bool {
 
 /// For the disk that `path` is on, from the type of its file system as `file_system_type` gives it,
 /// with the type udev found on a disk through FUSE. A test gives its folder a type with
-/// `new_names::test_mount` instead. It reads the mount table each time, and no answer is kept by
+/// `mounts::test_mount` instead. It reads the mount table each time, and no answer is kept by
 /// the folder's device, as a folder can be mounted anew with another file system at the same device
 /// number.
 pub(crate) fn disk_facts(path: &Path) -> DiskFacts {
-    let kind = crate::files::new_names::file_system_type_or_test(path);
+    let kind = crate::files::base::mounts::file_system_type_or_test(path);
     DiskFacts::of_type(kind.as_deref())
 }
 
 /// By the mount's own type as `forget_passing_identities` reads it, so that a disk through FUSE
 /// counts as one that may not.
 pub(crate) fn mount_keeps_inodes(path: &Path) -> bool {
-    let kind = crate::files::new_names::mounted_type_or_test(path);
+    let kind = crate::files::base::mounts::mounted_type_or_test(path);
     DiskFacts::of_type(kind.as_deref()).inodes_last()
 }
 
@@ -4678,7 +4678,7 @@ pub(crate) fn is_on_a_removable_disk(dir: &Path) -> bool {
     let is_removable = |device: u64| {
         let (major, minor) = (libc::major(device), libc::minor(device));
         let disk = PathBuf::from(format!("/sys/dev/block/{major}:{minor}"));
-        is_removable(&crate::model::listing::real_dir(&disk))
+        is_removable(&crate::files::base::paths::real_dir(&disk))
     };
     let device = match look_through(dir) {
         Look::There(meta, _) => meta.dev(),
@@ -4714,7 +4714,7 @@ fn is_removable(disk: &Path) -> Option<bool> {
         let under = disk.join("slaves");
         let disks = names_in_folder(&under)?.into_iter();
         let can =
-            disks.map(|name| is_removable(&crate::model::listing::real_dir(&under.join(name))));
+            disks.map(|name| is_removable(&crate::files::base::paths::real_dir(&under.join(name))));
         return can.reduce(|a, b| match (a, b) {
             (Some(true), _) | (_, Some(true)) => Some(true),
             (Some(false), Some(false)) => Some(false),
@@ -5258,7 +5258,6 @@ pub(crate) fn take_saves_failed() -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use crate::files::new_names;
     use crate::model::list;
     use crate::support::test_support::{
         SimulatedShare, broken, own_writer_held_or_timed, temp_dir,
@@ -5725,7 +5724,7 @@ mod tests {
     /// (#165). Risk: one sync is trusted on a FUSE mount, and a kill loses a file written there.
     #[test]
     fn the_one_sync_is_asked_of_a_folder_by_its_mounts_type() {
-        use new_names::test_mount;
+        use crate::files::base::mounts::test_mount;
         let folder = temp_dir();
         test_mount(&folder, Some("fuseblk"));
         assert!(!super::is_put_on_disk_by_one_sync(&folder.join("info")));
@@ -5907,7 +5906,7 @@ mod tests {
     #[test]
     fn a_rename_whose_answer_was_lost_is_done_only_with_its_file_at_the_new_name() {
         use super::{BeforeRename, done_after_all};
-        use new_names::test_mount;
+        use crate::files::base::mounts::test_mount;
         let dir = temp_dir();
         let (a, b) = (dir.join("a.jpg"), dir.join("b.jpg"));
         let lost = || Err(io::Error::from_raw_os_error(libc::EIO));
@@ -5981,7 +5980,7 @@ mod tests {
     #[test]
     fn a_rename_that_gave_its_file_a_new_time_counts_as_done() {
         use super::{BeforeRename, done_after_all};
-        use new_names::test_mount;
+        use crate::files::base::mounts::test_mount;
         let dir = temp_dir();
         let (a, b) = (dir.join("a.jpg"), dir.join("b.jpg"));
         let lost = || Err(io::Error::from_raw_os_error(libc::EIO));

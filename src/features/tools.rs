@@ -477,7 +477,7 @@ fn old_desktop_files_in(
 }
 
 fn file_uri(file: &Path) -> std::ffi::OsString {
-    format!("file://{}", crate::images::thumbs::uri_path(file)).into()
+    format!("file://{}", crate::files::base::paths::uri_path(file)).into()
 }
 
 /// %f is the file and %u its URI, also inside a word without quotes (`CommandWord::fills`), and

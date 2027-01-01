@@ -3,6 +3,7 @@
 //! and Rename Folder and Move Folder to Trash in folder_ops.rs. A copy is written under a hidden
 //! name and gets its own name once it is whole. No file is ever overwritten.
 
+use crate::files::base::mounts::file_system_type_or_test;
 use crate::files::delete_plan;
 use crate::files::delete_steps::{delete_in_chunks, left_by_trash_as_picked};
 use crate::files::external;
@@ -11,7 +12,7 @@ use crate::files::file_io::{
     same_fingerprint,
 };
 use crate::files::jobs::{FilesHeld, Job, JobState, JobWrites};
-use crate::files::new_names::{file_system_type_or_test, refused_transfer};
+use crate::files::new_names::refused_transfer;
 use crate::files::renames::{RenameJob, RenameOutcome};
 use crate::files::sidecar_writes::WaitingSidecarWrite;
 use crate::files::transfer_steps::{move_back, put_files};
@@ -1755,7 +1756,7 @@ impl crate::App {
         let looked_at = folder.clone();
         // One given up ends when the share answers, or never.
         threads::spawn(Busy::NoPointer(Unwaited::LookUpBeforeAJob), move || {
-            let real = crate::model::listing::real_dir(&looked_at);
+            let real = crate::files::base::paths::real_dir(&looked_at);
             let file_system = file_system_type_or_test(&real);
             drop(found_tx.send((real, file_system)));
         });
@@ -3414,7 +3415,7 @@ mod tests {
         wait_until(&mut app, &ctx, listed);
         let files = vec![d.join("a.png"), d.join("12:30.png")];
         let card = d.join("media/CARD").canonicalize().unwrap();
-        new_names::test_mount(&card, Some("vfat"));
+        crate::files::base::mounts::test_mount(&card, Some("vfat"));
         use super::Transfer::{Copy, Move};
         for (to, transfer) in [
             ("media/CARD", Copy),
@@ -3446,12 +3447,12 @@ mod tests {
             ("media/CARD/..", "vfat", "media/12:30.png"),
             ("media/CARD", "ext4", "media/CARD/12:30.png"),
         ] {
-            new_names::test_mount(&card, Some(file_system));
+            crate::files::base::mounts::test_mount(&card, Some(file_system));
             app.transfer(file_io::PickedFiles::new(files.clone()), d.join(to), Copy);
             wait_until(&mut app, &ctx, |a| !a.working());
             assert!(d.join(copy).exists(), "{to}: {:?}", app.notice.text());
         }
-        new_names::test_mount(&card, None);
+        crate::files::base::mounts::test_mount(&card, None);
     }
 
     /// With subfolders and no auto refresh. Into a link to a folder inside the tree, the file stays
@@ -3508,13 +3509,13 @@ mod tests {
         let d = temp_dir();
         fs::create_dir_all(d.join("sub")).unwrap();
         let (mut app, ctx) = app_on(&d);
-        new_names::test_mount(&d, Some("exfat"));
+        crate::files::base::mounts::test_mount(&d, Some("exfat"));
         app.dialogs.act_on_folder(d.join("sub"));
         app.rename_folder(&ctx, "12:30");
         // The file system is looked at in the rename's thread, not in the window's.
         let told = |a: &crate::App| !a.working() && a.notice.text().is_some();
         wait_until(&mut app, &ctx, told);
-        new_names::test_mount(&d, None);
+        crate::files::base::mounts::test_mount(&d, None);
         let told = app.notice.text().unwrap_or_default().to_owned();
         assert!(
             told.contains("\"12:30\"") && told.contains("exfat"),
@@ -3537,7 +3538,7 @@ mod tests {
             app.rename_in_background(&ctx, listed, vec![d.join("12:30.png")], picked);
             wait_until(app, &ctx, |a| !a.working());
         };
-        new_names::test_mount(&d, Some("vfat"));
+        crate::files::base::mounts::test_mount(&d, Some("vfat"));
         app.notice.clear();
         rename(&mut app);
         let told = app.notice.text().unwrap_or_default().to_owned();
@@ -3546,9 +3547,9 @@ mod tests {
             "{told}"
         );
         assert!(d.join("a.png").exists() && !d.join("12:30.png").exists());
-        new_names::test_mount(&d, Some("ext4"));
+        crate::files::base::mounts::test_mount(&d, Some("ext4"));
         rename(&mut app);
-        new_names::test_mount(&d, None);
+        crate::files::base::mounts::test_mount(&d, None);
         assert!(!d.join("a.png").exists() && d.join("12:30.png").exists());
     }
 
@@ -3567,10 +3568,10 @@ mod tests {
         let kept = |a: &crate::App| !a.working() && a.file_operations.undo.is_some();
         wait_until(&mut app, &ctx, kept);
         // The card refuses the old name.
-        new_names::test_mount(&d, Some("vfat"));
+        crate::files::base::mounts::test_mount(&d, Some("vfat"));
         app.undo(&ctx);
         let kept_after_refusal = run_background_until(&mut app, &ctx, kept);
-        new_names::test_mount(&d, None);
+        crate::files::base::mounts::test_mount(&d, None);
         assert!(kept_after_refusal, "{:?}", app.notice.text());
         // A turn of the file is saved while the look runs.
         app.undo(&ctx);
@@ -9932,7 +9933,7 @@ mod tests {
     fn folder_job_on(case: &crate::support::test_support::Case, kind: &str) {
         use crate::support::test_support::CaseTo;
         super::keep_job_logs_in_a_test(&case.dir);
-        new_names::test_mount(&case.dir, Some(kind));
+        crate::files::base::mounts::test_mount(&case.dir, Some(kind));
         let folder = case.picked[0].parent().unwrap().to_path_buf();
         let picked = with_fingerprints(vec![folder.clone()]);
         // The log of a job that ended stays, as no window in this process follows it.
@@ -9956,7 +9957,7 @@ mod tests {
         case: &crate::support::test_support::Case,
         kind: &str,
     ) -> crate::support::test_support::Started {
-        new_names::test_mount(&case.dir, Some(kind));
+        crate::files::base::mounts::test_mount(&case.dir, Some(kind));
         super::journal::start_on(&case.logs());
         crate::support::test_support::Started::default()
     }

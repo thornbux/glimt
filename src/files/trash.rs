@@ -2,7 +2,7 @@
 //! not there or the Flatpak's trash portal refuses one), and put back from it for Undo by reading
 //! the trash folders' own files.
 
-use crate::files::base::StepFailed;
+use crate::files::base::step::StepFailed;
 use crate::files::file_io::{
     Checked, FileFingerprint, PendingSync, StandsAlone, StepError, StepOutcome, Stepped,
     rename_never_over, shown_path,
@@ -192,7 +192,7 @@ pub(crate) fn restore(
         let mut first: Option<TrashEntry> = None;
         let (folder, name) = (path.parent().unwrap_or(path), path.file_name());
         let real_folder = (real_of_folder.entry(folder.to_path_buf()))
-            .or_insert_with(|| crate::model::listing::real_dir(folder));
+            .or_insert_with(|| crate::files::base::paths::real_dir(folder));
         let real = match name {
             Some(name) => real_folder.join(name),
             None => crate::model::listing::real_path(path),
@@ -636,7 +636,7 @@ pub(crate) fn told_failure(failed: &[(PathBuf, Stepped<Infallible>)]) -> Option<
 /// another disk goes to that disk's trash, where file managers look. A file on a network share is
 /// refused, as gio refuses it, so the window asks whether to delete it for good instead.
 fn trash_by_hand_anywhere(paths: &[&Path], home: &Path) -> Vec<(PathBuf, std::io::Error)> {
-    use crate::images::thumbs::uri_path;
+    use crate::files::base::paths::uri_path;
     // Looked up once for each folder, because its real path, its disk's top and the file system's
     // type take several system calls and a read of the mount table.
     let mut trash_of_folder: HashMap<&Path, std::io::Result<TrashPlace>> = HashMap::new();
@@ -702,7 +702,7 @@ fn trash_place(folder: &Path, home: &Path) -> std::io::Result<TrashPlace> {
             folder_from_top: None,
         });
     }
-    let real_folder = crate::model::listing::real_dir(folder);
+    let real_folder = crate::files::base::paths::real_dir(folder);
     let Some(top) = top_of_file_system(&real_folder) else {
         return Err(CrossesDevices.into());
     };
@@ -934,7 +934,7 @@ pub(crate) fn trash_dirs(path: &Path) -> Vec<(PathBuf, PathBuf, Option<std::fs::
     // In a Flatpak, gio trash goes through the trash portal, into the host's trash.
     let home = config::host_xdg_dir("XDG_DATA_HOME", ".local/share", "Trash");
     let mut dirs: Vec<_> = home.map(|h| (h, "/".into(), None)).into_iter().collect();
-    let folder = crate::model::listing::real_dir(path.parent().unwrap_or(path));
+    let folder = crate::files::base::paths::real_dir(path.parent().unwrap_or(path));
     let (Some(top), Some(uid)) = (top_of_file_system(&folder), own_uid()) else {
         return dirs;
     };
@@ -1043,10 +1043,9 @@ fn read_trash_info(text: &str, top: &Path) -> Option<(PathBuf, String)> {
 
 #[cfg(test)]
 mod tests {
-    use crate::files::base::StepFailed;
+    use crate::files::base::step::StepFailed;
     use crate::files::config;
     use crate::files::file_io;
-    use crate::files::new_names;
     use crate::support::format;
     use crate::support::test_support::{SimulatedShare, TempDir, broken, temp_dir};
     use crate::support::threads;
@@ -1210,7 +1209,7 @@ mod tests {
             fs::write(f, "x").unwrap();
             fs::set_permissions(f, fs::Permissions::from_mode(0o444)).unwrap();
             file_io::FOLDERS_SYNCED.take();
-            let uri = crate::images::thumbs::uri_path(f);
+            let uri = crate::files::base::paths::uri_path(f);
             assert!(super::trash_by_hand(&trash, &[(f.as_path(), uri)]).is_empty());
             let synced = file_io::FOLDERS_SYNCED.take();
             assert!(synced.contains(&trash.join("info")), "{synced:?}");
@@ -1240,7 +1239,7 @@ mod tests {
         fs::create_dir_all(&pics).unwrap();
         let a = pics.join("a.png");
         fs::write(&a, "x").unwrap();
-        let uri = crate::images::thumbs::uri_path(&a);
+        let uri = crate::files::base::paths::uri_path(&a);
         let share = SimulatedShare::over(&dir);
         share.cannot_rename_in_one_step();
         share.unlink_fails(&a, libc::EIO);
@@ -1319,7 +1318,7 @@ mod tests {
         let info = trash.join("info").join(format!("{name}.trashinfo"));
         let text = fs::read_to_string(&info).unwrap();
         let relative = pictures.strip_prefix(&top).unwrap().join(&name);
-        let want = crate::images::thumbs::uri_path(&relative);
+        let want = crate::files::base::paths::uri_path(&relative);
         assert!(!want.starts_with('/') && want.contains("%20"), "{want}");
         assert!(text.contains(&format!("\nPath={want}\n")), "{text}");
         let trash_move = just_moved(vec![file.clone()], &[]);
@@ -1426,7 +1425,7 @@ mod tests {
         let relative = dir.strip_prefix(&top).unwrap().join(&name);
         let info = format!(
             "[Trash Info]\nPath={}\nDeletionDate={}\n",
-            crate::images::thumbs::uri_path(&relative),
+            crate::files::base::paths::uri_path(&relative),
             date.replacen(' ', "T", 1)
         );
         fs::write(decoy.join("info").join(format!("{name}.trashinfo")), info).unwrap();
@@ -1488,7 +1487,7 @@ mod tests {
         let text = fs::read_to_string(&entry.info).unwrap();
         let want = format!(
             "\nPath={}/a%20b%25.png\n",
-            crate::images::thumbs::uri_path(&dir)
+            crate::files::base::paths::uri_path(&dir)
         );
         assert!(want.contains("=/") && text.contains(&want), "{text}");
         fs::remove_file(&entry.file).unwrap();
@@ -1544,7 +1543,7 @@ mod tests {
         }
         // On a disk of its own, as the home folder in a container may be on overlayfs, where each
         // .trashinfo is synced on its own.
-        new_names::test_mount(&home.join("info"), Some("ext4"));
+        crate::files::base::mounts::test_mount(&home.join("info"), Some("ext4"));
         file_io::FOLDERS_SYNCED.take();
         file_io::FILES_SYNCED.take();
         let trashed = super::trash(
@@ -1553,7 +1552,7 @@ mod tests {
                 .map(|f| file_io::Checked::in_a_test(f))
                 .collect::<Vec<_>>(),
         );
-        new_names::test_mount(&home.join("info"), None);
+        crate::files::base::mounts::test_mount(&home.join("info"), None);
         assert!(trashed.is_empty(), "{trashed:?}");
         let synced = file_io::FOLDERS_SYNCED.take();
         assert_eq!(synced, [home.join("info")]);
@@ -1578,13 +1577,13 @@ mod tests {
             fs::write(f, "x").unwrap();
         }
         let with_uris: Vec<_> = (files.iter())
-            .map(|f| (f.as_path(), crate::images::thumbs::uri_path(f)))
+            .map(|f| (f.as_path(), crate::files::base::paths::uri_path(f)))
             .collect();
-        new_names::test_mount(&dir, Some("fuse.gocryptfs"));
+        crate::files::base::mounts::test_mount(&dir, Some("fuse.gocryptfs"));
         file_io::FOLDERS_SYNCED.take();
         file_io::FILES_SYNCED.take();
         let failed = super::trash_by_hand(&trash, &with_uris);
-        new_names::test_mount(&dir, None);
+        crate::files::base::mounts::test_mount(&dir, None);
         assert!(failed.is_empty(), "{failed:?}");
         assert_eq!(file_io::FILES_SYNCED.take(), 3);
         assert_eq!(file_io::FOLDERS_SYNCED.take(), [trash.join("info")]);
@@ -1602,7 +1601,7 @@ mod tests {
         let (a, b) = (pics.join(&long), pics.join("sub").join(&long));
         for f in [&a, &b] {
             fs::write(f, "x").unwrap();
-            let uri = crate::images::thumbs::uri_path(f);
+            let uri = crate::files::base::paths::uri_path(f);
             assert!(super::trash_by_hand(&trash, &[(f.as_path(), uri)]).is_empty());
             assert!(!f.exists());
         }
@@ -1933,7 +1932,7 @@ mod tests {
         assert_eq!(back.len(), 3, "{error:?}");
         assert_eq!(fs::read_dir(&it.x).unwrap().count(), 6);
         // Once for the folder as named, and once for its real path when that is another.
-        let spellings = 1 + usize::from(crate::model::listing::real_dir(&it.x) != it.x);
+        let spellings = 1 + usize::from(crate::files::base::paths::real_dir(&it.x) != it.x);
         assert_eq!(looked_up.get(), spellings);
     }
 

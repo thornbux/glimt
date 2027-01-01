@@ -2,11 +2,11 @@
 //! one quoted path per line, kept in `$XDG_DATA_HOME/glimt/collections`; Geeqie's own can be opened
 //! too.
 
+use crate::files::base::paths::real_dir;
 use crate::files::config::fits_on_a_line;
 use crate::files::file_io::IfMissing;
 use crate::files::file_ops::{HeldBackFiles, Names, Waits};
 use crate::files::journal::{EntriesFollowed, RenamesDone};
-use crate::model::listing::real_dir;
 use crate::model::selection::Targets;
 use crate::support::format::ShownText;
 use crate::support::format::escaped_name;

@@ -2194,7 +2194,7 @@ mod tests {
     /// The card's file system is looked up once, in the background, as the dialog opens.
     #[test]
     fn rename_many_warns_of_what_fat_refuses() {
-        use crate::files::new_names::test_mount;
+        use crate::files::base::mounts::test_mount;
         use std::ffi::OsStr;
         let d = temp_dir();
         save_images(&d, 2, &["a.png"]);

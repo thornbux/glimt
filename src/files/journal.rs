@@ -2793,7 +2793,6 @@ fn is_linked(file: &File) -> std::io::Result<bool> {
 mod tests {
     use crate::files::file_io;
     use crate::files::job_log;
-    use crate::files::new_names;
     use crate::files::trash;
     use crate::images::save;
     use crate::metadata::xmp;
@@ -4557,7 +4556,7 @@ mod tests {
     #[test]
     fn a_killed_delete_leaves_another_card_at_its_path_alone() {
         let dir = contract_folder();
-        new_names::test_mount(&dir, Some("ext4"));
+        crate::files::base::mounts::test_mount(&dir, Some("ext4"));
         let logs = dir.join("logs");
         let (card, card_a) = (dir.join("card"), dir.join("card-a"));
         fs::create_dir(&card).unwrap();
@@ -4577,7 +4576,7 @@ mod tests {
         assert_eq!(start_counting(&logs), 1);
         assert!(!hidden[0].exists(), "the hidden sidecar of a.png stayed");
         assert_eq!(logs_in(&logs), 0);
-        new_names::test_mount(&dir, None);
+        crate::files::base::mounts::test_mount(&dir, None);
     }
 
     /// As a JPEG turned in another program. The sidecar stays under its hidden name, told once.
@@ -4790,7 +4789,7 @@ mod tests {
         let dir = temp_dir();
         let (card, logs) = (dir.join("card"), dir.join("logs"));
         fs::create_dir_all(&card).unwrap();
-        new_names::test_mount(&card, Some("vfat"));
+        crate::files::base::mounts::test_mount(&card, Some("vfat"));
         (dir, card, logs)
     }
 
@@ -4824,7 +4823,7 @@ mod tests {
     fn remove_fat_card(dir: &Path, card: &Path) {
         card_volume(card, None);
         card_medium(card, None);
-        new_names::test_mount(card, None);
+        crate::files::base::mounts::test_mount(card, None);
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -4943,7 +4942,7 @@ mod tests {
     fn a_disk_back_under_another_device_number_finishes_its_log() {
         for file_system in ["vfat", "ext4"] {
             let (dir, card, logs) = fat_card();
-            new_names::test_mount(&card, Some(file_system));
+            crate::files::base::mounts::test_mount(&card, Some(file_system));
             let (a, b) = (card.join("a.png"), card.join("b.png"));
             fs::write(&b, "b").unwrap();
             card_volume(&card, Some("1111-AAAA"));
@@ -5267,7 +5266,7 @@ mod tests {
         fs::write(&b, "b").unwrap();
         super::ON_A_BLOCK_DEVICE.with_borrow_mut(|on| on.push(card.clone()));
         for (kind, volume) in [("vfat", Some("1111-AAAA")), ("ext4", None)] {
-            new_names::test_mount(&card, Some(kind));
+            crate::files::base::mounts::test_mount(&card, Some(kind));
             super::VOLUMES_UNREADABLE.set(volume.is_none());
             card_volume(&card, volume);
             card_medium(&card, Some("b007:1"));

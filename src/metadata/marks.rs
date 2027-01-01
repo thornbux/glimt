@@ -652,7 +652,7 @@ fn is_link_to(old: &Path, new: &Path) -> bool {
 /// (`real_dir`). So every window locks the one file: by its new name, through the link the move
 /// left at the old one, or at the old name where a move failed. `None` when `file` has no name.
 fn marks_lock(file: &Path) -> Option<PathBuf> {
-    crate::files::file_io::lock_beside(&crate::model::listing::real_dir(file))
+    crate::files::file_io::lock_beside(&crate::files::base::paths::real_dir(file))
 }
 
 /// Beside the one in its place now, for `--check-config`, which moves nothing. `None` when they are
@@ -1038,7 +1038,7 @@ fn write(file: &Path, changes: Vec<Edit>) {
     };
     // When the name leads to another file once the lock is had (`marks_lock`), as another window
     // moved it meanwhile, the edit is made again under the lock of that file.
-    let real_file = || crate::model::listing::real_dir(file);
+    let real_file = || crate::files::base::paths::real_dir(file);
     let result = loop {
         let real = real_file();
         let edited = crate::files::file_io::edit_shared(&real, |bytes| match real_file() == real {

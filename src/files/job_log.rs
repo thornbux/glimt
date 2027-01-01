@@ -5,7 +5,7 @@
 //! that a later Glimt can add kinds of record, and an older one leaves a log of a higher version
 //! alone.
 
-use crate::files::base::StepFailed;
+use crate::files::base::step::StepFailed;
 use crate::files::file_io::{FileFingerprint, Look, NotLocked, TMP_PREFIX, remove_job_log};
 use crate::support::format::escaped_name;
 use std::fs::File;

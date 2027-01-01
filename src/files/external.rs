@@ -953,7 +953,7 @@ pub fn open_url(url: &str) {
 /// or deleted later. gdbus comes with gio.
 pub fn set_wallpaper(path: &Path) -> Result<(), ShownText> {
     // This is a GVariant string, and uri_path leaves no " or \ in it.
-    let uri = format!("\"file://{}\"", crate::images::thumbs::uri_path(path));
+    let uri = format!("\"file://{}\"", crate::files::base::paths::uri_path(path));
     let mut gdbus = stoppable_command("gdbus");
     gdbus
         .args([

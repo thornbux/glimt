@@ -1,10 +1,11 @@
 //! Rename and Rename Many: the job that renames the files (its steps are in rename_steps.rs), and
 //! the window that follows the new names when it ends.
 
+use crate::files::base::mounts::file_system_type_or_test;
 use crate::files::file_io::{ListedFile, PickedFiles};
 use crate::files::file_ops::{JobAfterLookUp, Names, ReportedUndo, UndoUntilStarted};
 use crate::files::journal;
-use crate::files::new_names::{NOT_ON_FAT, file_system_type_or_test, not_renamed, refused_on_fat};
+use crate::files::new_names::{NOT_ON_FAT, not_renamed, refused_on_fat};
 use crate::files::transfer_plan::not_known_to_be_the_same;
 #[cfg(feature = "marks")]
 use crate::metadata::marks::MovesKnownFrom;

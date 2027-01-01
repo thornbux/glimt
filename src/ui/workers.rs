@@ -435,7 +435,7 @@ mod tests {
     /// Risk: the tree's local files wait for a stalled share mounted inside it (#264).
     #[test]
     fn a_share_inside_a_tree_sets_aside_only_its_own_thumbnails() {
-        use crate::files::new_names::test_mount;
+        use crate::files::base::mounts::test_mount;
         let tree = temp_dir();
         let nas = tree.join("nas");
         test_mount(&nas, Some("cifs"));

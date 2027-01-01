@@ -1,5 +1,6 @@
 //! The file list: which files are listed, reading a folder or a tree of them, and sorting them.
 
+use crate::files::base::paths::real_dir;
 use crate::files::file_io::Identity;
 use crate::images::save::DiskIdentity;
 use crate::metadata::exif;
@@ -1781,12 +1782,13 @@ fn wait_for_reads_that_go_first(
 // shortcut: a share mounted in a hidden folder, which the walk leaves out, counts too; look at the
 // folders the walk reads if that leaves a tree's sizes uncounted for nothing.
 pub(crate) fn is_on_a_share(dir: &Path, with_subfolders: bool) -> bool {
-    use crate::files::{file_io::is_network, new_names};
+    use crate::files::file_io::is_network;
     // The mount table's own type is enough. For a disk through FUSE the file system is read from
     // udev as well, and no disk is a share.
-    new_names::mounted_type_or_test(dir).is_some_and(|kind| is_network(&kind))
+    crate::files::base::mounts::mounted_type_or_test(dir).is_some_and(|kind| is_network(&kind))
         || (with_subfolders
-            && (new_names::mounted_types_below_or_test(dir).iter()).any(|kind| is_network(kind)))
+            && (crate::files::base::mounts::mounted_types_below_or_test(dir).iter())
+                .any(|kind| is_network(kind)))
 }
 
 /// The mount, or the share on gvfs, that holds `path`, asked once for each folder in each
@@ -1794,7 +1796,7 @@ pub(crate) fn is_on_a_share(dir: &Path, with_subfolders: bool) -> bool {
 /// all such work shares one turn.
 pub(crate) fn mount_point(path: &Path) -> PathBuf {
     asked_in_this_thread(&MOUNTS_ASKED, path, || {
-        crate::files::new_names::mount_point_of_or_test(path).unwrap_or_default()
+        crate::files::base::mounts::mount_point_of_or_test(path).unwrap_or_default()
     })
 }
 
@@ -1956,29 +1958,6 @@ pub fn walk_tree(
         passed.push(PassedOver::ALink);
     }
     Ok(((own, out, read, left_out), passed))
-}
-
-/// The form Glimt keeps and compares folders by: the real path, as other programs (the trash,
-/// `--remote select`'s client) record it too. A folder that is not there gets the real path of the
-/// deepest folder above it that is, with the rest as written.
-// It waits for the disk, so it is called only from background threads. The window-thread check in
-// source_rules refuses it there.
-pub fn real_dir(dir: &Path) -> PathBuf {
-    let Ok(dir) = std::path::absolute(dir) else {
-        return dir.to_path_buf();
-    };
-    // Made absolute only, a folder renamed under a link (/home on /var/home) would keep the link's
-    // name, and be another folder to a collection's entry.
-    for above in dir.ancestors() {
-        if let Ok(real) = std::fs::canonicalize(above) {
-            let rest = dir.strip_prefix(above).unwrap_or(Path::new(""));
-            return match rest.as_os_str().is_empty() {
-                true => real,
-                false => real.join(rest),
-            };
-        }
-    }
-    dir
 }
 
 /// The form Glimt keeps and compares files by: its folder's real path with its own name. The file's
@@ -2265,7 +2244,6 @@ fn folder_of(name: &[u8]) -> &[u8] {
 
 #[cfg(test)]
 mod tests {
-    use crate::files::new_names;
     use crate::images::save;
     use crate::support::test_support::temp_dir;
     use crate::support::threads;
@@ -2422,18 +2400,18 @@ mod tests {
         let started = Instant::now().checked_sub(PROGRAM_STARTS_FOR - Duration::from_millis(400));
         *threads::lock_even_if_poisoned(&super::PROGRAM_STARTED_AT) = started;
         assert!(list() < Duration::from_millis(300), "a disk of its own");
-        new_names::test_mount(&dir, Some("fuse.gvfsd-fuse"));
+        crate::files::base::mounts::test_mount(&dir, Some("fuse.gvfsd-fuse"));
         assert!(list() >= Duration::from_millis(200), "a share");
-        new_names::test_mount(&dir, None);
+        crate::files::base::mounts::test_mount(&dir, None);
         // A share mounted in a folder of a tree on a disk of its own, such as ~/Pictures/nas.
         let started = Instant::now().checked_sub(PROGRAM_STARTS_FOR - Duration::from_millis(400));
         *threads::lock_even_if_poisoned(&super::PROGRAM_STARTED_AT) = started;
-        new_names::test_mount(&dir.join("b"), Some("cifs"));
+        crate::files::base::mounts::test_mount(&dir.join("b"), Some("cifs"));
         assert!(
             list() >= Duration::from_millis(200),
             "a share inside the tree"
         );
-        new_names::test_mount(&dir.join("b"), None);
+        crate::files::base::mounts::test_mount(&dir.join("b"), None);
     }
 
     /// An image awaited for `IMAGE_AWAITED_FOR` no longer holds the walk, so a share that stopped
@@ -2470,7 +2448,7 @@ mod tests {
             list(&awaited) < Duration::from_millis(300),
             "a disk of its own"
         );
-        new_names::test_mount(&dir, Some("cifs"));
+        crate::files::base::mounts::test_mount(&dir, Some("cifs"));
         let decoded = awaited.clone();
         let decoded = threads::spawn_in_a_test(move || {
             thread::sleep(Duration::from_millis(400));
@@ -2478,7 +2456,7 @@ mod tests {
         });
         let took = list(&awaited);
         decoded.join().unwrap();
-        new_names::test_mount(&dir, None);
+        crate::files::base::mounts::test_mount(&dir, None);
         assert!(took >= Duration::from_millis(300), "a share: {took:?}");
         assert!(
             took < Duration::from_secs(3),
@@ -2497,7 +2475,7 @@ mod tests {
         fs::create_dir_all(dir.join("sub")).unwrap();
         fs::write(dir.join("1.jpg"), "x").unwrap();
         fs::write(dir.join("sub").join("2.jpg"), "x").unwrap();
-        new_names::test_mount(&dir, Some("cifs"));
+        crate::files::base::mounts::test_mount(&dir, Some("cifs"));
         let (awaited, walked) = (
             ImagesAwaited::default(),
             std::sync::Arc::new(AtomicBool::new(false)),
@@ -2531,7 +2509,7 @@ mod tests {
         let took = began.elapsed();
         walked.store(true, Relaxed);
         decodes.join().unwrap();
-        new_names::test_mount(&dir, None);
+        crate::files::base::mounts::test_mount(&dir, None);
         fs::remove_dir_all(&dir).unwrap();
         assert_eq!(files.len(), 2);
         assert!(took >= Duration::from_millis(1500), "it waited: {took:?}");
@@ -2542,7 +2520,7 @@ mod tests {
     /// summed.
     #[test]
     fn a_local_fuse_folder_is_not_a_share() {
-        use new_names::test_mount;
+        use crate::files::base::mounts::test_mount;
         let dir = temp_dir();
         for (kind, is_share) in [
             ("fuse.gocryptfs", false),
@@ -2981,13 +2959,13 @@ mod tests {
             real.join("a.jpg")
         );
         assert_eq!(
-            super::real_dir(&dir.join("link/..")),
+            crate::files::base::paths::real_dir(&dir.join("link/..")),
             real.parent().unwrap()
         );
         // A folder that is not there keeps the real path of the folders above it that are, here
         // only /.
         assert_eq!(
-            super::real_dir(std::path::Path::new("/no/such")),
+            crate::files::base::paths::real_dir(std::path::Path::new("/no/such")),
             std::path::Path::new("/no/such")
         );
     }
@@ -3684,7 +3662,7 @@ mod tests {
     #[test]
     fn each_share_has_a_turn_of_its_own() {
         use super::{ReadsFirst, TurnHolder};
-        use new_names::test_mount;
+        use crate::files::base::mounts::test_mount;
         use std::sync::mpsc;
         use std::time::{Duration, Instant};
         static TURN: TurnHolder = TurnHolder::new();

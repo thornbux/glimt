@@ -1340,7 +1340,7 @@ pub(crate) fn identity_of_entry(entry: &std::fs::DirEntry) -> crate::files::file
 /// instead. A test gives such ids through this function.
 pub(crate) fn disk_identity_from_inode(path: &Path, id: (u64, u64)) -> DiskIdentity {
     match id.1 {
-        0 => Err(crate::model::listing::real_dir(path)),
+        0 => Err(crate::files::base::paths::real_dir(path)),
         _ => Ok(id),
     }
 }

@@ -435,7 +435,7 @@ mod tests {
         let found_there = found(true);
         set_mode(0o755);
         assert_eq!(found_there == 0, is_refused, "in a folder not writable");
-        crate::files::new_names::test_mount(&dir, Some("cifs"));
+        crate::files::base::mounts::test_mount(&dir, Some("cifs"));
         assert_eq!(found(true), 0, "on a share");
     }
 }

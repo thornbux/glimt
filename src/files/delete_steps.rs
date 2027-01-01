@@ -2,7 +2,7 @@
 //! sidecars going with it or coming back, and the files that the trash refused, each step through
 //! file_io.
 
-use crate::files::base::StepFailed;
+use crate::files::base::step::StepFailed;
 use crate::files::delete_plan::{
     self, AfterTheDelete, KeepLog, LookAfter, NotDeleted, RanTo, Removed, TrashedSidecar,
     WentToTheTrash, after_the_delete, kept_after_a_failed_give_back, kept_after_a_failed_put_aside,

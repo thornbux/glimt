@@ -2,6 +2,7 @@
 //! (`~/.cache/thumbnails/normal`, or `large` for big thumbnails). Existing thumbnails are always
 //! read; new ones are written there only when "Save thumbnails" is on.
 
+use crate::files::base::paths::uri_path;
 use crate::files::file_io::{is_surely_dir, is_surely_file, is_surely_gone};
 use crate::support::format::ShownText;
 use crate::support::threads::lock_even_if_poisoned;
@@ -297,23 +298,6 @@ fn thumb_source(thumb: &Path) -> Option<PathBuf> {
     Some(PathBuf::from(std::ffi::OsString::from_vec(bytes)))
 }
 
-/// Percent-encoded as GLib's g_filename_to_uri does, so the cache names match other programs'. The
-/// bytes left as they are are those of GLib's `acceptable` table that are safe in a path.
-pub(crate) fn uri_path(path: &Path) -> String {
-    path.as_os_str()
-        .as_encoded_bytes()
-        .iter()
-        .map(|&b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' => (b as char).to_string(),
-            b'-' | b'_' | b'.' | b'~' | b'!' | b'$' | b'&' | b'\'' | b'(' | b')' | b'*' => {
-                (b as char).to_string()
-            }
-            b'+' | b',' | b'=' | b':' | b'@' | b'/' => (b as char).to_string(),
-            _ => format!("%{b:02X}"),
-        })
-        .collect()
-}
-
 /// RFC 1321, only for the names of cache files: those the freedesktop spec prescribes, and the
 /// saved file lists' (`saved_list`).
 pub(crate) fn md5(data: &[u8]) -> [u8; 16] {
@@ -377,6 +361,7 @@ fn should_mark_failed(path: &Path, why: crate::images::decode::DecodeFailure) ->
 
 #[cfg(test)]
 mod tests {
+    use crate::files::base::paths::uri_path;
     use crate::files::file_io;
     use crate::support::test_support::{broken, temp_dir};
     use std::fs;
@@ -413,7 +398,7 @@ mod tests {
         fs::write(photos.join("kept.png"), "x").unwrap();
         let img = image::RgbaImage::new(2, 2);
         let thumb = |name: &str, of: &Path| {
-            let uri = format!("file://{}", super::uri_path(of));
+            let uri = format!("file://{}", uri_path(of));
             super::write_thumbnail(&cache.join("normal").join(name), &img, &uri, (1, 1)).unwrap();
         };
         thumb("kept.png", &photos.join("kept.png"));
@@ -571,12 +556,12 @@ mod tests {
         assert!(super::read_cached(&file, (42, 9), 256).is_some());
         assert!(super::read_cached(&file, (42, 9), 128).is_none());
         assert_eq!(
-            super::uri_path(Path::new("/a b/(1)+æ.jpg")),
+            uri_path(Path::new("/a b/(1)+æ.jpg")),
             "/a%20b/(1)+%C3%A6.jpg"
         );
         // The cached file names its source, also with spaces and non-ASCII letters.
         let named = super::cache_file(&dir, "normal", "file:///x");
-        let uri = format!("file://{}", super::uri_path(Path::new("/a b/æ.jpg")));
+        let uri = format!("file://{}", uri_path(Path::new("/a b/æ.jpg")));
         super::write_thumbnail(&named, &img, &uri, (1, 1)).unwrap();
         assert_eq!(super::thumb_source(&named), Some("/a b/æ.jpg".into()));
     }
@@ -613,21 +598,8 @@ mod tests {
         // With Auto Rotate off too: whether a file can be read does not depend on it.
         let make = || super::thumbnail_in(Some(cache.clone()), &broken, false, true, false);
         assert!(make().unwrap_err() != "no thumbnail could be made before");
-        let uri = format!("file://{}", super::uri_path(&broken));
+        let uri = format!("file://{}", uri_path(&broken));
         assert!(super::cache_file(&cache, super::FAILED_DIR, &uri).is_file());
         assert_eq!(make().unwrap_err(), "no thumbnail could be made before");
-    }
-
-    /// Every printable ASCII byte, so the thumbnail's name is the one GNOME and KDE give the same
-    /// file.
-    #[test]
-    fn escapes_a_path_as_glib_does() {
-        let printable: String = (b' '..=b'~').map(char::from).collect();
-        assert_eq!(
-            super::uri_path(Path::new(&format!("/{printable}"))),
-            "/%20!%22%23$%25&'()*+,-./0123456789:%3B%3C=%3E%3F@ABCDEFGHIJKLMNOPQRSTUVWXYZ\
-             %5B%5C%5D%5E_%60abcdefghijklmnopqrstuvwxyz%7B%7C%7D~"
-        );
-        assert_eq!(super::uri_path(Path::new("/a\u{7f}\té")), "/a%7F%09%C3%A9");
     }
 }

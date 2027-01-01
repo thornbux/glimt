@@ -2,7 +2,7 @@
 //! locks, the plan on disk while the steps run, and the steps done put back after a failure or a
 //! Stop, each step through file_io and the plan (`journal`).
 
-use crate::files::base::StepFailed;
+use crate::files::base::step::StepFailed;
 use crate::files::file_io::{
     Checked, ListedFile, PickedFingerprints, Spelt, StandsAlone, StepOutcome, is_surely_gone,
 };
