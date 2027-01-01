@@ -350,7 +350,9 @@ pub(crate) fn md5(data: &[u8]) -> [u8; 16] {
 fn should_mark_failed(path: &Path, why: crate::images::decode::DecodeFailure) -> bool {
     use crate::images::decode::DecodeFailure;
     match why {
-        DecodeFailure::OfTheFile | DecodeFailure::TooLarge => true,
+        DecodeFailure::OfTheFile => true,
+        // The program of an added format may have met the memory limit, which the user can raise.
+        DecodeFailure::TooLarge => crate::images::added_formats::for_path(path).is_none(),
         DecodeFailure::TimedOut => {
             let mut timed_out = lock_even_if_poisoned(&TIMED_OUT_ONCE);
             !timed_out.insert(path.to_path_buf())
