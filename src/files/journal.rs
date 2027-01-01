@@ -13,6 +13,7 @@
 //! after a sudden end: they may stay at the old names, and a sidecar may stay in the trash or at
 //! its photo's old name (docs/adr/0011).
 
+use crate::files::base::identity::same_file;
 use crate::files::file_io::{
     Checked, FileFingerprint, Spelt, StandsAlone, StepOutcome, Stepped, is_surely_dir,
     is_surely_gone, is_surely_there,
@@ -25,7 +26,6 @@ use crate::files::job_decisions::{
 };
 use crate::files::job_log::{AtStart, CannotTell, JobLog, JobLogPath, JobsFolder, Record, Sure};
 use crate::files::rename_plan::{RenamePlan, middle_of_swap, names_of_each_file, pairs};
-use crate::images::save::same_file;
 use crate::support::format::escaped_name;
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
@@ -2577,7 +2577,7 @@ fn followed_when_left(
     // A file whose first name and name now fold together is told by the listing of its folder
     // (`job_decisions::is_followed`).
     let folding = (files.iter())
-        .filter(|&&(first, now, ..)| crate::images::save::names_fold_together(first, now))
+        .filter(|&&(first, now, ..)| crate::files::base::identity::names_fold_together(first, now))
         .map(|&(_, now, ..)| now);
     let obs = observe(folders, &names, &of_names)
         .with_spellings(folding, crate::files::file_io::names_in_folder);
@@ -2590,7 +2590,7 @@ fn followed_when_left(
                     told = Err(CannotTell);
                     // A name that folds with the first is told by its listing alone, never by a
                     // look, which finds the file still at its first name.
-                    !crate::images::save::names_fold_together(first, now)
+                    !crate::files::base::identity::names_fold_together(first, now)
                         && obs.name(now) != Seen::Gone
                 });
             // A file followed though the look at its name now failed is told, with the error of a
@@ -2708,14 +2708,14 @@ fn done_by_names(moves: &[(PathBuf, PathBuf)], done: usize) -> usize {
     }
 }
 
-/// With another of `names` (`save::fold_key`). A plan with no case-only rename has none, and no
+/// With another of `names` (`identity::fold_key`). A plan with no case-only rename has none, and no
 /// folder is read for it.
 fn names_that_fold_together<'a>(
     names: impl Iterator<Item = &'a Path>,
 ) -> std::collections::HashSet<&'a Path> {
     let mut by_folded: std::collections::HashMap<_, Vec<&Path>> = Default::default();
     for name in names {
-        if let Some(key) = crate::images::save::fold_key(name) {
+        if let Some(key) = crate::files::base::identity::fold_key(name) {
             by_folded.entry(key).or_default().push(name);
         }
     }

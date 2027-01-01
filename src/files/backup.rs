@@ -1,9 +1,9 @@
 //! The backup (File → Back Up, glimt --back-up): Glimt's own folders of settings, marks and
 //! stars, collections, tools and added formats, copied into a new folder.
 
+use crate::files::base::identity::{DiskIdentity, disk_identity};
 use crate::files::config::xdg_dir;
 use crate::files::file_io::{StepOutcome, is_surely_dir, is_surely_gone};
-use crate::images::save::{DiskIdentity, disk_identity};
 use crate::support::format::{count, escaped_name, local_time};
 use crate::support::lang::tr;
 use std::path::{Path, PathBuf};

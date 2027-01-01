@@ -286,7 +286,7 @@ fn remove_orphaned_thumbnails_in(
 /// From its Thumb::URI (file:// only).
 fn thumb_source(thumb: &Path) -> Option<PathBuf> {
     use std::os::unix::ffi::OsStringExt;
-    let file = std::io::BufReader::new(crate::images::decode::open_regular(thumb).ok()?);
+    let file = std::io::BufReader::new(crate::files::base::read::open_regular(thumb).ok()?);
     let reader = png::Decoder::new(file).read_info().ok()?;
     let info = reader.info();
     let uri = info

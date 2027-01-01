@@ -653,7 +653,7 @@ pub(crate) fn is_followed(
 ) -> Decided<bool> {
     // On a file system that ignores case, a look at `now` finds a file still at `first` when the
     // two fold together, so the listing tells which spelling the file has.
-    if crate::images::save::names_fold_together(first, now) {
+    if crate::files::base::identity::names_fold_together(first, now) {
         return match obs.spelt(now) {
             Spelt::Exactly => Ok(true),
             Spelt::NotListed => Ok(false),

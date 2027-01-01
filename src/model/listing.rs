@@ -1,8 +1,8 @@
 //! The file list: which files are listed, reading a folder or a tree of them, and sorting them.
 
+use crate::files::base::identity::DiskIdentity;
 use crate::files::base::paths::real_dir;
 use crate::files::file_io::Identity;
-use crate::images::save::DiskIdentity;
 use crate::metadata::exif;
 use crate::support::file_kinds::{
     EXTS, JXL_EXTS, RAW_EXTS, SVG_EXTS, has_ext, is_heif, is_hidden, is_video,
@@ -905,7 +905,7 @@ impl FolderState {
             Look::Gone(_) | Look::CannotTell(..) => return FolderState::default(),
         };
         let changed = (meta.ctime(), meta.ctime_nsec());
-        let id = crate::images::save::disk_identity_from_metadata(path, &meta).ok();
+        let id = crate::files::base::identity::disk_identity_from_metadata(path, &meta).ok();
         FolderState {
             modified: meta.modified().ok(),
             changed: id.map(|_| changed),
@@ -1579,7 +1579,7 @@ pub fn walk(dir: &Path, types: Types) -> impl Iterator<Item = Result<WalkedFolde
     walk_by(
         dir,
         types,
-        crate::images::save::disk_identity,
+        crate::files::base::identity::disk_identity,
         |p| std::fs::canonicalize(p),
         list_folder,
     )
@@ -1912,7 +1912,7 @@ pub fn walk_tree(
     let walked = walk_by_from(
         (dir, some.map(|(starts, _)| starts)),
         types,
-        (crate::images::save::disk_identity, canonical),
+        (crate::files::base::identity::disk_identity, canonical),
         list,
         is_still_as_read,
         |folder| passed.borrow_mut().push(folder),
@@ -2036,7 +2036,7 @@ fn list_folder_after(
     link_found: &mut dyn FnMut(),
     counted: Option<&ListingCounter>,
 ) -> std::io::Result<(Vec<PathBuf>, Vec<ListedName>)> {
-    use crate::images::save::identity_of_entry;
+    use crate::files::base::identity::identity_of_entry;
     let (mut dirs, mut images) = (Vec::new(), Vec::new());
     let entries = match std::fs::read_dir(dir) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((dirs, images)),
@@ -2244,7 +2244,6 @@ fn folder_of(name: &[u8]) -> &[u8] {
 
 #[cfg(test)]
 mod tests {
-    use crate::images::save;
     use crate::support::test_support::temp_dir;
     use crate::support::threads;
     use std::ffi::{OsStr, OsString};
@@ -2628,7 +2627,7 @@ mod tests {
         let walked: Vec<_> = super::walk_by(
             &dir,
             super::Types::EVERY,
-            save::disk_identity,
+            crate::files::base::identity::disk_identity,
             |p: &std::path::Path| fs::canonicalize(p),
             |_, _| Ok((vec![fails.clone()], Vec::new())),
         )
@@ -2691,7 +2690,7 @@ mod tests {
         let walked = super::walk_by_from(
             (&dir, Some(&["s1".into()])),
             types,
-            (save::disk_identity, real),
+            (crate::files::base::identity::disk_identity, real),
             super::list_folder,
             |_| false,
             |passed| match passed {
@@ -2721,9 +2720,10 @@ mod tests {
         let walked: Vec<_> = super::walk_by_from(
             (&dir, Some(&["s1".into(), "s2/locked".into()])),
             types,
-            (save::disk_identity, |p: &std::path::Path| {
-                fs::canonicalize(p)
-            }),
+            (
+                crate::files::base::identity::disk_identity,
+                |p: &std::path::Path| fs::canonicalize(p),
+            ),
             |p, types| match p.ends_with("locked") || p.ends_with("in") {
                 true => Err(io::ErrorKind::PermissionDenied.into()),
                 false => super::list_folder(p, types),
@@ -2749,7 +2749,7 @@ mod tests {
         let types = super::Types::EVERY;
         let identity = |p: &std::path::Path| match p.ends_with("twin") {
             true => Some(Ok((0, 0))),
-            false => save::disk_identity(p),
+            false => crate::files::base::identity::disk_identity(p),
         };
         let mut second_names = 0;
         let walked = super::walk_by_from(
@@ -2817,7 +2817,12 @@ mod tests {
         }
         std::os::unix::fs::symlink("..", dir.join("a/again")).unwrap();
         let types = super::Types::EVERY;
-        let disk_identity = |p: &std::path::Path| Some(save::disk_identity_from_inode(p, (1, 0)));
+        let disk_identity = |p: &std::path::Path| {
+            Some(crate::files::base::identity::disk_identity_from_inode(
+                p,
+                (1, 0),
+            ))
+        };
         let real = |p: &std::path::Path| fs::canonicalize(p);
         let mut files: Vec<PathBuf> =
             super::walk_by(&dir, types, disk_identity, real, super::list_folder)
@@ -2847,10 +2852,16 @@ mod tests {
                 true => Err(io::Error::from(kind)),
                 false => super::list_folder(folder, types),
             };
-            let found: Vec<_> = super::walk_by(&dir, types, save::disk_identity, real, list)
-                .map(|w| w.map(|(rel, _, files, _)| (rel, files.len())))
-                .map(|w| w.map_err(|(path, e)| (path, e.kind())))
-                .collect();
+            let found: Vec<_> = super::walk_by(
+                &dir,
+                types,
+                crate::files::base::identity::disk_identity,
+                real,
+                list,
+            )
+            .map(|w| w.map(|(rel, _, files, _)| (rel, files.len())))
+            .map(|w| w.map_err(|(path, e)| (path, e.kind())))
+            .collect();
             found
         };
         let top = walked(dir.clone(), io::ErrorKind::PermissionDenied);
@@ -2900,7 +2911,13 @@ mod tests {
             false => super::list_folder_counted(folder, types, &counted),
         };
         let real = |p: &std::path::Path| fs::canonicalize(p);
-        let walked = super::walk_by(&dir, types, save::disk_identity, real, list);
+        let walked = super::walk_by(
+            &dir,
+            types,
+            crate::files::base::identity::disk_identity,
+            real,
+            list,
+        );
         assert_eq!(walked.count(), 4);
         assert_eq!(progress.folders_and_images(), (3, 3));
         // A folder whose reading fails after two images is taken back out with them.
@@ -2935,11 +2952,16 @@ mod tests {
             true => Err(io::Error::from_raw_os_error(36)),
             false => fs::canonicalize(p),
         };
-        let files: Vec<PathBuf> =
-            super::walk_by(&dir, types, save::disk_identity, real, super::list_folder)
-                .map(Result::unwrap)
-                .flat_map(|(rel, _, files, _)| files.into_iter().map(move |f| rel.join(f.0)))
-                .collect();
+        let files: Vec<PathBuf> = super::walk_by(
+            &dir,
+            types,
+            crate::files::base::identity::disk_identity,
+            real,
+            super::list_folder,
+        )
+        .map(Result::unwrap)
+        .flat_map(|(rel, _, files, _)| files.into_iter().map(move |f| rel.join(f.0)))
+        .collect();
         assert_eq!(files, [PathBuf::from("a.jpg")]);
     }
 
@@ -2985,8 +3007,14 @@ mod tests {
             listed
         };
         let real = |p: &std::path::Path| fs::canonicalize(p);
-        for (rel, _, files, state) in
-            super::walk_by(&dir, types, save::disk_identity, real, list).map(Result::unwrap)
+        for (rel, _, files, state) in super::walk_by(
+            &dir,
+            types,
+            crate::files::base::identity::disk_identity,
+            real,
+            list,
+        )
+        .map(Result::unwrap)
         {
             assert!(files.is_empty());
             let now = fs::metadata(dir.join(&rel)).unwrap().modified().unwrap();

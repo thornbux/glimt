@@ -180,7 +180,7 @@ pub(super) fn rename_folder_logged(
     // hidden name, in two renames each to a free name, with a log of the hidden name. Any other
     // rename is one step and keeps no log: after a sudden end, the marks of the files in the folder
     // may stay at the old path (docs/adr/0011).
-    let via = crate::images::save::names_fold_together(old, new).then(|| {
+    let via = crate::files::base::identity::names_fold_together(old, new).then(|| {
         let tag = crate::files::file_io::instance_tag();
         old.with_file_name(format!("{}{tag}-folder", journal::HIDDEN_NAME))
     });

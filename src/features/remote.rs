@@ -5,7 +5,7 @@
 //! `left` instead of its process ID. Both ends are here: `client` sends, and `listen` receives.
 
 use crate::features::remote;
-use crate::images::decode::{copy_limited, read_line_limited};
+use crate::files::base::read::{copy_limited, read_line_limited};
 use crate::support::format::{ShownText, escaped_name};
 use crate::support::instance::{self, instance_id};
 use crate::support::lang::tr;

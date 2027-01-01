@@ -354,7 +354,7 @@ pub fn open_with(path: &std::path::Path) -> Result<bool, ShownText> {
     let conn = session_bus()?;
     // Only for its descriptor, which says which file: the portal opens it itself. It is opened as
     // every file is, so a pipe named in a collection is refused rather than waited on.
-    let file = crate::images::decode::open_regular(path).map_err(|e| ShownText::of_error(&e))?;
+    let file = crate::files::base::read::open_regular(path).map_err(|e| ShownText::of_error(&e))?;
     let token = request_token();
     let options = HashMap::from([
         ("handle_token", Value::from(token.as_str())),

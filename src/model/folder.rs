@@ -5732,7 +5732,7 @@ mod tests {
         let unreadable = dir.join("bad.gqv");
         fs::create_dir_all(&dir).unwrap();
         (fs::File::create(&unreadable).unwrap())
-            .set_len(crate::images::decode::MAX_DECODE_BYTES + 1)
+            .set_len(crate::files::base::read::MAX_DECODE_BYTES + 1)
             .unwrap();
         let (mut app, ctx) = app_on(&dir);
         let ahead = dir.join("ahead");
@@ -6363,7 +6363,7 @@ mod tests {
         Box::new(listing::walk_by(
             app.folder.dir(),
             app.shown_types(),
-            crate::images::save::disk_identity,
+            crate::files::base::identity::disk_identity,
             |p| fs::canonicalize(p),
             list,
         ))

@@ -2384,7 +2384,7 @@ impl crate::App {
             // animation's sidecar, marks and stars with it. The check is made here in the
             // background, because a file on a share that stalls would hold the window.
             if only.is_some() {
-                let e = match crate::images::save::same_file(&path, &to) {
+                let e = match crate::files::base::identity::same_file(&path, &to) {
                     Ok(false) => None,
                     Ok(true) => Some(tr("choose another name: the image itself is not changed")),
                     Err(e) => Some(tf!("{name}: {e}", name = escaped_name(&to), e)),
@@ -7222,9 +7222,15 @@ mod tests {
     /// name is taken for the moved one and moved back.
     #[test]
     fn undo_of_a_move_tells_files_without_inodes_apart() {
-        // `fingerprint` gives no device and inode where `save::disk_identity_from_metadata` gives a
-        // path for inode 0.
-        assert!(save::disk_identity_from_inode(std::path::Path::new("/a"), (1, 0)).is_err());
+        // `fingerprint` gives no device and inode where `identity::disk_identity_from_metadata`
+        // gives a path for inode 0.
+        assert!(
+            crate::files::base::identity::disk_identity_from_inode(
+                std::path::Path::new("/a"),
+                (1, 0)
+            )
+            .is_err()
+        );
         let (moved, other) = ((None, 1, (5, 0)), (None, 7, (9, 0)));
         assert!(
             !super::same_fingerprint(moved, other),

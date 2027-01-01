@@ -646,7 +646,7 @@ fn follow_entries_now(pairs: &[(PathBuf, PathBuf)], open: Option<&Path>) {
     let is_open = |file: &Path| {
         // A failed look counts as the open one, which is then left alone, so that no entry follows
         // twice.
-        open.is_some_and(|o| crate::images::save::same_file(o, file).unwrap_or(true))
+        open.is_some_and(|o| crate::files::base::identity::same_file(o, file).unwrap_or(true))
     };
     for (_, file) in saved_collections().into_iter().filter(|(_, f)| !is_open(f)) {
         // A collection removed since the folder was read has no entries left to follow.
@@ -710,7 +710,7 @@ pub fn rename(
     // it goes through a hidden name, as a folder does. A collection left there is listed under that
     // name.
     use crate::files::file_io::{StepOutcome, Through};
-    let renamed = match crate::images::save::names_fold_together(file, &new) {
+    let renamed = match crate::files::base::identity::names_fold_together(file, &new) {
         false => crate::files::file_io::rename_never_over(checked, &new),
         true => {
             let tag = crate::files::file_io::instance_tag();

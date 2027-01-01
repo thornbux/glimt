@@ -308,7 +308,7 @@ impl OtherNames {
 /// (device and inode, size, modification time in seconds and nanoseconds). The inode stays the same
 /// through a rename on one disk. FAT, exFAT and FUSE without use_ino may give the same file another
 /// inode later, so there the size and time tell the file instead. The device and inode are `None`
-/// where the file system gives every file inode 0 (`save::disk_identity_from_metadata`).
+/// where the file system gives every file inode 0 (`identity::disk_identity_from_metadata`).
 pub(crate) type FileFingerprint = (Option<(u64, u64)>, u64, (i64, i64));
 
 /// A file's identity as its folder listed it: the inode of its folder entry, which comes with its
@@ -2217,12 +2217,12 @@ fn rename_unjudged(from: Checked<'_>, to: &Path) -> Result<Renamed, StepError> {
 /// was renamed away.
 ///
 /// The listing proves it only where the fold is exact: the name is ASCII, and no listed name is the
-/// name, folds together with it (`save::names_fold_together`), or may fold to it as rclone folds
-/// (`may_fold_to_ascii`). Rust's lowercase is not the disk's whole fold for other names: rclone
-/// also folds Unicode normalization (Café spelt with a combining accent) and by Go's `EqualFold`
-/// (the Kelvin sign with k), so a name that is not ASCII and that a look found there is refused as
-/// taken, rather than renamed over. A folder that cannot be read holds it too. A rename onto a free
-/// name reads no folder.
+/// name, folds together with it (`identity::names_fold_together`), or may fold to it as rclone
+/// folds (`may_fold_to_ascii`). Rust's lowercase is not the disk's whole fold for other names:
+/// rclone also folds Unicode normalization (Café spelt with a combining accent) and by Go's
+/// `EqualFold` (the Kelvin sign with k), so a name that is not ASCII and that a look found there is
+/// refused as taken, rather than renamed over. A folder that cannot be read holds it too. A rename
+/// onto a free name reads no folder.
 fn is_free_for_a_plain_rename(to: &Path, facts: Option<RenameFacts>) -> bool {
     if is_surely_gone(to) {
         return true;
@@ -2241,7 +2241,7 @@ fn is_free_for_a_plain_rename(to: &Path, facts: Option<RenameFacts>) -> bool {
     };
     let folds_to = |n: &std::ffi::OsString| {
         n == name
-            || crate::images::save::names_fold_together(to, &folder.join(n))
+            || crate::files::base::identity::names_fold_together(to, &folder.join(n))
             || (!n.is_ascii() && may_fold_to_ascii(&folder.join(n), name))
     };
     !names.iter().any(folds_to)
@@ -2500,8 +2500,8 @@ fn link(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 /// The proof that `second` is a second name of the file at `kept`, when opening each name finds one
-/// file (`save::are_one_file_by_opening`). A name is removed as a second name of a file only after
-/// this, never after a look, which a share may answer from its cache. `None` also when either
+/// file (`identity::are_one_file_by_opening`). A name is removed as a second name of a file only
+/// after this, never after a look, which a share may answer from its cache. `None` also when either
 /// cannot be opened.
 ///
 /// Two names in one folder that fold together are one entry on a file system that ignores case, and
@@ -2509,14 +2509,15 @@ fn link(from: &Path, to: &Path) -> std::io::Result<()> {
 /// listing holds both spellings. The listing is read only for such a pair. The probe of the mount
 /// cannot tell it, as ext4 and f2fs fold case only in the folders marked so (chattr +F) (#380).
 pub(crate) fn same_file_by_opening<'a>(kept: &Path, second: &'a Path) -> Option<SameFile<'a>> {
-    if crate::images::save::names_fold_together(kept, second) {
+    if crate::files::base::identity::names_fold_together(kept, second) {
         let listed = kept.parent().and_then(names_in_folder);
         let is_listed = |path| Spelt::among(listed.as_ref(), path) == Spelt::Exactly;
         if !is_listed(kept) || !is_listed(second) {
             return None;
         }
     }
-    crate::images::save::are_one_file_by_opening(kept, second).then_some(SameFile { second })
+    crate::files::base::identity::are_one_file_by_opening(kept, second)
+        .then_some(SameFile { second })
 }
 
 /// `None` when the folder or an entry of it cannot be read. This is the one way a decision asks
@@ -3501,7 +3502,7 @@ fn copy_into(
     #[cfg(test)]
     simulated_share_before(RawCall::OpenToCopy, from)?;
     // Its time kept, as mv does (sorting by date), and on disk before it takes its name.
-    let mut f = crate::images::decode::open_regular(from)?;
+    let mut f = crate::files::base::read::open_regular(from)?;
     // The mode and time are those of the file opened, not of whatever has the name after the copy.
     // So is the fingerprint by which a move tells before it unlinks the name that it still holds
     // the file copied, as a new version saved at the name right after the open would else pass that
@@ -3564,7 +3565,7 @@ fn holds_all_written(
     written: u64,
     writer: &std::fs::Metadata,
 ) -> Result<(), NotWhole> {
-    use crate::images::save::disk_identity_from_metadata;
+    use crate::files::base::identity::disk_identity_from_metadata;
     let eio = || std::io::Error::from_raw_os_error(libc::EIO);
     let found = match look_at(name) {
         Look::There(meta, _) if meta.is_file() && meta.len() == written => return Ok(()),
@@ -3689,7 +3690,7 @@ fn copy_until_stopped(
                 stopped,
             ));
         }
-        match crate::images::decode::copy_limited(from, to, PART)? {
+        match crate::files::base::read::copy_limited(from, to, PART)? {
             0 => return Ok(copied),
             part => copied += part,
         }
@@ -4420,7 +4421,7 @@ fn taken_back(
     undo: impl FnOnce(RenameFailed) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
     let is_gone_by_opening = || {
-        crate::images::decode::open_regular(tmp)
+        crate::files::base::read::open_regular(tmp)
             .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
     };
     let failed = match tried_rename && may_have_been_done(&e, tmp) {
@@ -4529,7 +4530,7 @@ pub(crate) fn identity_of(path: &Path) -> Identity {
 
 /// From `meta`, which the caller looked up without following a link. `None` for inode 0.
 pub(crate) fn identity_from_metadata(path: &Path, meta: &std::fs::Metadata) -> Identity {
-    let id = crate::images::save::disk_identity_from_metadata(path, meta).ok()?;
+    let id = crate::files::base::identity::disk_identity_from_metadata(path, meta).ok()?;
     std::num::NonZeroU64::new(id.1)
 }
 
@@ -4817,7 +4818,7 @@ fn fingerprint_looked(path: &Path, follow: bool) -> std::io::Result<FileFingerpr
 /// From `m`, which the caller looked up itself, such as that of a file it opened.
 fn fingerprint_from(path: &Path, m: &std::fs::Metadata) -> FileFingerprint {
     use std::os::unix::fs::MetadataExt;
-    let key = crate::images::save::disk_identity_from_metadata(path, m).ok();
+    let key = crate::files::base::identity::disk_identity_from_metadata(path, m).ok();
     (key, m.len(), (m.mtime(), m.mtime_nsec()))
 }
 

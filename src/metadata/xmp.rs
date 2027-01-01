@@ -4,6 +4,7 @@
 //! digiKam read too, and read from it, or else from the XMP inside the image. `update_sidecar`
 //! writes the stars too, and `follow` takes sidecars along when their files move.
 
+use crate::files::base::identity::DiskIdentity;
 use crate::files::base::step::StepFailed;
 use crate::files::config::fits_on_a_line;
 use crate::files::file_io::{
@@ -14,7 +15,6 @@ use crate::files::file_io::{
     KnownAs, fingerprint, fingerprint_before_reading, is_still_the_file, still_as_fingerprinted,
 };
 use crate::files::transfer_plan::{self, AfterSidecarStep, SidecarStep};
-use crate::images::save::DiskIdentity;
 use crate::metadata::xmp_packet::Packet;
 use crate::support::format::ShownText;
 use crate::support::format::escaped_name;
@@ -645,7 +645,7 @@ fn own_sidecar_text(path: &Path) -> Option<Packet> {
 pub(crate) fn own_sidecar(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
     #[cfg(test)]
     SIDECAR_READS.set(SIDECAR_READS.get() + 1);
-    match crate::images::decode::read_unlinked(&sidecar(path)) {
+    match crate::files::base::read::read_unlinked(&sidecar(path)) {
         Ok(bytes) => Ok(Some(bytes)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) if matches!(e.raw_os_error(), Some(libc::ELOOP | libc::ENAMETOOLONG)) => Ok(None),
@@ -828,7 +828,7 @@ pub(crate) fn tiff_xmp<'a>(
                     tiff::TiffFormatError::InvalidTypeForTag,
                 ));
             }
-            if count > length.min(crate::images::decode::MAX_DECODE_BYTES) {
+            if count > length.min(crate::files::base::read::MAX_DECODE_BYTES) {
                 return Err(tiff::TiffError::LimitsExceeded);
             }
             let counted = crate::images::decode::reserve_from_budget(count)
@@ -1204,7 +1204,7 @@ fn known_folder_id(side: &Path) -> Option<DiskIdentity> {
     let meta = crate::files::file_io::look_through(folder)
         .metadata()
         .ok()?;
-    let now = crate::images::save::disk_identity_from_metadata(folder, &meta);
+    let now = crate::files::base::identity::disk_identity_from_metadata(folder, &meta);
     FOLDERS_OF_THE_JOB.with_borrow_mut(|known| {
         let Some(known) = known else {
             return folder_id_from(folder, &meta);
@@ -1367,9 +1367,9 @@ pub(crate) fn lock_file_number(hash: u64) -> u64 {
     hash % LOCK_FILES
 }
 
-/// Who the folder of the sidecar `side` is (`save::disk_identity`), or its real path, as an `Err`,
-/// where its file system makes up its inode numbers (`DiskFacts::inodes_last`). `None` when the
-/// folder cannot be looked at.
+/// Who the folder of the sidecar `side` is (`identity::disk_identity`), or its real path, as an
+/// `Err`, where its file system makes up its inode numbers (`DiskFacts::inodes_last`). `None` when
+/// the folder cannot be looked at.
 ///
 /// The type of the file system is found for the real path, because the identity follows links too.
 /// Found for the path as written, a link into a FAT card would take the type of the folder that
@@ -1392,7 +1392,7 @@ fn folder_id_from(folder: &Path, meta: &std::fs::Metadata) -> Option<DiskIdentit
     let real = crate::files::base::paths::real_dir(folder);
     let inodes_last = crate::files::file_io::disk_facts(&real).inodes_last();
     Some(match inodes_last {
-        true => crate::images::save::disk_identity_from_metadata(folder, meta),
+        true => crate::files::base::identity::disk_identity_from_metadata(folder, meta),
         false => Err(real),
     })
 }
@@ -1666,7 +1666,9 @@ fn has_another_raw(
         false => {
             let identity = |p: &Path| {
                 let meta = crate::files::file_io::look_at(p).metadata().ok()?;
-                Some(crate::images::save::disk_identity_from_metadata(p, &meta))
+                Some(crate::files::base::identity::disk_identity_from_metadata(
+                    p, &meta,
+                ))
             };
             let own = identity(path);
             others.any(|other| identity(&other).is_some_and(|i| Some(i) != own))

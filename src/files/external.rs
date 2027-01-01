@@ -541,7 +541,8 @@ fn ffmpeg_ppm(
     after: &[&str],
     max: Option<[u32; 2]>,
 ) -> Result<image::DynamicImage, DecodeError> {
-    use crate::images::decode::{DecodeInput, MAX_DECODE_BYTES};
+    use crate::files::base::read::MAX_DECODE_BYTES;
+    use crate::images::decode::DecodeInput;
     // A crafted file could otherwise hand over gigabytes. A frame scaled to a box is a PPM of at
     // most 6 bytes a pixel of the box (16 bits a channel), and its header. That much is taken from
     // the decodes' budget before ffmpeg starts, because the frame stays in memory while its pixels
@@ -594,7 +595,7 @@ pub fn djpeg_part(
 ) -> Result<image::DynamicImage, crate::images::decode::DecodeError> {
     use crate::images::decode::{DecodeError, DecodeInput, told_by_program};
     let input = DecodeInput::reserve(max)?;
-    let file = crate::images::decode::open_regular(path)?;
+    let file = crate::files::base::read::open_regular(path)?;
     // djpeg holds a whole image in memory only for a JPEG it cannot decode row by row, such as a
     // baseline JPEG stored in separate scans for each colour, where #369's scan would take 1.75 GB
     // and a crafted header 25 GB. It may hold no more than the part it gives, and refuses such a

@@ -90,7 +90,7 @@ impl AddedFormat {
         // shortcut: the program writes the whole picture also for a thumbnail, so it may write the
         // most for each; tell it the size shown (a new %-code or variable, which freezes) if a
         // folder of an added format takes too much memory for its thumbnails.
-        let max = crate::images::decode::MAX_DECODE_BYTES + 64;
+        let max = crate::files::base::read::MAX_DECODE_BYTES + 64;
         // The shell sets the memory limit and then becomes the program, which inherits it, as does
         // what the program starts. The limit, the program and the file are arguments, never part of
         // the script's text. In a Flatpak the shell runs on the host through flatpak-spawn, so the

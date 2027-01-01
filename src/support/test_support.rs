@@ -139,9 +139,9 @@ pub(crate) enum RawCall {
     LockNewFile,
     /// For its fingerprint (`file_io::PickedFiles`).
     LookAtPicked,
-    /// By which two names are told one file or two (`save::same_file`).
+    /// By which two names are told one file or two (`identity::same_file`).
     LookToTellOneFile,
-    /// To read the file (`decode::open_regular`) or to lock it (`file_io::open_if_unlocked`,
+    /// To read the file (`read::open_regular`) or to lock it (`file_io::open_if_unlocked`,
     /// `open_and_lock`).
     Open,
     /// Which opens the file for writing too (`file_io::open_if_unlocked`, `open_and_lock`), right
@@ -214,14 +214,14 @@ impl SimulatedShare {
         self.add(Names::these(&[name]), None, Answer::OneLookFails(errno));
     }
 
-    /// By which two names are told one file or two (`save::same_file`), while every other look at
-    /// the name answers.
+    /// By which two names are told one file or two (`identity::same_file`), while every other
+    /// look at the name answers.
     pub(crate) fn fails_the_look_of_same_file(&self, name: &std::path::Path, errno: i32) {
         let answer = Answer::SameFileLookFails(errno);
         self.add(Names::these(&[name]), None, answer);
     }
 
-    /// To read or lock the file (`decode::open_regular`, `file_io::open_if_unlocked`), while a look
+    /// To read or lock the file (`read::open_regular`, `file_io::open_if_unlocked`), while a look
     /// at it still answers, as a share whose cache still shows a name that the server removed
     /// (ENOENT), or one that stopped answering while the file keeps its inode and time (EIO).
     pub(crate) fn opens_fail(&self, name: &std::path::Path, errno: i32) {

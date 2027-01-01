@@ -259,7 +259,7 @@ pub(super) fn plan_the_renames(
 /// has that very spelling (`Spelt`), and such renames go through hidden names.
 fn is_a_swap(from: &[PathBuf], to: &[PathBuf], staying: &[PathBuf]) -> Result<bool, RenameFailed> {
     let sources: HashSet<&PathBuf> = from.iter().chain(staying).collect();
-    let folded = crate::images::save::fold_key;
+    let folded = crate::files::base::identity::fold_key;
     let folded_ours: HashSet<_> = sources.iter().filter_map(|p| folded(p)).collect();
     let mut names = xmp::AdobeNames::arriving(to.iter().cloned());
     // Each read once, and only for a name that folds together with one of ours.

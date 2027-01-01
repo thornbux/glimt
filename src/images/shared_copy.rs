@@ -5,10 +5,9 @@
 //! with the sidecar's properties in the XMP. The tags the dialog lists come from the same walk
 //! (`tags_of`), so the list and the copy agree.
 
+use crate::files::base::read::{MAX_DECODE_BYTES, open_regular_with_metadata};
 use crate::files::config::fits_on_a_line;
-use crate::images::decode::{
-    ImageBytes, MAX_DECODE_BYTES, Source, open_regular_with_metadata, read_head,
-};
+use crate::images::decode::{ImageBytes, Source, read_head};
 use crate::images::save::{MAX_JPEG_EXIF, SharedMetadata, crc32, shared_metadata};
 use crate::metadata::xmp::Properties;
 use crate::support::format::ShownText;

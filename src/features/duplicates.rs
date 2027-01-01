@@ -716,7 +716,7 @@ fn seen_as(path: &Path) -> Option<SeenAs> {
 /// offered as that file's copy.
 fn one_path_for_each_file(
     paths: Vec<PathBuf>,
-    ids: Vec<Option<crate::images::save::DiskIdentity>>,
+    ids: Vec<Option<crate::files::base::identity::DiskIdentity>>,
 ) -> Vec<PathBuf> {
     let mut seen = std::collections::HashSet::new();
     (paths.into_iter().zip(ids))
@@ -743,7 +743,7 @@ fn find(
         &paths,
         progress,
         Step::Identity,
-        crate::images::save::disk_identity,
+        crate::files::base::identity::disk_identity,
     );
     let paths = one_path_for_each_file(paths, ids);
     let mut groups = match by {
@@ -954,8 +954,8 @@ fn same_contents(group: Vec<PathBuf>, progress: &Progress) -> Vec<Vec<PathBuf>> 
 /// reads of a large file.
 fn same_bytes(a: &Path, b: &Path, progress: &Progress) -> bool {
     let (Ok(mut a), Ok(mut b)) = (
-        crate::images::decode::open_regular(a),
-        crate::images::decode::open_regular(b),
+        crate::files::base::read::open_regular(a),
+        crate::files::base::read::open_regular(b),
     ) else {
         return false;
     };
@@ -979,7 +979,7 @@ fn same_bytes(a: &Path, b: &Path, progress: &Progress) -> bool {
 /// Of the whole file. `None` once the search is cancelled, which is looked at between the reads of
 /// a large file.
 fn checksum(path: &Path, progress: &Progress) -> Option<u64> {
-    let mut file = crate::images::decode::open_regular(path).ok()?;
+    let mut file = crate::files::base::read::open_regular(path).ok()?;
     let mut hasher = std::hash::DefaultHasher::new();
     let mut buf = vec![0; 1 << 16];
     loop {

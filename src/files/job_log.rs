@@ -58,7 +58,7 @@ const JOBS_FOLDER: &str = "jobs";
 const MAX_LOG_BYTES: u64 = if cfg!(test) {
     4 << 20
 } else {
-    crate::images::decode::MAX_DECODE_BYTES
+    crate::files::base::read::MAX_DECODE_BYTES
 };
 
 /// A path has at most 4,096 bytes on Linux, so a longer field is damage, and the read stops there
@@ -684,7 +684,7 @@ pub(crate) fn read_job_log(
 /// As `read_job_log`, without taking the lock: for a caller that holds it already through a file of
 /// its own, or that only looks.
 pub(crate) fn read_job_log_without_lock(path: &Path) -> Result<LogRead, NotRead> {
-    let file = crate::images::decode::open_regular(path).map_err(|e| match e.kind() {
+    let file = crate::files::base::read::open_regular(path).map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => NotRead::Gone,
         _ => NotRead::Failed(e),
     })?;
@@ -871,7 +871,7 @@ fn next_record(reader: &mut impl std::io::BufRead) -> std::io::Result<Option<Vec
     let mut is_too_long = false;
     loop {
         let mut field = Vec::new();
-        crate::images::decode::read_until_limited(reader, MOST_FIELD_BYTES, 0, &mut field)?;
+        crate::files::base::read::read_until_limited(reader, MOST_FIELD_BYTES, 0, &mut field)?;
         if field.pop() != Some(0) {
             return Ok(None);
         }

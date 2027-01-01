@@ -764,21 +764,25 @@ const ALLOWED_RAW_CALLS: &[(&str, &str, &str)] = &[
         "decode_glimts_own_image",
         "Glimt's own image, whose size is known",
     ),
-    ("images/decode.rs", "read_open_file", "bounded by take"),
-    ("images/decode.rs", "read_until_limited", "bounded by take"),
-    ("images/decode.rs", "copy_limited", "bounded by take"),
+    ("files/base/read.rs", "read_open_file", "bounded by take"),
     (
-        "images/decode.rs",
+        "files/base/read.rs",
+        "read_until_limited",
+        "bounded by take",
+    ),
+    ("files/base/read.rs", "copy_limited", "bounded by take"),
+    (
+        "files/base/read.rs",
         "open_regular_with_flags",
         "the one opening of a file to read it whole",
     ),
     (
-        "images/save.rs",
+        "files/base/identity.rs",
         "disk_identity_from_metadata",
         "the one place an inode tells files apart",
     ),
     (
-        "images/save.rs",
+        "files/base/identity.rs",
         "identity_of_entry",
         "a folder entry's inode, which costs no look at the file",
     ),
@@ -7210,7 +7214,7 @@ fn c_flags_come_from_libc() {
 /// The calls that take the C library's flags, each as `name(` with the place of its flags among its
 /// arguments, counted from 0 and without `self`, and whether it takes `self`: `custom_flags`, the
 /// libc calls that take flags, and every function of `sources` that hands its own parameter on to
-/// the flags of one of them, however deep (such as `decode::open_regular_with_flags`).
+/// the flags of one of them, however deep (such as `read::open_regular_with_flags`).
 fn flag_takers(sources: &[(String, String)]) -> Vec<(String, usize, bool)> {
     let mut takers: Vec<(String, usize, bool)> = [
         ("custom_flags(", 0, true),
