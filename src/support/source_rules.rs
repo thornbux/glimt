@@ -117,6 +117,7 @@ const DISK_CALLS: &[&str] = &[
 /// (`outside_text_is_read_by_parsers_fed_broken_input`).
 const OUTSIDE_TEXT_READS: &[&str] = &[
     "read_text(",
+    "read_system_file(",
     "read_limited(",
     "read_unlinked(",
     "output_of(",

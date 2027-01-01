@@ -24,6 +24,14 @@ pub(crate) fn read_unlinked(path: &Path) -> std::io::Result<Vec<u8>> {
     read_open_file(open_regular_with_flags(path, libc::O_NOFOLLOW)?)
 }
 
+/// A small file of the system's or of a program, such as the mount table or a desktop file. Its
+/// bytes are not counted in the decodes' budget, as `decode::read_limited` counts them, so no file
+/// of the user's is read so. `survives_broken_mountinfo` and `survives_broken_desktop_files` feed
+/// their parsers.
+pub(in crate::files) fn read_system_file(path: &Path) -> std::io::Result<Vec<u8>> {
+    read_open_file(open_regular_with_metadata(path)?)
+}
+
 /// Opened by `open_regular_with_metadata`, up to `MAX_DECODE_BYTES` bytes.
 pub(crate) fn read_open_file(
     (file, meta): (std::fs::File, std::fs::Metadata),

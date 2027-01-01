@@ -2895,11 +2895,11 @@ fn explain_rename_error(e: std::io::Error, to: &Path) -> std::io::Error {
 /// exfat-fuse or NTFS through ntfs-3g, is only "fuseblk" there, so its type is the one udev found
 /// on the disk when udev knows it (not in a container or a Flatpak without the devices).
 pub(crate) fn file_system_type(path: &Path) -> Option<String> {
-    use crate::images::decode::read_text;
     let mounts = read_mount_table().ok()?;
     file_system_type_in(&mounts, path, |dev| {
-        let udev = read_text(format!("/run/udev/data/b{}", String::from_utf8_lossy(dev))).ok()?;
-        file_system_type_in_udev(&udev)
+        let udev = format!("/run/udev/data/b{}", String::from_utf8_lossy(dev));
+        let udev = crate::files::base::read::read_system_file(Path::new(&udev)).ok()?;
+        file_system_type_in_udev(std::str::from_utf8(&udev).ok()?)
     })
 }
 
@@ -3062,7 +3062,7 @@ fn file_system_type_in(
 /// (`source_rules::background_reads_on_a_share_go_through_the_gate`) knows it by its name for no
 /// read of the user's files.
 fn read_mount_table() -> std::io::Result<Vec<u8>> {
-    crate::images::decode::read_limited("/proc/self/mountinfo")
+    crate::files::base::read::read_system_file(Path::new("/proc/self/mountinfo"))
 }
 
 /// From each line of /proc/self/mountinfo that is whole.

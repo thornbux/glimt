@@ -44,8 +44,11 @@ fn desktop_files_in(
         .map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|x| x == "desktop"))
         .filter(|p| seen.insert(p.file_name().map(|n| n.to_owned())))
-        // Fed by survives_broken_desktop_files and survives_broken_format_files.
-        .filter_map(|p| Some((p.clone(), crate::images::decode::read_text(&p).ok()?)))
+        .filter_map(|p| {
+            // Fed by survives_broken_desktop_files and survives_broken_format_files.
+            let text = crate::files::base::read::read_system_file(&p).ok()?;
+            Some((p, String::from_utf8(text).ok()?))
+        })
         .collect()
 }
 
