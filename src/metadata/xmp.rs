@@ -2602,7 +2602,7 @@ mod tests {
     /// again. Risk: reading /proc/self/mountinfo for each of 500,000 files takes tens of seconds.
     #[test]
     fn sidecar_writes_of_one_folder_read_the_mount_table_once() {
-        use file_io::MOUNT_TABLES_PARSED;
+        use crate::files::base::mount_table::MOUNT_TABLES_PARSED;
         let dir = temp_dir();
         let photos = dir.join("photos");
         fs::create_dir_all(&photos).unwrap();

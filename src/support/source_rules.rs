@@ -5997,7 +5997,7 @@ mod tests {
 /// the modules that show every path through `file_io::shown_path`, which names it by the folder's
 /// own path. Risk: the message that says where a file is names `/proc/self/fd/12/files/a.jpg`,
 /// which the user cannot open. Questions about the file system such a path is on are answered by
-/// the folder's own path in `file_io::mount_holding`, which
+/// the folder's own path in `mount_table::mount_holding`, which
 /// `a_path_through_an_opened_folder_is_asked_and_shown_by_its_name` holds.
 #[test]
 fn paths_through_a_descriptor_are_shown_by_their_names() {
@@ -8854,7 +8854,7 @@ fn finds_a_background_reader_without_the_gate() {
         std::fs::read(\"/proc/self/mountinfo\")\n}\n";
     let sources = [
         ("x.rs".to_owned(), text.to_owned()),
-        ("files/file_io.rs".to_owned(), table.to_owned()),
+        ("files/base/mount_table.rs".to_owned(), table.to_owned()),
     ];
     let found: Vec<String> = (ungated_background_readers(&sources).into_iter())
         .map(|(_, function)| function)
@@ -9071,7 +9071,7 @@ fn ungated_background_readers(sources: &[(String, String)]) -> Vec<(String, Stri
     // that names the table, which another call on that line or a comment could share (#319). A path
     // through a folder opened (`/proc/self/fd/N/…`) is the user's, and counts.
     let reads_the_mount_table = |f: &Function| {
-        (f.file.as_str(), f.name.as_str()) == ("files/file_io.rs", "read_mount_table")
+        (f.file.as_str(), f.name.as_str()) == ("files/base/mount_table.rs", "read_mount_table")
     };
     let reads: Vec<bool> = (graph.functions.iter().zip(&calls))
         .map(|(f, calls)| {

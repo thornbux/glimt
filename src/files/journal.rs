@@ -1457,8 +1457,8 @@ fn folder_record(folder: &Path) -> Vec<Record> {
     records
 }
 
-/// Now (`file_io::path_in_file_system`), and `None` where that is not known. A test gives it with
-/// `TEST_MOUNTS_SHOWING` instead.
+/// Now (`mount_table::path_in_file_system`), and `None` where that is not known. A test gives it
+/// with `TEST_MOUNTS_SHOWING` instead.
 fn place_in_file_system(folder: &Path) -> Option<PathBuf> {
     #[cfg(test)]
     {
@@ -1471,7 +1471,7 @@ fn place_in_file_system(folder: &Path) -> Option<PathBuf> {
     }
     #[cfg(not(test))]
     {
-        crate::files::file_io::path_in_file_system(folder)
+        crate::files::base::mount_table::path_in_file_system(folder)
     }
 }
 

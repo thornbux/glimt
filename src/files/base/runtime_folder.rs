@@ -31,7 +31,9 @@ pub(crate) fn sidecar_locks_runtime_dir() -> Option<PathBuf> {
     // The sandbox's mounts do not change while Glimt runs, so the mount table is read once.
     static IS_SHOWN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let is_shown_from_host = |folder: &std::path::Path| {
-        *IS_SHOWN.get_or_init(|| file_io::mount_point_of(folder).is_some_and(|at| at == folder))
+        *IS_SHOWN.get_or_init(|| {
+            crate::files::base::mount_table::mount_point_of(folder).is_some_and(|at| at == folder)
+        })
     };
     let folder = glimt_folder_for(runtime, Some(&flatpak_id), is_shown_from_host);
     own_glimt_folder(folder)

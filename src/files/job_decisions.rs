@@ -52,7 +52,7 @@ pub(crate) enum KeySeen {
 /// The disk that holds a folder, on the folder's device now.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct DiskNow {
-    /// Where the folder is in its file system (`file_io::path_in_file_system`), where known.
+    /// Where the folder is in its file system (`mount_table::path_in_file_system`), where known.
     pub(crate) place: Option<PathBuf>,
     /// In the folder's block device (`file_io::medium_of_device`), where known.
     pub(crate) medium: Option<String>,

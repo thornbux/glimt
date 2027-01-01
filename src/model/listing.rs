@@ -2060,7 +2060,7 @@ fn wait_for_reads_that_go_first(
 // shortcut: a share mounted in a hidden folder, which the walk leaves out, counts too; look at the
 // folders the walk reads if that leaves a tree's sizes uncounted for nothing.
 pub(crate) fn is_on_a_share(dir: &Path, with_subfolders: bool) -> bool {
-    use crate::files::file_io::is_network;
+    use crate::files::base::mount_table::is_network;
     // The mount table's own type is enough. For a disk through FUSE the file system is read from
     // udev as well, and no disk is a share.
     crate::files::base::mounts::mounted_type_or_test(dir).is_some_and(|kind| is_network(&kind))

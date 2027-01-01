@@ -42,7 +42,7 @@ pub(super) fn left_by_trash(
     paths: &[PathBuf],
     file_system_type: impl Fn(&Path) -> Option<String>,
 ) -> Option<(ShownText, Vec<PathBuf>)> {
-    use crate::files::file_io::is_remote;
+    use crate::files::base::mount_table::is_remote;
     let mut kinds: HashMap<PathBuf, Option<String>> = HashMap::new();
     let mut remote = |p: &Path| {
         let dir = p.parent()?.to_path_buf();
@@ -55,7 +55,7 @@ pub(super) fn left_by_trash(
         .cloned()
         .collect();
     let kind = remote(left.first()?)?;
-    Some((crate::files::file_io::shown_type(&kind), left))
+    Some((crate::files::base::mount_table::shown_type(&kind), left))
 }
 
 /// As `left_by_trash`, each as it was `picked`, so that the question to delete it for good acts on

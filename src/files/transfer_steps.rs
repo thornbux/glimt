@@ -726,7 +726,7 @@ mod tests {
     /// 500,000 files takes tens of seconds more.
     #[test]
     fn a_move_and_its_undo_read_the_mount_table_once() {
-        use file_io::MOUNT_TABLES_PARSED;
+        use crate::files::base::mount_table::MOUNT_TABLES_PARSED;
         let dir = temp_dir();
         let (from, to) = (dir.join("from"), dir.join("to"));
         let _ = fs::remove_dir_all(&dir);

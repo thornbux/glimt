@@ -101,9 +101,10 @@ pub(crate) enum Record {
         path: PathBuf,
         medium: String,
     },
-    /// Where a folder of a `Folder` record is in its file system (`file_io::path_in_file_system`).
-    /// It tells the folder from an empty mount point at its path, or above it, on the same disk: a
-    /// bind mount of another folder of that disk that is not mounted yet (#270).
+    /// Where a folder of a `Folder` record is in its file system
+    /// (`mount_table::path_in_file_system`). It tells the folder from an empty mount point at its
+    /// path, or above it, on the same disk: a bind mount of another folder of that disk that is not
+    /// mounted yet (#270).
     InFileSystem {
         path: PathBuf,
         in_file_system: PathBuf,

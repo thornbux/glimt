@@ -9,17 +9,18 @@ use std::path::{Path, PathBuf};
 #[cfg(test)]
 static TEST_MOUNTS: std::sync::Mutex<Vec<(PathBuf, String)>> = std::sync::Mutex::new(Vec::new());
 
-/// `file_io::file_system_type`, or what `test_mount` gave the folder.
+/// `mount_table::file_system_type`, or what `test_mount` gave the folder.
 pub(crate) fn file_system_type_or_test(dir: &Path) -> Option<String> {
-    test_mount_of(dir).or_else(|| crate::files::file_io::file_system_type(dir))
+    test_mount_of(dir).or_else(|| crate::files::base::mount_table::file_system_type(dir))
 }
 
-/// `file_io::mounted_type`, a disk through FUSE as "fuseblk", or what `test_mount` gave the folder.
+/// `mount_table::mounted_type`, a disk through FUSE as "fuseblk", or what `test_mount` gave the
+/// folder.
 pub(crate) fn mounted_type_or_test(dir: &Path) -> Option<String> {
-    test_mount_of(dir).or_else(|| crate::files::file_io::mounted_type(dir))
+    test_mount_of(dir).or_else(|| crate::files::base::mount_table::mounted_type(dir))
 }
 
-/// `file_io::mount_point_of`, or the folder that `test_mount` gave a mount.
+/// `mount_table::mount_point_of`, or the folder that `test_mount` gave a mount.
 pub(crate) fn mount_point_of_or_test(path: &Path) -> Option<PathBuf> {
     #[cfg(test)]
     {
@@ -28,10 +29,10 @@ pub(crate) fn mount_point_of_or_test(path: &Path) -> Option<PathBuf> {
             return Some(at.clone());
         }
     }
-    crate::files::file_io::mount_point_of(path)
+    crate::files::base::mount_table::mount_point_of(path)
 }
 
-/// `file_io::mounted_types_below`, with those that `test_mount` gave a folder below `dir`.
+/// `mount_table::mounted_types_below`, with those that `test_mount` gave a folder below `dir`.
 pub(crate) fn mounted_types_below_or_test(dir: &Path) -> Vec<String> {
     #[cfg(test)]
     let mut kinds: Vec<String> = (crate::support::threads::lock_even_if_poisoned(&TEST_MOUNTS))
@@ -41,11 +42,11 @@ pub(crate) fn mounted_types_below_or_test(dir: &Path) -> Vec<String> {
         .collect();
     #[cfg(not(test))]
     let mut kinds = Vec::new();
-    kinds.extend(crate::files::file_io::mounted_types_below(dir));
+    kinds.extend(crate::files::base::mount_table::mounted_types_below(dir));
     kinds
 }
 
-/// `file_io::mounts_below`, with those that `test_mount` gave a folder below `dir`.
+/// `mount_table::mounts_below`, with those that `test_mount` gave a folder below `dir`.
 pub(crate) fn mounts_below_or_test(dir: &Path) -> HashSet<(PathBuf, std::ffi::OsString)> {
     #[cfg(test)]
     let mut mounts: HashSet<_> = (crate::support::threads::lock_even_if_poisoned(&TEST_MOUNTS))
@@ -55,7 +56,7 @@ pub(crate) fn mounts_below_or_test(dir: &Path) -> HashSet<(PathBuf, std::ffi::Os
         .collect();
     #[cfg(not(test))]
     let mut mounts = HashSet::new();
-    mounts.extend(crate::files::file_io::mounts_below(dir));
+    mounts.extend(crate::files::base::mount_table::mounts_below(dir));
     mounts
 }
 
