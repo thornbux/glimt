@@ -3876,7 +3876,8 @@ pub fn write_later(work: impl FnOnce() + Send + 'static) {
 
 /// In the one thread for the writes that read or write the user's folders, in the order given: an
 /// edit of a collection, which looks up the folders of its entries. A share that stopped answering
-/// then holds only these writes, and not the settings and marks behind them.
+/// then holds only these writes, and not the settings and marks behind them. A large saved list is
+/// packed here too.
 pub fn write_later_in_user_folders(work: impl FnOnce() + Send + 'static) {
     queue_write(&USER_FOLDERS_WRITER, work);
 }

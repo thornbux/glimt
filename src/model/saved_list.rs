@@ -4,12 +4,15 @@
 //! as usual. No file operation acts on a row of it: the rows are entries not yet checked
 //! (`List::has_unchecked_entries`) until the listing's own list comes.
 
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use crate::model::listing::{NotShown, Rows, Sort, SortKey, Types, Unread};
+use crate::support::threads::lock_even_if_poisoned;
 
 const MAGIC: &[u8; 8] = b"GLMTLIST";
 
@@ -25,6 +28,16 @@ const MOST_UNPACKED: usize = 512 << 20;
 /// A save carries the count from when its listing began (`SaveTicket`), and is not written when the
 /// lists were cleared since, so that turning the setting off leaves no list behind.
 static TIMES_CLEARED: AtomicU64 = AtomicU64::new(0);
+
+/// The number of the last ticket made. The listing that began last has the highest.
+static TICKETS: AtomicU64 = AtomicU64::new(0);
+
+/// The ticket that the list in each file was saved by, so that a list packed slowly never takes the
+/// place of a newer one.
+static WRITTEN_BY: Mutex<BTreeMap<PathBuf, u64>> = Mutex::new(BTreeMap::new());
+
+/// The newest list of each file that waits to be packed (`save_later`).
+static TO_PACK: Mutex<BTreeMap<PathBuf, (ListKey, Rows, SaveTicket)>> = Mutex::new(BTreeMap::new());
 
 /// What makes the listings of a place differ, as the text that the file of its saved list holds and
 /// is named by: the folder's real path, whether its tree is listed, whether hidden files are, and
@@ -117,6 +130,7 @@ impl SavesStopped {
 /// and what stops its save.
 #[derive(Clone, Debug)]
 pub(crate) struct SaveTicket {
+    number: u64,
     times_cleared: u64,
     stopped: SavesStopped,
     /// Set before the list is handed to `save`, the list is not saved.
@@ -129,6 +143,7 @@ impl SaveTicket {
         listing_stop: &std::sync::Arc<std::sync::atomic::AtomicBool>,
     ) -> SaveTicket {
         SaveTicket {
+            number: TICKETS.fetch_add(1, Ordering::SeqCst),
             times_cleared: TIMES_CLEARED.load(Ordering::SeqCst),
             stopped: stopped.clone(),
             listing_stop: listing_stop.clone(),
@@ -371,15 +386,23 @@ pub(crate) fn save(key: &ListKey, plain: &[u8], ticket: SaveTicket) {
     crate::files::file_io::write_later(move || save_at(&path, &file, &ticket));
 }
 
-/// As `save`, but packs in the writing thread too, for a list that the window has and no listing
-/// thread.
+/// As `save`, for a list that the window has and no listing thread. It is packed in the thread that
+/// writes collections, so that marks and settings do not wait behind it (#425). With a change every
+/// second, a newer list takes the place of one that still waits to be packed.
 pub(crate) fn save_later(key: ListKey, rows: Rows, ticket: SaveTicket) {
-    crate::files::file_io::write_later(move || {
-        if !ticket.is_current() {
+    let Some(path) = key.file() else {
+        return;
+    };
+    lock_even_if_poisoned(&TO_PACK).insert(path.to_path_buf(), (key, rows, ticket));
+    crate::files::file_io::write_later_in_user_folders(move || {
+        let newest = lock_even_if_poisoned(&TO_PACK).remove(&*path);
+        // None when the work queued before this one packed it.
+        let Some((key, rows, ticket)) = newest.filter(|(.., ticket)| ticket.is_current()) else {
             return;
-        }
-        if let (Some(path), Some(plain)) = (key.file(), unpacked(&key, &rows)) {
-            save_at(&path, &packed(&plain), &ticket);
+        };
+        if let Some(plain) = unpacked(&key, &rows) {
+            let file = packed(&plain);
+            crate::files::file_io::write_later(move || save_at(&path, &file, &ticket));
         }
     });
 }
@@ -389,6 +412,12 @@ fn save_at(path: &Path, file: &[u8], ticket: &SaveTicket) {
     if !ticket.is_current() {
         return;
     }
+    // Only this thread writes the lists, so none is written between the look and the write.
+    let written_by = lock_even_if_poisoned(&WRITTEN_BY).get(path).copied();
+    if written_by.is_some_and(|number| number > ticket.number) {
+        return;
+    }
+    lock_even_if_poisoned(&WRITTEN_BY).insert(path.to_path_buf(), ticket.number);
     if let Err(e) = write_saved(path, file) {
         ticket.stopped.stop();
         crate::files::file_io::save_failed(crate::tf!(
@@ -653,6 +682,23 @@ mod tests {
             path.exists()
         });
         assert!(written);
+    }
+
+    /// Risk: a whole list packed slowly is written after the newer list of a folder read again
+    /// since, and is shown at the next open (#425).
+    #[test]
+    fn an_older_list_does_not_take_the_place_of_a_newer_one() {
+        let path = temp_dir().join("list");
+        let (stopped, stop) = (SavesStopped::default(), std::sync::Arc::default());
+        // Tried again, as another test's clearing of the lists skips a save.
+        let newer_stays = (0..10).any(|_| {
+            let older = SaveTicket::now(&stopped, &stop);
+            let newer = SaveTicket::now(&stopped, &stop);
+            save_at(&path, b"newer", &newer);
+            save_at(&path, b"older", &older);
+            std::fs::read(&path).is_ok_and(|file| file == b"newer")
+        });
+        assert!(newer_stays);
     }
 
     /// Risk: a list too large to be read back is packed and written at every listing.

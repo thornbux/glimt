@@ -3767,10 +3767,8 @@ mod tests {
             ["a.png", "s1/b.png", "s2/e.png", "s2/new/f.png"]
         );
         // The list is still the tree listed whole, so the next change reads only its subfolder.
-        assert!(
-            app.folder.listed_as.is_some(),
-            "the list forgot how it was listed"
-        );
+        let read = app.folder.listed_as.as_ref().map(|(_, read)| *read);
+        assert_eq!(read, Some(super::ListRead::Whole), "its lists are saved");
         // A change of the open folder itself finds s1 no longer as it was read.
         app.folder.changed_tx.send(vec![dir.clone()]).unwrap();
         app.folder.rest_until = std::time::Instant::now();
