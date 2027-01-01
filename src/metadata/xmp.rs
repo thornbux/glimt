@@ -2265,7 +2265,7 @@ mod tests {
         let told = file_io::take_lock_warnings();
         let told: Vec<String> = told
             .iter()
-            .map(crate::viewer::view::Failure::text)
+            .map(crate::support::notice::Failure::text)
             .collect();
         let told = told.join("\n");
         assert!(told.contains("$XDG_RUNTIME_DIR"), "{told}");

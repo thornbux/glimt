@@ -25,6 +25,7 @@ use crate::model::listing_thread::{ListingNumber, ListingReads};
 use crate::model::selection::Targets;
 use crate::support::format::{ShownText, count, escaped_name};
 use crate::support::lang::tr;
+use crate::support::notice::Failure;
 use crate::support::threads::{self, Busy, Unwaited};
 use crate::support::threads::{
     KeptAnswerSender, Receiving, Tellings, Told, Took, Working, answer_channel, catch_panic,
@@ -33,7 +34,6 @@ use crate::support::threads::{
 use crate::ui::actions::Action;
 use crate::ui::dialogs::Pick;
 use crate::ui::dialogs::{Asked, Prompt};
-use crate::viewer::view::Failure;
 use crate::{files::journal, images::decode, metadata::exif, model::collections, tf};
 use eframe::egui;
 use std::collections::{HashMap, HashSet};

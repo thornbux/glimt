@@ -6,9 +6,9 @@ use crate::features::print;
 use crate::files::file_io::{edit_shared, save_failed, write_later};
 use crate::model::listing::Sort;
 use crate::support::format::escaped_name;
+use crate::support::notice::Failure;
 use crate::support::threads::lock_even_if_poisoned;
 use crate::ui::actions::Keys;
-use crate::viewer::view::Failure;
 use eframe::egui;
 use std::path::{Path, PathBuf};
 

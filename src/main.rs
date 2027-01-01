@@ -101,7 +101,7 @@ struct App {
     /// And the EXIF window: what was read of the shown image and what is being edited.
     info_panel: crate::ui::info_panel::InfoPanel,
     /// Shown over the image, until the next image.
-    notice: crate::viewer::view::Notice,
+    notice: crate::support::notice::Notice,
     /// For background tasks, whose messages become the notice.
     notice_sender: crate::support::threads::NoticeSender,
     notices: mpsc::Receiver<crate::support::threads::Told>,
@@ -146,10 +146,10 @@ struct ReadAtStart {
     problems: Vec<String>,
     /// Why the screen profile or the profile for images without one could not be read, when one
     /// could not (`set_up_colour`, which also sets them up).
-    colour_error: Option<crate::viewer::view::Failure>,
+    colour_error: Option<crate::support::notice::Failure>,
     /// The first added format or tool whose desktop file gives its program no file
     /// (`tools::desktop_file_problems`).
-    desktop_file_problem: Option<crate::viewer::view::Failure>,
+    desktop_file_problem: Option<crate::support::notice::Failure>,
     /// The old folders of tools and added formats, and the desktop files with an old header, that
     /// Glimt no longer reads (`tools::old_desktop_files`).
     old_desktop_files: Vec<crate::support::format::ShownText>,
@@ -252,7 +252,7 @@ impl App {
             slideshow: crate::viewer::slideshow::Slideshow::new(start.slideshow),
             window: crate::ui::window::Window::new(start.kiosk),
             info_panel: crate::ui::info_panel::InfoPanel::new(ctx, read.keyword_tree, &awaited),
-            notice: crate::viewer::view::Notice::told_at_start(
+            notice: crate::support::notice::Notice::told_at_start(
                 [
                     read.colour_error,
                     config_notice(&read.problems),
@@ -500,7 +500,7 @@ fn new_window_program(
 /// The first problem and where to see them all. A setting this Glimt does not know is left out,
 /// because a newer Glimt beside this one (a Flatpak and a .deb) writes it at each save, so the
 /// notice would otherwise come at every start. `glimt --check-config` still tells it.
-fn config_notice(problems: &[String]) -> Option<crate::viewer::view::Failure> {
+fn config_notice(problems: &[String]) -> Option<crate::support::notice::Failure> {
     let problems: Vec<&String> = (problems.iter())
         .filter(|p| !p.contains(": there is no setting "))
         .collect();

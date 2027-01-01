@@ -2,10 +2,10 @@
 
 use crate::files::config::WindowState;
 use crate::support::format::{ShownText, escaped_name, fill_template};
+use crate::support::notice::Failure;
 use crate::support::threads::lock_even_if_poisoned;
 use crate::support::threads::{self, Busy, Unwaited};
 use crate::ui::actions::{Action, KIOSK_ACTIONS};
-use crate::viewer::view::Failure;
 use crate::{features::remote, files::external, tf};
 use eframe::egui;
 use std::path::Path;
@@ -882,7 +882,7 @@ mod tests {
         assert!(app.file_operations.is_saving(&a));
         // A warning kept until drawn, such as an edit without its lock, gives the close's message a
         // new notice, so the close's notice cannot be known by its number.
-        (app.notice).keep_until_drawn(crate::viewer::view::Failure::from("a lock warning"));
+        (app.notice).keep_until_drawn(crate::support::notice::Failure::from("a lock warning"));
         drop(held);
         // Passes of `logic` alone, as while the window is minimized, take the failure before any
         // `poll_background`. The close's notice goes with the close that the failure forgot.
@@ -1365,7 +1365,7 @@ mod tests {
         let shown = app.window.take_failed_writes_to_show();
         assert_eq!(
             shown,
-            [crate::viewer::view::Failure::from(
+            [crate::support::notice::Failure::from(
                 "Could not crop the image: test"
             )]
         );

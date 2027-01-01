@@ -3046,7 +3046,7 @@ fn finds_a_notice_borrowed_mutably() {
 /// A text that tells of something that went wrong or was refused is given as an error
 /// (`give_error`, `send_error`, `Told::Error` or `Told::FailedWrite`), never as an ordinary notice
 /// (`give`, `send` or `Told::Notice`), which is drawn blue, is not kept until drawn and counts as
-/// no failed write. A function that words a failure for a notice returns a `Failure` (view.rs),
+/// no failed write. A function that words a failure for a notice returns a `Failure` (notice.rs),
 /// which only the setters of errors take, so the compiler holds those. This check finds what the
 /// type cannot hold, a failure that is still a plain text, by its words: in the call, in a `let` a
 /// few lines above it, or in a function that returns it as a `String`.

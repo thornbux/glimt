@@ -3,6 +3,7 @@
 
 pub(crate) mod format;
 pub(crate) mod lang;
+pub(crate) mod notice;
 #[cfg(test)]
 pub(crate) mod source_rules;
 pub(crate) mod test_hooks;

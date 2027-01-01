@@ -8,11 +8,11 @@
 //! stopped answering does not hold the settings. `flush` waits for both before Glimt ends.
 
 use crate::files::transfer_plan::StepFailed;
+use crate::support::notice::Failure;
 #[cfg(test)]
 use crate::support::test_support::{RawCall, simulated_share_after, simulated_share_before};
 use crate::support::threads::lock_even_if_poisoned;
 use crate::support::threads::{self, Busy, Unwaited};
-use crate::viewer::view::Failure;
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};

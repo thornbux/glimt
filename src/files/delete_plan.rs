@@ -14,9 +14,9 @@ use crate::files::transfer_plan::StepFailed;
 use crate::files::trash::TrashMove;
 use crate::metadata::xmp;
 use crate::support::format::{ShownText, count};
+use crate::support::notice::Failure;
 use crate::support::threads::{Tellings, Told};
 use crate::tf;
-use crate::viewer::view::Failure;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 

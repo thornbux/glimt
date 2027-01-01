@@ -5,8 +5,8 @@
 use crate::files::file_io::{Transfer, is_surely_gone};
 use crate::metadata::xmp;
 use crate::support::format::{ShownText, escaped_name};
+use crate::support::notice::Failure;
 use crate::tf;
-use crate::viewer::view::Failure;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 

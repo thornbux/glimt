@@ -3,7 +3,7 @@
 //! thread's answer (`Receiving`), and work counted while it runs (`Working`) and until the window
 //! has handled its answer (`AnswerSender`, `KeptAnswerSender`).
 
-use crate::viewer::view::Failure;
+use crate::support::notice::Failure;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard, mpsc};

@@ -10,8 +10,8 @@ use crate::files::new_names::{file_system_type_or_test, not_renamed, refused_on_
 use crate::files::transfer_plan::StepFailed;
 use crate::model::listing_thread::ListingReads;
 use crate::support::format::escaped_name;
+use crate::support::notice::Failure;
 use crate::support::threads::Told;
-use crate::viewer::view::Failure;
 use eframe::egui;
 use std::path::{Path, PathBuf};
 

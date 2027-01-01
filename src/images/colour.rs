@@ -708,7 +708,7 @@ pub fn use_view_filter(filter: usize) {
 
 /// At start. Returns the screen profile's or input profile's error, if either could not be read.
 /// The wait for the desktop's profile starts later, where colord is asked (`start_screen_wait`).
-pub(crate) fn set_up_colour(config: &Config) -> Option<crate::viewer::view::Failure> {
+pub(crate) fn set_up_colour(config: &Config) -> Option<crate::support::notice::Failure> {
     use_color_management(config.color_management);
     use_view_filter(config.view_filter);
     let error = (set_screen(&config.screen_profile))
@@ -716,7 +716,7 @@ pub(crate) fn set_up_colour(config: &Config) -> Option<crate::viewer::view::Fail
         .err();
     set_colour(|c| c.use_image_profile = config.use_image_profile);
     set_intent(&config.rendering_intent);
-    error.map(crate::viewer::view::Failure::from)
+    error.map(crate::support::notice::Failure::from)
 }
 
 /// When colour management is on. It is called just before colord is asked, in the window, and not

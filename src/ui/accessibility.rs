@@ -94,7 +94,11 @@ impl App {
 /// a status it knows, not always one that appears with its text. When a notice is given again with
 /// the same text, its status gains or loses a space at its end, because an unchanged status is not
 /// read out.
-pub(crate) fn speak_notice(ui: &egui::Ui, area: egui::Rect, notice: &crate::viewer::view::Notice) {
+pub(crate) fn speak_notice(
+    ui: &egui::Ui,
+    area: egui::Rect,
+    notice: &crate::support::notice::Notice,
+) {
     let id = egui::Id::unique("glimt-notice");
     // Each notice given has a number of its own, which tells a notice given again from the one
     // already read out.

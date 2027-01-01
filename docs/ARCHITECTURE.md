@@ -30,7 +30,7 @@ holds only its `mod` lines, and a new module goes into the folder of what it doe
 | `src/model/search.rs` | The search and its terms, and the EXIF index |
 | `src/viewer.rs` | **The viewer/ folder:** the image area and what is done to the image shown |
 | `src/viewer/slideshow.rs` | The slideshow |
-| `src/viewer/view.rs` | The image area: decoding, zoom, panes (`LAYOUTS`), Compare, painting, the notice (`Notice`) |
+| `src/viewer/view.rs` | The image area: decoding, zoom, panes (`LAYOUTS`), Compare, painting, the notice's card |
 | `src/viewer/blurred_background.rs` | The blurred copy of the image behind it (`Backdrops`) |
 | `src/viewer/crop.rs` | Edit → Crop |
 | `src/viewer/image_buttons.rs` | The buttons over the image: previous, next and zoom |
@@ -104,6 +104,7 @@ holds only its `mod` lines, and a new module goes into the folder of what it doe
 | `src/support/threads.rs` | Threads: how many for each kind of work, `Receiving`, `AnswerSender`, `catch_panic` |
 | `src/support/format.rs` | Text for the user: sizes, counts, times, templates |
 | `src/support/lang.rs` | The languages: the `.po` files, `tr`/`tf!`, the plural rules |
+| `src/support/notice.rs` | The message shown over the image (`Notice`), and the failures it tells (`Failure`) |
 | `src/support/source_rules.rs` | Tests of the source itself, the rules of this file kept by tests |
 | `po/` | The translations, one `.po` file per language, and `glimt.pot`, the template for a new one |
 | `themes/` | The built-in themes |
@@ -245,7 +246,7 @@ Each of these is how a part of the code is added to, or what a change there must
   away with `self.notice.clear()`, never assigned. That way each notice gets a new number, by
   which a screen reader knows that the same text was given again
   (`source_rules::notices_are_given_through_their_setter`). Something that went wrong or was
-  refused is a `view::Failure`, given with `self.notice.give_error(failure)`, or from a thread
+  refused is a `notice::Failure`, given with `self.notice.give_error(failure)`, or from a thread
   with `NoticeSender::send_error`, and is drawn with a red stripe and a warning sign. A function
   that words a failure returns a `Failure` (`Failure::from(text)`, or `Failure::because(heading,
   cause)`, whose cause is drawn smaller under it), never a `String`: only the setters of errors

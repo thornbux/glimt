@@ -4,8 +4,8 @@
 use crate::files::external::{is_heif, is_video};
 use crate::files::file_io::Identity;
 use crate::images::save::DiskIdentity;
+use crate::support::notice::Failure;
 use crate::support::threads::lock_even_if_poisoned;
-use crate::viewer::view::Failure;
 use crate::{images::raw, metadata::exif};
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};

@@ -12,6 +12,7 @@ use crate::support::format::{
     middle_cut, shown_time, size_text, thousands,
 };
 use crate::support::lang::tr;
+use crate::support::notice::Failure;
 use crate::support::threads::lock_even_if_poisoned;
 use crate::support::threads::{self, Busy, Unwaited};
 use crate::support::threads::{KeptAnswerSender, Receiving, Took, Working, kept_answer_channel};
@@ -23,7 +24,7 @@ use crate::ui::menus::{
 };
 use crate::ui::workers::spawn_thumbnailers;
 use crate::viewer::image_buttons::{SIZE, zoom_row};
-use crate::viewer::view::{Failure, broken_mark, pane_map, pane_map_size};
+use crate::viewer::view::{broken_mark, pane_map, pane_map_size};
 use crate::{files::config, model::collections, tf, ui::theme};
 use eframe::egui;
 use std::collections::HashMap;
