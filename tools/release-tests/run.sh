@@ -68,7 +68,9 @@ sum() { { sha256sum "$1" 2>/dev/null || shasum -a 256 "$1"; } | cut -d' ' -f1; }
 grep -v '^#' "$work/samples.txt" | while read -r name sha url; do
     f=$samples/$name
     [ -f "$f" ] && [ "$(sum "$f")" = "$sha" ] && continue
-    if curl -fsSL -o "$f.part" "$url" && [ "$(sum "$f.part")" = "$sha" ]; then
+    # A server that does not answer must not hold the whole run, as raw.pixls.us did for two hours.
+    if curl -fsSL --connect-timeout 20 --max-time 300 -o "$f.part" "$url" \
+        && [ "$(sum "$f.part")" = "$sha" ]; then
         mv "$f.part" "$f"
     else
         rm -f "$f.part" "$f"

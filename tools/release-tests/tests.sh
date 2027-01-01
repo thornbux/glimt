@@ -27,7 +27,7 @@ if [ "$(id -u)" = 0 ]; then
         libxkbcommon-x11-0 libxcursor1 libxrandr2 libxi6 libx11-xcb1 sqlite3 libjpeg-turbo-progs shared-mime-info python3-nibabel python3-h5py python3-openslide python3-mrcfile python3-astropy python3-pydicom python3-gdcm libgdcm-tools default-jre-headless unzip dosfstools rclone fuse3 sshfs gvfs gvfs-fuse gvfs-backends openssh-server dbus python3-fusepy >/dev/null || { echo "FAIL installing the tools"; exit 1; }
     # Bio-Formats for its format is no Debian package: its release, checked against the hash
     # it had when added.
-    curl -sfL -o /tmp/bftools.zip \
+    curl -sfL --connect-timeout 20 --max-time 600 -o /tmp/bftools.zip \
         https://github.com/ome/bioformats/releases/download/v8.5.0/bftools.zip
     echo "07a3bb1d3de84da3a709655a1008cb2d9b19becc5bad4ae4112633aec9380478  /tmp/bftools.zip" \
         | sha256sum -c --quiet && (cd /opt && unzip -q /tmp/bftools.zip) \
