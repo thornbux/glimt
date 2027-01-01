@@ -19,8 +19,9 @@ use crate::ui::dialogs::entered;
 use crate::ui::menus::{DrawShown, ShownHint, ShownTip};
 use crate::{files::config, metadata::exif, metadata::xmp, tf};
 use eframe::egui;
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
@@ -32,6 +33,11 @@ const KEPT_WHILE_READING: Duration = Duration::from_millis(500);
 
 /// The label of the panel's row, which the template field %file_size% fills from too.
 pub(crate) const FILE_SIZE: &str = "File size";
+
+/// How a `SentWrite` went.
+const WRITE_PENDING: u8 = 0;
+const WRITE_SAVED: u8 = 1;
+const WRITE_FAILED: u8 = 2;
 
 struct ExifRead {
     path: PathBuf,
@@ -56,8 +62,83 @@ enum Drawn {
     Not,
 }
 
+/// The fields of the panel that one save sets, with `None` for one it leaves as the file has it.
+#[derive(Clone, Default, Debug, PartialEq)]
+struct FieldChanges {
+    keywords: Option<KeywordChange>,
+    comment: Option<String>,
+    alt_text: Option<String>,
+    extended_description: Option<String>,
+}
+
+impl FieldChanges {
+    fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// What is left of this change when `later` was made after it. What the user did last counts,
+    /// for each keyword and each other field.
+    fn without(mut self, later: &FieldChanges) -> Self {
+        if let (Some(mine), Some(later)) = (&mut self.keywords, &later.keywords) {
+            let is_untouched = |k: &String| !later.added.contains(k) && !later.removed.contains(k);
+            mine.added.retain(is_untouched);
+            mine.removed.retain(is_untouched);
+        }
+        self.keywords = self.keywords.filter(|k| *k != KeywordChange::default());
+        self.comment = self.comment.filter(|_| later.comment.is_none());
+        self.alt_text = self.alt_text.filter(|_| later.alt_text.is_none());
+        self.extended_description =
+            (self.extended_description).filter(|_| later.extended_description.is_none());
+        self
+    }
+
+    /// Both as one change, `later` made after this one.
+    fn then(self, later: FieldChanges) -> Self {
+        let mine = self.without(&later);
+        FieldChanges {
+            keywords: match (mine.keywords, later.keywords) {
+                (Some(mut first), Some(then)) => {
+                    first.added.extend(then.added);
+                    first.removed.extend(then.removed);
+                    Some(first)
+                }
+                (first, then) => then.or(first),
+            },
+            comment: later.comment.or(mine.comment),
+            alt_text: later.alt_text.or(mine.alt_text),
+            extended_description: later.extended_description.or(mine.extended_description),
+        }
+    }
+}
+
+/// Held by a write of the shown file. A write that is dropped without having saved the file counts
+/// as failed, whatever ended it: an error, a panic, a refusal, or a wait that was given up.
+struct WriteOutcome(Arc<AtomicU8>);
+
+impl WriteOutcome {
+    fn saved(&self) {
+        self.0.store(WRITE_SAVED, Ordering::Release);
+    }
+}
+
+impl Drop for WriteOutcome {
+    fn drop(&mut self) {
+        let (from, to) = (WRITE_PENDING, WRITE_FAILED);
+        let _ = (self.0).compare_exchange(from, to, Ordering::AcqRel, Ordering::Acquire);
+    }
+}
+
+/// A write of the shown file that the fields already count as saved.
+struct SentWrite {
+    changes: FieldChanges,
+    /// The box ticked in the keyword tree, and whether it was ticked on. When its write fails the
+    /// box goes back, as the tree's path is not in `changes`.
+    ticked: Option<(String, bool)>,
+    outcome: Arc<AtomicU8>,
+}
+
 /// Keywords, comment, alt text and extended description of the shown image as being edited, and as
-/// last read or saved, to tell whether they changed.
+/// last read or sent to be saved, to tell whether they changed.
 pub(crate) struct MetadataEdit {
     /// The file it was read from, known by the identity the look before the read found, as the
     /// list's row of that path judges it (`ListedFile::read_for_an_edit`), also when the listing
@@ -74,9 +155,123 @@ pub(crate) struct MetadataEdit {
     alt_text: String,
     extended_description: String,
     pub(crate) saved_alt_text: xmp::AltText,
+    /// In the order they were sent.
+    sent: VecDeque<SentWrite>,
+    /// What the fields show as saved but a write failed to save. It goes with the next change, or
+    /// when a field is left again. It is never sent for itself by the saves that each frame and a
+    /// close ask for, as those would fail without end.
+    unsaved: FieldChanges,
+    /// The next save sends `unsaved` also when no field changed.
+    tries_again: bool,
 }
 
 impl MetadataEdit {
+    fn new(
+        file: ListedFile,
+        meta: xmp::KeywordsAndComment,
+        paths: Vec<String>,
+        alt_text: xmp::AltText,
+    ) -> Self {
+        MetadataEdit {
+            file,
+            keywords: meta.keywords_text(),
+            comment: meta.comment.clone(),
+            saved: meta,
+            paths,
+            alt_text: alt_text.text.clone(),
+            extended_description: alt_text.extended_description.clone(),
+            saved_alt_text: alt_text,
+            sent: VecDeque::new(),
+            unsaved: FieldChanges::default(),
+            tries_again: false,
+        }
+    }
+
+    fn send(&mut self, changes: FieldChanges, ticked: Option<(String, bool)>) -> WriteOutcome {
+        let outcome = Arc::new(AtomicU8::new(WRITE_PENDING));
+        self.sent.push_back(SentWrite {
+            changes,
+            ticked,
+            outcome: outcome.clone(),
+        });
+        WriteOutcome(outcome)
+    }
+
+    /// Takes the writes that are over. Of one that failed, what no later write changes again is
+    /// kept in `unsaved`.
+    fn settle_sent_writes(&mut self) {
+        while let Some(first) = self.sent.front() {
+            let outcome = first.outcome.load(Ordering::Acquire);
+            if outcome == WRITE_PENDING {
+                return;
+            }
+            let Some(write) = self.sent.pop_front().filter(|_| outcome == WRITE_FAILED) else {
+                continue;
+            };
+            let left =
+                (self.sent.iter()).fold(write.changes, |left, later| left.without(&later.changes));
+            if left.is_empty() {
+                continue;
+            }
+            match write.ticked {
+                Some((tag, on)) => self.show_tick(&tag, !on),
+                None => self.unsaved = std::mem::take(&mut self.unsaved).then(left),
+            }
+        }
+    }
+
+    /// Text being typed in the field stays.
+    fn show_tick(&mut self, tag: &str, on: bool) {
+        let is_typing = self.keywords != self.saved.keywords_text();
+        xmp::set_tag(&mut self.saved.keywords, &mut self.paths, tag, on);
+        if !is_typing {
+            self.keywords = self.saved.keywords_text();
+        }
+    }
+
+    /// The fields edited since they were read or sent, which count as saved from now on. A field
+    /// that was not edited is left out, so that it stays as the file has it, also when another
+    /// window or program wrote it since.
+    fn take_changes(&mut self) -> FieldChanges {
+        let edited = |typed: &mut String, saved: &mut String| {
+            let trimmed = typed.trim().to_owned();
+            if *typed == *saved || trimmed == *saved {
+                return None;
+            }
+            (*typed, *saved) = (trimmed.clone(), trimmed.clone());
+            Some(trimmed)
+        };
+        let alt_text = edited(&mut self.alt_text, &mut self.saved_alt_text.text);
+        let extended_description = edited(
+            &mut self.extended_description,
+            &mut self.saved_alt_text.extended_description,
+        );
+        // Fields as they were shown are no change, also when splitting them again at commas would
+        // read them differently ("Smith, John" as one keyword, a comment's last newline).
+        //
+        // Only the keywords added and taken out are sent, and applied to the file as it is then, so
+        // keywords that another window set since the panel read it stay. The change is made from
+        // the saved keywords, so one that holds a comma ("Smith, John") stays whole, and is taken
+        // out whole.
+        let keywords = (self.keywords != self.saved.keywords_text())
+            .then(|| KeywordChange::made_by_field(&self.saved.keywords, &self.keywords));
+        if let Some(change) = &keywords {
+            change.apply(&mut self.saved.keywords);
+            self.keywords = self.saved.keywords_text();
+        }
+        let comment = (self.comment != self.saved.comment).then(|| self.comment.trim().to_owned());
+        if let Some(c) = &comment {
+            self.saved.comment = c.clone();
+            self.comment = c.clone();
+        }
+        FieldChanges {
+            keywords: keywords.filter(|k| *k != KeywordChange::default()),
+            comment,
+            alt_text,
+            extended_description,
+        }
+    }
+
     /// The saved keywords with the field's change applied. A saved keyword that holds a comma
     /// ("Smith, John") stays one keyword while the field still holds it.
     fn keywords_meant(&self) -> Vec<String> {
@@ -278,6 +473,9 @@ impl crate::App {
     /// Asks once per image.
     pub(crate) fn request_and_take_exif(&mut self, ctx: &egui::Context) {
         self.info_panel.drawn_at = Instant::now();
+        if let Some(edit) = &mut self.info_panel.metadata_edit {
+            edit.settle_sent_writes();
+        }
         self.reread_when_written();
         let path = self.path(self.list.shown());
         // On a disk without identities (a FAT card, say) a file system may make up another one once
@@ -365,16 +563,8 @@ impl crate::App {
                 m.file.path() != path || is_another_file(m.file.identity(), file.identity())
             }) {
                 self.save_metadata_edit(ctx);
-                self.info_panel.metadata_edit = Some(MetadataEdit {
-                    file,
-                    keywords: meta.keywords_text(),
-                    comment: meta.comment.clone(),
-                    saved: meta,
-                    paths,
-                    alt_text: alt_text.text.clone(),
-                    extended_description: alt_text.extended_description.clone(),
-                    saved_alt_text: alt_text,
-                });
+                self.info_panel.metadata_edit =
+                    Some(MetadataEdit::new(file, meta, paths, alt_text));
             }
             self.info_panel.exif = Some((path, rows));
             self.info_panel.exif_all = all;
@@ -510,7 +700,7 @@ impl crate::App {
             .iter()
             .any(egui::Response::lost_focus)
         {
-            self.save_metadata_edit(ui.ctx());
+            self.save_metadata_edit_and_what_failed(ui.ctx());
         }
     }
 
@@ -656,12 +846,24 @@ impl crate::App {
         tag: String,
         on: bool,
     ) {
-        self.save_metadata_edit(ctx);
+        self.save_metadata_edit_and_what_failed(ctx);
+        let shown = self.path(self.list.shown());
+        let mut outcome = None;
         if targets.contains(&self.list.shown())
             && let Some(edit) = &mut self.info_panel.metadata_edit
+            && edit.file.path() == shown
         {
-            xmp::set_tag(&mut edit.saved.keywords, &mut edit.paths, &tag, on);
-            edit.keywords = edit.saved.keywords_text();
+            edit.show_tick(&tag, on);
+            let keyword = vec![xmp::keyword_of_path(&tag).to_owned()];
+            let (added, removed) = match on {
+                true => (keyword, Vec::new()),
+                false => (Vec::new(), keyword),
+            };
+            let changes = FieldChanges {
+                keywords: Some(KeywordChange { added, removed }),
+                ..FieldChanges::default()
+            };
+            outcome = Some((shown, edit.send(changes, Some((tag.clone(), on)))));
         }
         let files: Vec<_> = targets.iter().map(|&i| (self.listed_file(i), ())).collect();
         let activity = match on {
@@ -674,7 +876,11 @@ impl crate::App {
             ctx,
             activity,
             files,
-            move |path, _| xmp::tag_file(path, &written, on),
+            move |path, _| {
+                xmp::tag_file(path, &written, on)?;
+                tell_saved(&outcome, path);
+                Ok(())
+            },
             move |failed, job| match () {
                 _ if failed > 0 => Some(tf!(
                     "The keyword could not be saved for {count}",
@@ -704,7 +910,7 @@ impl crate::App {
     /// panel is read again once it is over: read at once, it could show the file as it was before
     /// the edit, and a later edit would then save the edit away again.
     pub(crate) fn read_info_again(&mut self, ctx: &egui::Context) {
-        self.save_metadata_edit(ctx);
+        self.save_metadata_edit_and_what_failed(ctx);
         let path = self.path(self.list.shown());
         let writes = self.file_operations.jobs_writing_sidecar_of(&path);
         self.info_panel.reread_after_write = Some((path, writes));
@@ -727,79 +933,74 @@ impl crate::App {
         }
     }
 
+    /// After something the user did, so what an earlier write failed to save is tried again also
+    /// when no field changed since.
+    fn save_metadata_edit_and_what_failed(&mut self, ctx: &egui::Context) {
+        if let Some(edit) = &mut self.info_panel.metadata_edit {
+            edit.tries_again = true;
+        }
+        self.save_metadata_edit(ctx);
+    }
+
     /// If it changed: in the thread that writes this window's sidecars, which closing waits for, as
-    /// a sidecar on a slow share would hold the window. The fields show what was saved at once; a
-    /// failure is told.
+    /// a sidecar on a slow share would hold the window. The fields show what was sent at once. A
+    /// failure is told, and what failed is sent again with the next change. They are sidecar jobs,
+    /// so that a Move, Rename or Delete of the file waits until they are done.
     pub(crate) fn save_metadata_edit(&mut self, ctx: &egui::Context) {
         let Some(edit) = &mut self.info_panel.metadata_edit else {
             return;
         };
-        // Browsing writes nothing. Only the field that was edited is sent, so that the other stays
-        // as the file has it, also when another window or program wrote it since.
-        let edited = |typed: &mut String, saved: &mut String| {
-            let trimmed = typed.trim().to_owned();
-            if *typed == *saved || trimmed == *saved {
-                return None;
-            }
-            (*typed, *saved) = (trimmed.clone(), trimmed.clone());
-            Some(trimmed)
+        edit.settle_sent_writes();
+        let changes = edit.take_changes();
+        if !std::mem::take(&mut edit.tries_again) && changes.is_empty() {
+            return;
+        }
+        let changes = std::mem::take(&mut edit.unsaved).then(changes);
+        let file = edit.file.clone();
+        let alt_text = FieldChanges {
+            keywords: None,
+            comment: None,
+            ..changes.clone()
         };
-        let alt_text = xmp::AltTextChange {
-            text: edited(&mut edit.alt_text, &mut edit.saved_alt_text.text),
-            extended_description: edited(
-                &mut edit.extended_description,
-                &mut edit.saved_alt_text.extended_description,
-            ),
+        let keywords = FieldChanges {
+            keywords: changes.keywords,
+            comment: changes.comment,
+            ..FieldChanges::default()
         };
-        if alt_text.text.is_some() || alt_text.extended_description.is_some() {
-            let file = edit.file.clone();
-            // A sidecar job like the keywords': Move, Rename and Delete wait for it.
+        let alt_text =
+            (!alt_text.is_empty()).then(|| (edit.send(alt_text.clone(), None), alt_text));
+        let keywords =
+            (!keywords.is_empty()).then(|| (edit.send(keywords.clone(), None), keywords));
+        if let Some((outcome, changes)) = alt_text {
+            let change = xmp::AltTextChange {
+                text: changes.alt_text,
+                extended_description: changes.extended_description,
+            };
             self.write_sidecars(
                 ctx,
                 tr("Saving the alt text"),
-                vec![(file, ())],
+                vec![(file.clone(), ())],
                 move |p, _| {
-                    xmp::write_alt_text(p, &alt_text)
+                    xmp::write_alt_text(p, &change)
+                        .map(|_| outcome.saved())
                         .map_err(|e| tf!("Could not save the alt text: {e}", e))
                 },
                 |_, _| None,
             );
         }
-        let Some(edit) = &mut self.info_panel.metadata_edit else {
-            return;
-        };
-        // Fields as they were shown are no change, also when splitting them again at commas would
-        // read them differently ("Smith, John" as one keyword, a comment's last newline).
-        if edit.keywords == edit.saved.keywords_text() && edit.comment == edit.saved.comment {
-            return;
+        if let Some((outcome, changes)) = keywords {
+            self.write_sidecars(
+                ctx,
+                tr("Saving keywords"),
+                vec![(file, ())],
+                move |p, _| {
+                    xmp::write_changed(p, changes.keywords.clone(), changes.comment.clone())
+                        .map(|_| outcome.saved())
+                        .map_err(|e| tf!("Could not save the keywords: {e}", e))
+                },
+                |_, _| None,
+            );
         }
-        // Only the keywords added and taken out are sent, and applied to the file as it is then, so
-        // keywords that another window set since the panel read it stay. The change is made from
-        // the saved keywords, so one that holds a comma ("Smith, John") stays whole, and is taken
-        // out whole.
-        let keywords = (edit.keywords != edit.saved.keywords_text())
-            .then(|| KeywordChange::made_by_field(&edit.saved.keywords, &edit.keywords));
-        let comment = (edit.comment != edit.saved.comment).then(|| edit.comment.trim().to_owned());
-        if let Some(change) = &keywords {
-            change.apply(&mut edit.saved.keywords);
-        }
-        if let Some(c) = &comment {
-            edit.saved.comment = c.clone();
-        }
-        edit.keywords = edit.saved.keywords_text();
-        edit.comment = edit.saved.comment.clone();
-        let file = edit.file.clone();
-        // A sidecar job, so that a Move, Rename or Delete of the file waits until it has landed.
-        self.write_sidecars(
-            ctx,
-            tr("Saving keywords"),
-            vec![(file, ())],
-            move |p, _| match xmp::write_changed(p, keywords.clone(), comment.clone()) {
-                Ok(_) => Ok(()),
-                Err(e) => Err(tf!("Could not save the keywords: {e}", e)),
-            },
-            |_, _| None,
-        );
     }
 
     /// Saves the panel's edit under the new name of its file, when a move or rename in `moved` took
@@ -817,7 +1018,7 @@ impl crate::App {
             return;
         };
         edit.file = edit.file.moved_to(to);
-        self.save_metadata_edit(ctx);
+        self.save_metadata_edit_and_what_failed(ctx);
         self.info_panel.metadata_edit = None;
         self.info_panel.exif = None;
         self.info_panel.exif_asked = None;
@@ -849,12 +1050,23 @@ impl crate::App {
         // The shown image's own edit is saved first, and the panel shows the added keywords at
         // once. Read back from the file instead, it could come before the writer, and a later edit
         // would save them away again.
-        self.save_metadata_edit(ctx);
+        self.save_metadata_edit_and_what_failed(ctx);
+        let shown = self.path(self.list.shown());
+        let mut outcome = None;
         if targets.contains(&self.list.shown())
             && let Some(edit) = &mut self.info_panel.metadata_edit
+            && edit.file.path() == shown
         {
             xmp::add_to(&mut edit.saved.keywords, &keywords);
             edit.keywords = edit.saved.keywords_text();
+            let changes = FieldChanges {
+                keywords: Some(KeywordChange {
+                    added: keywords.clone(),
+                    removed: Vec::new(),
+                }),
+                ..FieldChanges::default()
+            };
+            outcome = Some((shown, edit.send(changes, None)));
         }
         let files: Vec<_> = targets.iter().map(|&i| (self.listed_file(i), ())).collect();
         let n = files.len();
@@ -863,7 +1075,11 @@ impl crate::App {
             ctx,
             tr("Adding keywords"),
             files,
-            move |path, _| xmp::add_keywords(path, &keywords),
+            move |path, _| {
+                xmp::add_keywords(path, &keywords)?;
+                tell_saved(&outcome, path);
+                Ok(())
+            },
             move |failed, job| match () {
                 _ if failed > 0 => Some(tf!(
                     "Keywords could not be saved for {count}",
@@ -1004,6 +1220,15 @@ fn spawn_exif_reader(
         },
     );
     (exif_requests, exif_answers)
+}
+
+/// Of a write of several files, once it has saved `path`, when that is the shown file.
+fn tell_saved(shown: &Option<(PathBuf, WriteOutcome)>, path: &Path) {
+    if let Some((file, outcome)) = shown
+        && file == path
+    {
+        outcome.saved();
+    }
 }
 
 /// How what was read of `read` is drawn at `now` for `shown`, when the panel turned to another file
@@ -1487,6 +1712,94 @@ mod tests {
         assert!(shows_a(&app), "the panel never read the image again");
         let edit = app.info_panel.metadata_edit.as_ref().unwrap();
         assert_eq!(edit.saved_alt_text.text, "Red");
+    }
+
+    /// Risk: text whose save failed counts as saved, so it is never written, though the panel shows
+    /// it. Or it is tried again in each frame.
+    #[test]
+    fn text_that_could_not_be_saved_is_saved_when_a_field_is_left_again() {
+        use crate::metadata::xmp;
+        let dir = temp_dir();
+        save_images(&dir, 4, &["a.png"]);
+        let file = dir.join("a.png");
+        let (mut app, ctx) = app_on(&dir);
+        read_panel(&mut app, &ctx);
+        let written = |a: &crate::App| !a.file_operations.is_writing_sidecars();
+        // No sidecar that Glimt can read, so its writes refuse it.
+        fs::write(xmp::sidecar(&file), b"\xff\xfe not UTF-8").unwrap();
+        let edit = app.info_panel.metadata_edit.as_mut().unwrap();
+        (edit.keywords, edit.alt_text) = ("beach".into(), "A beach".into());
+        app.save_metadata_edit(&ctx);
+        // Typed while that save is on its way.
+        app.info_panel.metadata_edit.as_mut().unwrap().comment = "Warm".into();
+        wait_until(&mut app, &ctx, written);
+        fs::remove_file(xmp::sidecar(&file)).unwrap();
+        // As a close asks: the comment was never tried, and takes what failed with it.
+        app.save_metadata_edit(&ctx);
+        wait_until(&mut app, &ctx, written);
+        let read = xmp::read(&file);
+        assert_eq!(
+            (read.keywords, &*read.comment),
+            (vec!["beach".into()], "Warm")
+        );
+        let sidecar = fs::read_to_string(xmp::sidecar(&file)).unwrap();
+        assert!(sidecar.contains(">A beach<"));
+
+        fs::write(xmp::sidecar(&file), b"\xff\xfe not UTF-8").unwrap();
+        app.info_panel.metadata_edit.as_mut().unwrap().comment = "Cold".into();
+        app.save_metadata_edit(&ctx);
+        wait_until(&mut app, &ctx, written);
+        app.save_metadata_edit(&ctx);
+        assert!(written(&app), "a failed save is tried again by itself");
+        fs::remove_file(xmp::sidecar(&file)).unwrap();
+        app.save_metadata_edit_and_what_failed(&ctx);
+        wait_until(&mut app, &ctx, written);
+        assert_eq!(xmp::read(&file).comment, "Cold");
+    }
+
+    /// Risk: a keyword that the user corrected is written, or taken off, when the save of the
+    /// correction was on its way as the first one failed.
+    #[test]
+    fn a_failed_save_gives_way_to_what_was_changed_after_it() {
+        let dir = temp_dir();
+        save_images(&dir, 4, &["a.png"]);
+        let (mut app, ctx) = app_on(&dir);
+        read_panel(&mut app, &ctx);
+        let edit = app.info_panel.metadata_edit.as_mut().unwrap();
+        let save = |edit: &mut super::MetadataEdit, field: &str| {
+            edit.keywords = field.into();
+            let changes = edit.take_changes();
+            edit.send(changes, None)
+        };
+        let typo = save(edit, "Oslo, beech");
+        let corrected = save(edit, "Oslo, beach");
+        drop(typo);
+        corrected.saved();
+        edit.settle_sent_writes();
+        assert_eq!(edit.keywords, "Oslo, beach");
+        let unsaved = edit.unsaved.keywords.take().unwrap();
+        assert_eq!(
+            (unsaved.added, unsaved.removed),
+            (vec!["Oslo".into()], vec![])
+        );
+
+        let taken_out = save(edit, "beach");
+        let put_back = save(edit, "beach, Oslo");
+        drop(taken_out);
+        put_back.saved();
+        edit.settle_sent_writes();
+        assert!(edit.unsaved.is_empty() && edit.keywords == "beach, Oslo");
+
+        // A box ticked in the tree goes back, and text being typed stays.
+        edit.show_tick("Places|Bergen", true);
+        let keywords = super::KeywordChange::between(&[], &["Bergen".into()]);
+        let changes = super::FieldChanges {
+            keywords: Some(keywords),
+            ..super::FieldChanges::default()
+        };
+        drop(edit.send(changes, Some(("Places|Bergen".into(), true))));
+        edit.settle_sent_writes();
+        assert!(edit.paths.is_empty() && edit.keywords == "beach, Oslo");
     }
 
     /// As another window or a Lightroom import writes them.

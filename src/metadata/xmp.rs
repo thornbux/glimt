@@ -544,7 +544,7 @@ fn unique(keywords: impl IntoIterator<Item = String>) -> Vec<String> {
 }
 
 /// The path's last level.
-fn keyword_of_path(tag: &str) -> &str {
+pub(crate) fn keyword_of_path(tag: &str) -> &str {
     tag.rsplit('|').next().unwrap_or(tag)
 }
 
