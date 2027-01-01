@@ -2194,7 +2194,7 @@ mod tests {
 
     /// In `$XDG_RUNTIME_DIR`, as the code names it.
     fn runtime_folder() -> PathBuf {
-        remote::glimt_folder_in("$XDG_RUNTIME_DIR".as_ref())
+        crate::files::base::runtime_folder::glimt_folder_in("$XDG_RUNTIME_DIR".as_ref())
     }
 
     /// A "lock_kind" line for each way Glimt takes a lock. Two versions that took locks of

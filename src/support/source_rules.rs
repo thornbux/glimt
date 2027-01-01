@@ -2065,13 +2065,16 @@ fn temporary_paths_by_hand(text: &str) -> Vec<usize> {
         .collect()
 }
 
-/// $XDG_RUNTIME_DIR is read in `remote::runtime_dir`, which gives the tests a runtime folder of
-/// their own, and `listen` reads it only to say why there is none. Risk: the tests make their
-/// sockets in the user's own runtime folder, beside those of a Glimt that runs there. The name is
-/// found as a literal anywhere in the code, so also through a constant.
+/// $XDG_RUNTIME_DIR is read in `runtime_folder::runtime_dir`, which gives the tests a runtime
+/// folder of their own, and `listen` reads it only to say why there is none. Risk: the tests make
+/// their sockets in the user's own runtime folder, beside those of a Glimt that runs there. The
+/// name is found as a literal anywhere in the code, so also through a constant.
 #[test]
 fn the_runtime_folder_is_found_in_one_place() {
-    const HOMES: &[&str] = &["runtime_dir", "listen"];
+    const HOMES: &[(&str, &str)] = &[
+        ("files/base/runtime_folder.rs", "runtime_dir"),
+        ("features/remote.rs", "listen"),
+    ];
     // Made of two, so that this rule's own literal is not found.
     let name = ["XDG_RUNTIME", "_DIR"].concat();
     let mut wrong = Vec::new();
@@ -2085,8 +2088,7 @@ fn the_runtime_folder_is_found_in_one_place() {
                 continue;
             }
             let function = (lines[..=line].iter().rev()).find_map(|l| function_name(l));
-            let at_home =
-                file == "features/remote.rs" && function.is_some_and(|f| HOMES.contains(&f));
+            let at_home = function.is_some_and(|f| HOMES.contains(&(file.as_str(), f)));
             if !at_home {
                 wrong.push(format!("{file}:{}", line + 1));
             }
@@ -2094,7 +2096,7 @@ fn the_runtime_folder_is_found_in_one_place() {
     }
     assert_none(
         &wrong,
-        "$XDG_RUNTIME_DIR read outside remote::runtime_dir, where the tests do not have a \
+        "$XDG_RUNTIME_DIR read outside runtime_folder::runtime_dir, where the tests do not have a \
          runtime folder of their own",
     );
 }

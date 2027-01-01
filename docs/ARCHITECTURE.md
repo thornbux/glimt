@@ -91,6 +91,7 @@ holds only its `mod` lines, and a new module goes into the folder of what it doe
 | `src/files/base/mounts.rs` | The looks at a folder's mount, which a test answers itself (`test_mount`) |
 | `src/files/base/paths.rs` | A folder's real path (`real_dir`), and a path as a URI (`uri_path`) |
 | `src/files/base/read.rs` | Opening a file to read it (`open_regular`), and reading with a bound (`copy_limited`, `read_line_limited`) |
+| `src/files/base/runtime_folder.rs` | Glimt's folder for its sockets and the sidecar locks (`runtime_dir`) |
 | `src/files/base/step.rs` | How a step on a name failed (`StepFailed`) |
 | `src/files/transfer_plan.rs` | What a Move, a Copy and the Undo of a Move decide for each photo and its sidecars, as pure functions without I/O: how each sidecar follows (`sidecar_step`), what is done after a sidecar could not follow (`after_failure`), which RAW files of a name stem leave (`Leaving`), and how a job counts and tells what became of a photo (`PhotoOutcome`) |
 | `src/files/transfer_steps.rs` | The carrying-out of a Move, a Copy and the Undo of a Move: `put_files` and `move_back`, the one loop over their photos (`put_photos`), and a photo's sidecars following it or its way back (`follow_or_go_back`), each step through file_io as transfer_plan.rs decides |

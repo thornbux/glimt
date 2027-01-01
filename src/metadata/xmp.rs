@@ -1320,7 +1320,7 @@ fn lock_dir() -> Option<PathBuf> {
     #[cfg(test)]
     return None;
     #[cfg(not(test))]
-    return locks_in(crate::features::remote::sidecar_locks_runtime_dir());
+    return locks_in(crate::files::base::runtime_folder::sidecar_locks_runtime_dir());
 }
 
 /// In Glimt's runtime folder `runtime`. Without one ($XDG_RUNTIME_DIR unset, relative or another

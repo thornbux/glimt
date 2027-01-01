@@ -44,7 +44,7 @@ standard error, which are for people to read.
 - the keys of a theme file (`theme_key`, from `Theme::file_from`, each read by
   `Theme::parse`);
 - the files and folders Glimt owns (`file` lines, from `config_path` and the other functions
-  that name them, `LOCK_FILE`, `remote::glimt_folder_in`,
+  that name them, `LOCK_FILE`, `runtime_folder::glimt_folder_in`,
   `remote::socket_name` and `FOCUSED_FILE`);
 - the names of the lock files, frozen like the files (`file` lines, from `file_io::lock_beside`,
   `remote::socket_lock` and `xmp::LOCK_FOLDER`), and which of the sidecars' lock files a
