@@ -128,7 +128,7 @@ if [ "$(id -u)" = 0 ]; then
     # did happen. A look at a path that is a line of /tmp/lossy-looked is logged (LOOK and the
     # path), and one at a path that is a line of /tmp/lossy-tick answers a new modification time
     # each time and is logged (TICK and the path). A second one over /opt/lossy, at /mnt/share, is
-    # mounted with the subtype sshfs, which Glimt takes for a share (file_io::is_network), and
+    # mounted with the subtype sshfs, which Glimt takes for a share (mount_table::is_network), and
     # logs to /tmp/sharefs.log. A third one over /opt/lossy, at /mnt/gvfs, is mounted with the
     # subtype gvfsd-fuse, as GNOME Files mounts an smb:// share, and serves its calls one at a
     # time with 40 ms before each, as gvfsd-smb over Wi-Fi does, so every look Glimt makes there
@@ -7403,7 +7403,7 @@ fi
 
 section "a slideshow of a tree on a slow share: the subfolders' images while the tree is read"
 # #256. $share is a second lossyfs over /opt/lossy, mounted with the subtype sshfs, so that
-# Glimt takes it for a share (file_io::is_network takes fuse.sshfs for one) and its walk of a
+# Glimt takes it for a share (mount_table::is_network takes fuse.sshfs for one) and its walk of a
 # tree waits for the images that the window waits for. It reads each folder of /slow-tree-* in
 # half a second and each read of a file there in 0.3 s, as a share far away does, so the tree of
 # a folder with three images of its own and 6 in each of 20 subfolders takes more than ten

@@ -61,7 +61,7 @@ holds only its `mod` lines, and a new module goes into the folder of what it doe
 | `src/features/remote.rs` | `--remote`, `--remote-all` and `--name`: the socket, `COMMANDS`, the sender and the listener |
 | `src/features/update_check.rs` | The update check: the website's `release.json` read with curl, daily or from Help, and the status bar's offer |
 | `src/images.rs` | **The images/ folder:** from a file to pixels and back |
-| `src/images/decode.rs` | A file to pixels at the size shown, the shared decode budget, and `read_limited`, the one way a file is read whole |
+| `src/images/decode.rs` | A file to pixels at the size shown, the shared decode budget, and `read_limited`, which reads a file whole and counts it in that budget |
 | `src/images/svg.rs` | SVG and SVGZ (feature `svg`), drawn in a child process with limits |
 | `src/images/added_formats.rs` | Added formats: programs in `glimt/formats` that turn other formats into images |
 | `src/images/colour.rs` | Colour management: ICC profiles, the screen profile, the rendering intent |
@@ -78,7 +78,7 @@ holds only its `mod` lines, and a new module goes into the folder of what it doe
 | `src/metadata/xmp.rs` | XMP sidecars: keywords, comment, alt text, stars; sidecars that follow their files |
 | `src/metadata/xmp_packet.rs` | An XMP packet (`Packet`), whose bytes only its walk reads: the top-level properties, and the edits that take one out or add one |
 | `src/files.rs` | **The files/ folder:** how files change on disk |
-| `src/files/config.rs` | `Config` (the `config!` macro), the window state, the XDG paths, and the paths of Glimt's own files that may be removed (`OwnPath`) |
+| `src/files/config.rs` | `Config` (the `config!` macro), the window state, their paths, and the paths of Glimt's own files that may be removed (`OwnPath`) |
 | `src/files/backup.rs` | File → Back Up and `--back-up` |
 | `src/files/file_ops.rs` | File operations as jobs of the background, and Undo |
 | `src/files/jobs.rs` | A job in the background (`Job`): its progress, its Stop and the files it holds back |
@@ -93,7 +93,7 @@ holds only its `mod` lines, and a new module goes into the folder of what it doe
 | `src/files/base/mount_table.rs` | The mount table: which mount holds a path (`file_system_type`, `mount_point_of`), and whether its type is a share (`is_remote`, `is_network`) |
 | `src/files/base/mounts.rs` | The looks at a folder's mount, which a test answers itself (`test_mount`) |
 | `src/files/base/paths.rs` | A folder's real path (`real_dir`), and a path as a URI (`uri_path`) |
-| `src/files/base/read.rs` | Opening a file to read it (`open_regular`), and reading with a bound (`copy_limited`, `read_line_limited`) |
+| `src/files/base/read.rs` | Opening a file to read it (`open_regular`), and reading with a bound (`copy_limited`, `read_line_limited`, and `read_system_file` for the system's small files) |
 | `src/files/base/runtime_folder.rs` | Glimt's folder for its sockets and the sidecar locks (`runtime_dir`) |
 | `src/files/base/step.rs` | How a step on a name failed (`StepFailed`) |
 | `src/files/base/xdg.rs` | The folders the XDG variables name (`xdg_dir`, `host_xdg_dir`), and whether Glimt runs in a Flatpak |

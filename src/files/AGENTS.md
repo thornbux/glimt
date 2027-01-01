@@ -14,7 +14,8 @@ says.
   `clippy.toml` (`disallowed-methods`) refuses the raw calls, so `cargo clippy` fails on a
   bypass:
   - read a file whole with `decode::read_limited` / `read_text` (a size cap, no pipe or device),
-    and open one with `read::open_regular` (no pipe or device);
+    a small file of the system's or a desktop file inside files/ with `read::read_system_file`
+    (the same cap, not counted in the decodes' budget), and open one with `read::open_regular` (no pipe or device);
   - read a line from a socket or a program with `read::read_line_limited`, and copy from a
     reader with `read::copy_limited`, each up to a bound, because a reader with no end would
     fill the memory (clippy refuses `read_line`, `read_until`, `lines`, `split`, `bytes` and

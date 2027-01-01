@@ -1972,8 +1972,9 @@ pub fn read_text(path: impl AsRef<Path>) -> std::io::Result<String> {
 
 /// The whole of `path`, up to `MAX_DECODE_BYTES` bytes. A larger file (a sparse one, or one
 /// unpacked from a small zip) is refused before it fills memory. So is what is not a file (a pipe
-/// would block for good, and /dev/zero would fill memory), also through a link. This is the one way
-/// Glimt reads a file whole, whoever wrote it, and clippy (clippy.toml) refuses every other read.
+/// would block for good, and /dev/zero would fill memory), also through a link. This is the way
+/// Glimt reads a file whole, but for a sidecar (`read::read_unlinked`) and the system's small files
+/// (`read::read_system_file`), and clippy (clippy.toml) refuses every other read.
 ///
 /// In a decode job the bytes are counted in the decodes' budget until the job ends, and an image's
 /// file is read only in one (`count_whole_read`). A file that grows past what was counted while it
