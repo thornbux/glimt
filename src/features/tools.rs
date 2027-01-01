@@ -214,7 +214,7 @@ fn parse(text: &str, dir: &Path) -> Option<Tool> {
 fn mime_types() -> &'static HashMap<String, String> {
     static TYPES: std::sync::OnceLock<HashMap<String, String>> = std::sync::OnceLock::new();
     TYPES.get_or_init(|| {
-        let home = crate::files::config::xdg_dir("XDG_DATA_HOME", ".local/share", "mime");
+        let home = crate::files::base::xdg::xdg_dir("XDG_DATA_HOME", ".local/share", "mime");
         let system = system_data_dirs().into_iter().map(|d| d.join("mime"));
         let all = home.into_iter().chain(system);
         let mut types = HashMap::new();
@@ -319,7 +319,7 @@ pub fn desktop_file_problems() -> Vec<crate::support::format::ShownText> {
 /// ordinary notice, and `glimt --check-config` too. Nothing is moved or removed, as they are the
 /// user's.
 pub fn old_desktop_files() -> Vec<crate::support::format::ShownText> {
-    let home = crate::files::config::xdg_dir("XDG_DATA_HOME", ".local/share", "glimt");
+    let home = crate::files::base::xdg::xdg_dir("XDG_DATA_HOME", ".local/share", "glimt");
     let mut found = desktop_files("formats");
     found.extend(desktop_files("tools"));
     old_desktop_files_in(home.as_deref(), &found)

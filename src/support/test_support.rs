@@ -2142,7 +2142,7 @@ fn beside(dir: &std::path::Path, what: &str) -> std::path::PathBuf {
 /// `.trashinfo` files, so that the runs of a test leave nothing there. A file's `.trashinfo` names
 /// the folder it came from, whose name is the case's own.
 fn take_out_of_the_tests_trash(dir: &std::path::Path) {
-    let trash = crate::files::config::host_xdg_dir("XDG_DATA_HOME", ".local/share", "Trash");
+    let trash = crate::files::base::xdg::host_xdg_dir("XDG_DATA_HOME", ".local/share", "Trash");
     let Some(trash) = trash else {
         return;
     };
@@ -2170,7 +2170,7 @@ fn take_out_of_the_tests_trash(dir: &std::path::Path) {
 /// their `.trashinfo` files name them, for those whose file is in the trash.
 fn in_the_tests_trash(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     use std::os::unix::ffi::OsStringExt;
-    let trash = crate::files::config::host_xdg_dir("XDG_DATA_HOME", ".local/share", "Trash");
+    let trash = crate::files::base::xdg::host_xdg_dir("XDG_DATA_HOME", ".local/share", "Trash");
     let Some(infos) = trash
         .as_ref()
         .and_then(|t| std::fs::read_dir(t.join("info")).ok())

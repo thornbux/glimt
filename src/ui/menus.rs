@@ -1,7 +1,7 @@
 //! The menu bar and toolbar, the menus that change settings, Tools and Open With, and the helpers
 //! every menu is drawn with.
 
-use crate::files::config::xdg_dir;
+use crate::files::base::xdg::xdg_dir;
 use crate::files::external::{apps_for, command, open_own_folder, open_url};
 use crate::files::file_ops::OperationReport;
 use crate::images::colour::{FILTERS, ProfileAsked, set_colour, set_intent};
@@ -1012,7 +1012,7 @@ impl crate::App {
                 return;
             };
             #[cfg(feature = "portals")]
-            if apps.is_empty() && crate::files::external::in_flatpak() {
+            if apps.is_empty() && crate::files::base::xdg::in_flatpak() {
                 // The Flatpak, without the host's applications: the desktop's own chooser.
                 if icon_button(ui, theme::icon::APP, tr("Choose Application…")).clicked()
                     && let Some(targets) = self.targets()
@@ -1088,7 +1088,7 @@ impl crate::App {
                     let _ = tx.send_error(told);
                     // In a Flatpak the default application is chosen through the desktop's portal,
                     // and its Cancel is a failure of gio, which ends them all.
-                    if words.is_empty() && external::in_flatpak() {
+                    if words.is_empty() && crate::files::base::xdg::in_flatpak() {
                         break;
                     }
                 }

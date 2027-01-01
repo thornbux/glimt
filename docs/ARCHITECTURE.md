@@ -94,6 +94,7 @@ holds only its `mod` lines, and a new module goes into the folder of what it doe
 | `src/files/base/read.rs` | Opening a file to read it (`open_regular`), and reading with a bound (`copy_limited`, `read_line_limited`) |
 | `src/files/base/runtime_folder.rs` | Glimt's folder for its sockets and the sidecar locks (`runtime_dir`) |
 | `src/files/base/step.rs` | How a step on a name failed (`StepFailed`) |
+| `src/files/base/xdg.rs` | The folders the XDG variables name (`xdg_dir`, `host_xdg_dir`), and whether Glimt runs in a Flatpak |
 | `src/files/transfer_plan.rs` | What a Move, a Copy and the Undo of a Move decide for each photo and its sidecars, as pure functions without I/O: how each sidecar follows (`sidecar_step`), what is done after a sidecar could not follow (`after_failure`), which RAW files of a name stem leave (`Leaving`), and how a job counts and tells what became of a photo (`PhotoOutcome`) |
 | `src/files/transfer_steps.rs` | The carrying-out of a Move, a Copy and the Undo of a Move: `put_files` and `move_back`, the one loop over their photos (`put_photos`), and a photo's sidecars following it or its way back (`follow_or_go_back`), each step through file_io as transfer_plan.rs decides |
 | `src/files/file_io.rs` | The one way each change on disk is made (also `sync_folder_of`), the writer threads (`write_later` for Glimt's own files, `write_later_in_user_folders` for collections), `save_failed` |

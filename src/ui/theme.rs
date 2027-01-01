@@ -386,7 +386,8 @@ pub fn font_definitions() -> egui::FontDefinitions {
 
 /// `$XDG_CONFIG_HOME/glimt/themes`, one `name.theme` file each.
 pub fn own_themes_dir() -> Option<std::path::PathBuf> {
-    crate::files::config::xdg_dir("XDG_CONFIG_HOME", ".config", "glimt").map(|d| d.join("themes"))
+    crate::files::base::xdg::xdg_dir("XDG_CONFIG_HOME", ".config", "glimt")
+        .map(|d| d.join("themes"))
 }
 
 /// Save as Theme refuses such a name, because its file would hide the built-in theme for good.

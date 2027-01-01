@@ -1,8 +1,9 @@
 //! Glimt's own files: the settings (the config! macro, with one line per setting and its default
-//! and range), the window state, the XDG paths they live in, and `--lock-settings`. How the files
+//! and range), the window state, their paths, and `--lock-settings`. How the files
 //! are written is in file_io.rs, and the backup of Glimt's folders is in backup.rs.
 
 use crate::features::print;
+use crate::files::base::xdg::xdg_dir;
 use crate::files::file_io::{edit_shared, save_failed, write_later};
 use crate::model::listing::Sort;
 use crate::support::format::escaped_name;
@@ -883,59 +884,6 @@ fn xdg_file(var: &str, home_fallback: &str, name: &str) -> Option<PathBuf> {
     Some(xdg_dir(var, home_fallback, "glimt")?.join(name))
 }
 
-/// The folder `app` under the XDG folder `var` (such as XDG_DATA_HOME), or under `home_fallback` in
-/// the home. In a Flatpak the XDG folders point into the sandbox, so the host's own come from
-/// HOST_XDG_*. The shared thumbnail cache and the trash are the host's.
-pub fn host_xdg_dir(var: &str, home_fallback: &str, app: &str) -> Option<PathBuf> {
-    let flatpak = crate::files::external::in_flatpak();
-    xdg_dir(&host_var(var, flatpak), home_fallback, app)
-}
-
-/// The variable that names the host's XDG folder: HOST_ before it in a Flatpak.
-fn host_var(var: &str, flatpak: bool) -> String {
-    match flatpak {
-        true => format!("HOST_{var}"),
-        false => var.to_owned(),
-    }
-}
-
-pub fn xdg_dir(var: &str, home_fallback: &str, app: &str) -> Option<PathBuf> {
-    // Tests have a home of their own, or an App made in a test would remove the user's recent list.
-    #[cfg(test)]
-    return {
-        let _ = var;
-        Some(test_home().join(home_fallback).join(app))
-    };
-    #[cfg(not(test))]
-    return xdg_base(
-        std::env::var_os(var),
-        std::env::var_os("HOME"),
-        home_fallback,
-    )
-    .map(|base| base.join(app));
-}
-
-/// From an XDG variable's value `set`, or else `home` joined with `home_fallback`. A relative
-/// folder is ignored, as the XDG spec says. An empty $XDG_DATA_HOME would otherwise be the current
-/// folder, where a downloaded folder could hold tools and added formats.
-fn xdg_base(
-    set: Option<std::ffi::OsString>,
-    home: Option<std::ffi::OsString>,
-    home_fallback: &str,
-) -> Option<PathBuf> {
-    (set.map(PathBuf::from))
-        .filter(|p| p.is_absolute())
-        .or_else(|| home.map(|h| PathBuf::from(h).join(home_fallback)))
-        .filter(|p| p.is_absolute())
-}
-
-/// Under the temporary folder, for every XDG folder. There is one for every run, so what a test
-/// leaves there is never more than one tree. The files in it have names of their own.
-#[cfg(test)]
-pub fn test_home() -> PathBuf {
-    std::env::temp_dir().join("glimt-test-home")
-}
-
 /// For a path or a value in one of Glimt's own files. Text with a line break would be read back as
 /// two lines, the second of them perhaps taken for a key of its own. Every writer of a file of
 /// lines leaves such text out through this one check, and
@@ -1236,29 +1184,6 @@ mod tests {
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::sync::Mutex;
-
-    /// In a Flatpak the variable itself points into the sandbox.
-    #[test]
-    fn names_the_hosts_xdg_folder() {
-        assert_eq!(super::host_var("XDG_DATA_HOME", true), "HOST_XDG_DATA_HOME");
-        assert_eq!(super::host_var("XDG_DATA_HOME", false), "XDG_DATA_HOME");
-    }
-
-    /// One that is relative or empty is passed over for the home folder's default. With no absolute
-    /// folder at all there is none.
-    #[test]
-    fn xdg_folders_are_absolute() {
-        let base = |set: Option<&str>, home: Option<&str>| {
-            super::xdg_base(set.map(Into::into), home.map(Into::into), ".local/share")
-        };
-        let home = Some("/home/u");
-        let default = Some(PathBuf::from("/home/u/.local/share"));
-        assert_eq!(base(Some("/data"), home), Some("/data".into()));
-        assert_eq!(base(Some(""), home), default);
-        assert_eq!(base(Some("share"), home), default);
-        assert_eq!(base(None, home), default);
-        assert_eq!(base(Some(""), Some("relative")), None);
-    }
 
     /// The file Glimt writes has nothing wrong, and each kind of mistake is told with its line.
     #[test]
@@ -2095,7 +2020,7 @@ mod tests {
         let shown = |path: Option<PathBuf>| {
             let path = path.unwrap();
             let rest = path
-                .strip_prefix(super::test_home())
+                .strip_prefix(crate::files::base::xdg::test_home())
                 .unwrap()
                 .to_string_lossy();
             let folders = [

@@ -896,7 +896,7 @@ fn pdf_text(text: &str) -> String {
 /// And the default, from `lpstat`. In the Flatpak it is the desktop's print dialog.
 fn printers() -> (Vec<String>, Option<String>) {
     #[cfg(feature = "portals")]
-    if crate::files::external::in_flatpak() {
+    if crate::files::base::xdg::in_flatpak() {
         return (vec![SYSTEM_DIALOG.into()], Some(SYSTEM_DIALOG.into()));
     }
     // This has the usual limit, because a CUPS server that does not answer would otherwise hold the

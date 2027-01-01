@@ -550,7 +550,7 @@ impl crate::App {
 }
 
 pub fn collections_dir() -> Option<PathBuf> {
-    crate::files::config::xdg_dir("XDG_DATA_HOME", ".local/share", "glimt")
+    crate::files::base::xdg::xdg_dir("XDG_DATA_HOME", ".local/share", "glimt")
         .map(|d| d.join("collections"))
 }
 

@@ -1134,7 +1134,7 @@ fn is_cut_in_a_path(command: &str, answer: &[u8]) -> bool {
 /// and before the window opens.
 pub fn find_instance_id() {
     instance::find(|| {
-        (crate::files::external::in_flatpak())
+        (crate::files::base::xdg::in_flatpak())
             .then(|| crate::images::decode::read_text("/.flatpak-info").ok())
             .flatten()
     });

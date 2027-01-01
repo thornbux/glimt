@@ -665,7 +665,7 @@ fn last_step_in(records: &[Record]) -> Option<(PathBuf, Option<PathBuf>)> {
 
 /// In Glimt's state folder.
 pub(crate) fn jobs_dir() -> Option<JobsFolder> {
-    crate::files::config::xdg_dir("XDG_STATE_HOME", ".local/state", "glimt")
+    crate::files::base::xdg::xdg_dir("XDG_STATE_HOME", ".local/state", "glimt")
         .map(|d| JobsFolder(d.join(JOBS_FOLDER)))
 }
 

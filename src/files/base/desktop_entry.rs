@@ -27,7 +27,7 @@ impl CommandWord {
 /// The desktop files in the folder `kind` ("tools" or "formats") of Glimt's folder in the user's
 /// data folder and the system's, with their text.
 pub fn desktop_files(kind: &str) -> Vec<(PathBuf, String)> {
-    let home = crate::files::config::xdg_dir("XDG_DATA_HOME", ".local/share", "glimt");
+    let home = crate::files::base::xdg::xdg_dir("XDG_DATA_HOME", ".local/share", "glimt");
     let system = system_data_dirs().into_iter().map(|d| d.join("glimt"));
     desktop_files_in(home.into_iter().chain(system), kind)
 }

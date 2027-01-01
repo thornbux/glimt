@@ -3,7 +3,7 @@
 
 use crate::features::copy_for_sharing::SharingDialog;
 use crate::features::print::{PrintJob, PrintTo};
-use crate::files::config::xdg_dir;
+use crate::files::base::xdg::xdg_dir;
 use crate::files::external::Login;
 use crate::files::file_io::{FileFingerprint, PickedFiles, Transfer, fingerprint, save_failed};
 use crate::files::file_ops::{FilesMoved, Names, OperationReport, Removal};

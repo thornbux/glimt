@@ -8,7 +8,7 @@ use crate::files::file_io::{
     rename_never_over, shown_path,
 };
 use crate::support::format::ShownText;
-use crate::{files::config, model::collections, tf};
+use crate::{model::collections, tf};
 use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 use std::ffi::OsString;
@@ -524,7 +524,8 @@ fn first_of_each<K: Ord>(
 /// caller judges by such a look, which a share's cache may answer wrongly (#308). A file that
 /// nothing was at when it was to go by hand, as gio took it before it failed, went.
 pub(crate) fn trash(checked: &[Checked<'_>]) -> Vec<(PathBuf, Stepped<Infallible>)> {
-    use crate::files::external::{has_program, in_flatpak};
+    use crate::files::base::xdg::in_flatpak;
+    use crate::files::external::has_program;
     let paths: Vec<PathBuf> = checked.iter().map(|c| c.path().to_path_buf()).collect();
     let paths = &paths[..];
     // Tests trash by hand into their own home's trash, where Undo looks. gio would put the files
@@ -553,7 +554,7 @@ pub(crate) fn trash(checked: &[Checked<'_>]) -> Vec<(PathBuf, Stepped<Infallible
         return Vec::new();
     };
     // The host's trash, also where the host has its own XDG_DATA_HOME.
-    let home = config::host_xdg_dir("XDG_DATA_HOME", ".local/share", "Trash");
+    let home = crate::files::base::xdg::host_xdg_dir("XDG_DATA_HOME", ".local/share", "Trash");
     let (true, Some(home)) = (!has_gio || in_flatpak(), home) else {
         return left_by_a_program(paths, &e);
     };
@@ -584,7 +585,7 @@ fn refused_in_a_test(paths: &[PathBuf]) -> Option<Vec<PathBuf>> {
 /// with the other files after one fails.
 #[cfg(test)]
 fn gio_in_a_test(paths: &[PathBuf], refused: &[PathBuf]) -> Result<(), ShownText> {
-    let home = config::host_xdg_dir("XDG_DATA_HOME", ".local/share", "Trash");
+    let home = crate::files::base::xdg::host_xdg_dir("XDG_DATA_HOME", ".local/share", "Trash");
     let home = home.ok_or(ShownText::untranslated("no home trash"))?;
     let taken: Vec<&Path> = (paths.iter())
         .filter(|p| !refused.contains(p))
@@ -714,7 +715,7 @@ fn trash_place(folder: &Path, home: &Path) -> std::io::Result<TrashPlace> {
     // mount of that folder alone. The walk up then stops at /srv, while the host's gio and file
     // managers look at the file system's own top, so a file put in /srv/.Trash-UID would be listed
     // by none of them. Such a file is refused, and the window asks to delete it for good.
-    if crate::files::external::in_flatpak() && !crate::files::file_io::is_mounted_whole(&top) {
+    if crate::files::base::xdg::in_flatpak() && !crate::files::file_io::is_mounted_whole(&top) {
         return Err(Unsupported.into());
     }
     let folder_from_top = real_folder.strip_prefix(&top).unwrap_or(Path::new(""));
@@ -932,7 +933,7 @@ fn name_in_trash(name: &std::ffi::OsStr, n: u32) -> OsString {
 pub(crate) fn trash_dirs(path: &Path) -> Vec<(PathBuf, PathBuf, Option<std::fs::File>)> {
     use crate::files::file_io::path_through;
     // In a Flatpak, gio trash goes through the trash portal, into the host's trash.
-    let home = config::host_xdg_dir("XDG_DATA_HOME", ".local/share", "Trash");
+    let home = crate::files::base::xdg::host_xdg_dir("XDG_DATA_HOME", ".local/share", "Trash");
     let mut dirs: Vec<_> = home.map(|h| (h, "/".into(), None)).into_iter().collect();
     let folder = crate::files::base::paths::real_dir(path.parent().unwrap_or(path));
     let (Some(top), Some(uid)) = (top_of_file_system(&folder), own_uid()) else {
@@ -1044,7 +1045,6 @@ fn read_trash_info(text: &str, top: &Path) -> Option<(PathBuf, String)> {
 #[cfg(test)]
 mod tests {
     use crate::files::base::step::StepFailed;
-    use crate::files::config;
     use crate::files::file_io;
     use crate::support::format;
     use crate::support::test_support::{SimulatedShare, TempDir, broken, temp_dir};
@@ -1470,7 +1470,7 @@ mod tests {
         let dir = temp_dir();
         let file = dir.join("a b%.png");
         fs::write(&file, "x").unwrap();
-        let home = config::host_xdg_dir("XDG_DATA_HOME", ".local/share", "Trash");
+        let home = crate::files::base::xdg::host_xdg_dir("XDG_DATA_HOME", ".local/share", "Trash");
         let home = home.unwrap();
         let dev = |p: &Path| {
             use std::os::unix::fs::MetadataExt;
@@ -1530,7 +1530,7 @@ mod tests {
         for f in &files {
             fs::write(f, "x").unwrap();
         }
-        let home = config::host_xdg_dir("XDG_DATA_HOME", ".local/share", "Trash");
+        let home = crate::files::base::xdg::host_xdg_dir("XDG_DATA_HOME", ".local/share", "Trash");
         let home = home.unwrap();
         let dev = |p: &Path| {
             use std::os::unix::fs::MetadataExt;

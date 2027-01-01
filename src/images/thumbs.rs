@@ -213,7 +213,7 @@ fn write_thumbnail(
 
 /// A Flatpak points XDG_CACHE_HOME to a folder of its own; the shared cache is the host's.
 fn cache_dir() -> Option<std::path::PathBuf> {
-    crate::files::config::host_xdg_dir("XDG_CACHE_HOME", ".cache", "thumbnails")
+    crate::files::base::xdg::host_xdg_dir("XDG_CACHE_HOME", ".cache", "thumbnails")
 }
 
 /// Returns (removed, looked at). A thumbnail is removed only when the file's folder is still there,

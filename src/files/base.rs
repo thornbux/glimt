@@ -7,3 +7,4 @@ pub(crate) mod paths;
 pub(crate) mod read;
 pub(crate) mod runtime_folder;
 pub(crate) mod step;
+pub(crate) mod xdg;

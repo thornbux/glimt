@@ -2799,7 +2799,6 @@ pub(crate) fn new_place(path: &Path, moved: &HashMap<&Path, &Path>) -> Option<Pa
 
 #[cfg(test)]
 mod tests {
-    use crate::files::config;
     use crate::files::delete_steps;
     use crate::files::file_io;
     use crate::files::folder_ops;
@@ -3946,7 +3945,7 @@ mod tests {
             "keywords"
         );
         assert!(errors[0].contains(&names[1]), "{errors:?}");
-        let home = config::host_xdg_dir("XDG_DATA_HOME", ".local/share", "Trash");
+        let home = crate::files::base::xdg::host_xdg_dir("XDG_DATA_HOME", ".local/share", "Trash");
         let home = home.unwrap();
         for name in [&names[0], &names[2]]
             .map(|n| [n.clone(), format!("{n}.xmp")])
@@ -5447,7 +5446,7 @@ mod tests {
     fn lost_answer_out_of_the_trash(
         case: &crate::support::test_support::Case,
     ) -> Vec<SimulatedShare> {
-        let home = config::host_xdg_dir("XDG_DATA_HOME", ".local/share", "Trash");
+        let home = crate::files::base::xdg::host_xdg_dir("XDG_DATA_HOME", ".local/share", "Trash");
         let lost = (case.picked.iter()).filter(|p| {
             p.file_name()
                 .unwrap()
@@ -6111,7 +6110,7 @@ mod tests {
 
     /// Of what a test moved from the folder `dir` into the tests' own trash.
     fn empty_trash_of(dir: &std::path::Path) {
-        let trash = config::test_home().join(".local/share/Trash");
+        let trash = crate::files::base::xdg::test_home().join(".local/share/Trash");
         let Ok(infos) = fs::read_dir(trash.join("info")) else {
             return;
         };

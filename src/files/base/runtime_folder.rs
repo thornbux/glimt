@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 /// Only the user can reach it. It holds the sockets, and the sidecar locks outside a Flatpak.
 pub(crate) fn runtime_dir() -> Option<PathBuf> {
     // Tests have a runtime folder of their own under their home, as they have for Glimt's other
-    // folders (`config::xdg_dir`).
+    // folders (`crate::files::base::xdg::xdg_dir`).
     #[cfg(test)]
-    let runtime = crate::files::config::test_home().join("runtime");
+    let runtime = crate::files::base::xdg::test_home().join("runtime");
     #[cfg(not(test))]
     let runtime = runtime_dir_from(std::env::var_os("XDG_RUNTIME_DIR"))?;
     let flatpak_id = std::env::var_os("FLATPAK_ID");
@@ -116,7 +116,7 @@ mod tests {
     /// beside the sockets of a Glimt that runs there.
     #[test]
     fn a_tests_runtime_folder_is_its_own() {
-        let home = crate::files::config::test_home();
+        let home = crate::files::base::xdg::test_home();
         let dir = super::runtime_dir();
         assert!(
             dir.as_ref().is_some_and(|d| d.starts_with(&home)),

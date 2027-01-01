@@ -522,7 +522,7 @@ pub(crate) fn marks_file() -> Option<PathBuf> {
     }
     match MARKS_IN_OLD_FOLDER.load(std::sync::atomic::Ordering::Relaxed) {
         true => old_marks_file().map(|old| old.to_path_buf()),
-        false => crate::files::config::xdg_dir("XDG_DATA_HOME", ".local/share", "glimt")
+        false => crate::files::base::xdg::xdg_dir("XDG_DATA_HOME", ".local/share", "glimt")
             .map(|d| d.join("marks")),
     }
 }

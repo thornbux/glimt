@@ -391,13 +391,6 @@ fn stop_group(group: i32, mut ended: impl FnMut() -> bool) {
     }
 }
 
-/// Programs run on the host there through flatpak-spawn, portals stand in for some of them, and the
-/// XDG folders point into the sandbox. This is the one way it is asked, also in a build without the
-/// portals.
-pub(crate) fn in_flatpak() -> bool {
-    std::env::var_os("FLATPAK_ID").is_some()
-}
-
 /// Stop for a tool, `pid`, started in a process group of its own and not yet waited for, with what
 /// it started. Once its group is gone (waited for by its own thread), no KILL follows, because it
 /// could reach a group that took the number since. In a Flatpak the group is flatpak-spawn's, which
@@ -411,7 +404,7 @@ pub fn stop_process_group(pid: u32) {
     let group = -(pid as i32);
     // flatpak-spawn passes INT on to the program's whole group on the host, but TERM only to the
     // program, so what it started (an ffmpeg, a speech) would go on.
-    if in_flatpak() {
+    if crate::files::base::xdg::in_flatpak() {
         #[allow(unsafe_code)]
         // SAFETY: This is a signal to a group of ours, as in stop_group.
         unsafe {
