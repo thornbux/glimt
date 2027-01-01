@@ -47,6 +47,15 @@ impl<T> ReadAhead<T> {
         }
     }
 
+    /// Waits until the walk asks for folders ahead. False when it ended without.
+    fn is_asked_for_folders(&self) -> bool {
+        let mut folders = lock_even_if_poisoned(&self.folders);
+        while folders.wanted.is_empty() && !folders.ended {
+            folders = (self.changed.wait(folders)).unwrap_or_else(|e| e.into_inner());
+        }
+        !folders.ended
+    }
+
     fn read_until_ended(&self, read: &impl Fn(&Path) -> Option<T>) {
         while let Some(folder) = self.next_to_read() {
             let mut reading = Reading {
@@ -136,23 +145,39 @@ pub(crate) fn with_readers<T: Send, R>(
     if readers < 2 {
         return walk(&ahead);
     }
-    // The first work is none, so the walk runs in this thread as soon as the readers are started.
-    let works = (0..readers).map(|reader| {
-        let (ahead, read) = (&ahead, &read);
+    // One thread starts the others once the walk asks for folders ahead, so a share that does not
+    // answer for the tree's own folder holds no more than this one and the walk's.
+    let start_the_readers = || {
+        if ahead.is_asked_for_folders() {
+            let read_on = || ahead.read_until_ended(&read);
+            beside(readers - 2, read_on, read_on);
+        }
+    };
+    beside(1, start_the_readers, || {
+        let _ends = EndsReaders(&ahead);
+        walk(&ahead)
+    })
+}
+
+/// Runs `own` in this thread as soon as `count` threads that run `work` are started. When the
+/// system refuses one of them, this panics without running `own`, once those started have ended.
+fn beside<R>(count: usize, work: impl Fn() + Sync, own: impl FnOnce() -> R) -> R {
+    // The first work is none, and its end comes once all are started.
+    let works = (0..=count).map(|n| {
+        let work = &work;
         move || {
-            if reader > 0 {
-                ahead.read_until_ended(read);
+            if n > 0 {
+                work();
             }
         }
     });
-    let (mut walk, mut walked) = (Some(walk), None);
+    let (mut own, mut done) = (Some(own), None);
     crate::support::threads::at_once(works, |()| {
-        if let Some(walk) = walk.take() {
-            let _ends = EndsReaders(&ahead);
-            walked = Some(walk(&ahead));
+        if let Some(own) = own.take() {
+            done = Some(own());
         }
     });
-    walked.unwrap_or_else(|| unreachable!("at_once gives back the first work"))
+    done.unwrap_or_else(|| unreachable!("at_once gives back the first work"))
 }
 
 #[cfg(test)]
