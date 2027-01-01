@@ -2250,6 +2250,11 @@ fn shrink(img: image::DynamicImage, max: [u32; 2]) -> Result<image::DynamicImage
 }
 
 pub fn color_image(img: image::DynamicImage) -> egui::ColorImage {
+    // Most photos. Through RGBA each pixel would be copied twice.
+    if let image::DynamicImage::ImageRgb8(rgb) = &img {
+        let size = [rgb.width() as usize, rgb.height() as usize];
+        return egui::ColorImage::from_rgb(size, rgb.as_raw());
+    }
     let rgba = img.into_rgba8();
     let size = [rgba.width() as usize, rgba.height() as usize];
     egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw())
@@ -2271,6 +2276,16 @@ mod tests {
     use std::io;
     use std::thread;
     use threads::lock_even_if_poisoned;
+    /// Risk: a photo without an alpha channel is shown in other colours or another size than one
+    /// with it.
+    #[test]
+    fn an_rgb_image_is_shown_as_the_same_one_with_alpha() {
+        let rgb = image::RgbImage::from_fn(5, 3, |x, y| image::Rgb([x as u8 * 50, y as u8, 200]));
+        let rgb = image::DynamicImage::ImageRgb8(rgb);
+        let rgba = image::DynamicImage::ImageRgba8(rgb.to_rgba8());
+        assert!(super::color_image(rgb) == super::color_image(rgba));
+    }
+
     /// Two that each need 60 % of it run one after the other, never together, while small decodes
     /// go through at once beside a large one that runs. One larger than the whole budget is refused
     /// rather than waiting.
