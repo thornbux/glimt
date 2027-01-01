@@ -23,6 +23,7 @@ holds only its `mod` lines, and a new module goes into the folder of what it doe
 | `src/model/list.rs` | `List`, the file list and every state indexed into it; `LoadedImage`, an image decoded for the view |
 | `src/model/folder.rs` | Opening and listing folders and collections, following changes, the status bar's sizes |
 | `src/model/listing_thread.rs` | The thread that reads the place shown (`Listing`): what it sends, a tree's parts, and what of a tree it reads again |
+| `src/model/read_ahead.rs` | The next folders of a tree on a share, read ahead of its walk by several threads, as many as the kind of mount serves well |
 | `src/model/selection.rs` | Moving through the list, and the selection |
 | `src/model/listing.rs` | Reading a folder or tree, sorting (`Sort`) |
 | `src/model/saved_list.rs` | The saved file lists: a folder's list kept in `$XDG_CACHE_HOME/glimt/lists`, shown at once when it opens again |

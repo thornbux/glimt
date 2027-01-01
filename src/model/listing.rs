@@ -4,6 +4,7 @@ use crate::files::base::identity::DiskIdentity;
 use crate::files::base::paths::real_dir;
 use crate::files::file_io::Identity;
 use crate::metadata::exif;
+use crate::model::read_ahead;
 use crate::support::file_kinds::{
     EXTS, JXL_EXTS, RAW_EXTS, SVG_EXTS, has_ext, is_heif, is_hidden, is_video,
 };
@@ -1158,6 +1159,14 @@ pub type ListedTree = (Vec<PathBuf>, Vec<ListedName>, FoldersRead, Vec<Unread>);
 /// Its path relative to the tree, its folders, its images, and what it was before it was read.
 pub type WalkedFolder = (PathBuf, Vec<PathBuf>, Vec<ListedName>, FolderState);
 
+/// What a reader read of a folder that is no link, before the walk came to it.
+struct FolderReadAhead {
+    identity: Option<DiskIdentity>,
+    /// Taken before the folder was read, as the walk does.
+    state: FolderState,
+    listed: std::io::Result<(Vec<PathBuf>, Vec<ListedName>)>,
+}
+
 /// A folder or file that a listing could not read, with why. When it is the one folder listed, the
 /// listing fails, and the list shown stays. A part of the listing is left out instead, and told.
 pub type Unread = (PathBuf, std::io::Error);
@@ -1860,6 +1869,7 @@ where
         list,
         nothing_known,
         |_| {},
+        |_, _| None,
     )
 }
 
@@ -1867,21 +1877,25 @@ where
 /// below it. Each start is read alone: the walk goes on only into the folders in it that are not
 /// what they were (`is_still_as_read`), and follows no link, as the walk of the whole tree reads
 /// what it leads to by its own name. The names are relative to `dir` as in a walk of the whole
-/// tree. `passed_over` gets what the walk came to and did not read.
-fn walk_by_from<Id, Real, List, Still, Passed>(
+/// tree. `passed_over` gets what the walk came to and did not read. `read_ahead` is asked for each
+/// folder, with the folders that come next last, all relative to `dir`, and gives what was read of
+/// it already.
+fn walk_by_from<Id, Real, List, Still, Passed, Ahead>(
     (dir, starts): (&Path, Option<&[PathBuf]>),
     types: Types,
     (disk_identity, canonical): (Id, Real),
     list: List,
     mut is_still_as_read: Still,
     mut passed_over: Passed,
-) -> impl Iterator<Item = Result<WalkedFolder, Unread>> + use<Id, Real, List, Still, Passed>
+    mut read_ahead: Ahead,
+) -> impl Iterator<Item = Result<WalkedFolder, Unread>> + use<Id, Real, List, Still, Passed, Ahead>
 where
     Id: Fn(&Path) -> Option<DiskIdentity>,
     Real: Fn(&Path) -> std::io::Result<PathBuf>,
     List: Fn(&Path, Types) -> std::io::Result<(Vec<PathBuf>, Vec<ListedName>)>,
     Still: FnMut(&Path) -> bool,
     Passed: FnMut(PassedOver),
+    Ahead: FnMut(&Path, &[PathBuf]) -> Option<FolderReadAhead>,
 {
     let only_some = starts.is_some();
     let starts = starts.map_or_else(|| vec![PathBuf::new()], <[PathBuf]>::to_vec);
@@ -1893,7 +1907,9 @@ where
     let mut failed = false;
     // With the name in the tree it was read by.
     let mut seen: HashMap<DiskIdentity, PathBuf> = HashMap::new();
-    let folder_id = move |full: &Path| disk_identity(full).unwrap_or_else(|| Err(real_dir(full)));
+    let folder_id = move |full: &Path, known: Option<DiskIdentity>| {
+        (known.or_else(|| disk_identity(full))).unwrap_or_else(|| Err(real_dir(full)))
+    };
     let real = real_dir(&dir);
     std::iter::from_fn(move || {
         loop {
@@ -1910,7 +1926,9 @@ where
             // name, by which marks and stars are kept. A folder that could not be looked at may be
             // a link, so its real path is worked out too. A top folder without one is told as one
             // that cannot be read.
-            let link = crate::files::file_io::is_link(&full);
+            let ahead = read_ahead(&rel, &todo);
+            let look = || crate::files::file_io::is_link(&full);
+            let link = ahead.as_ref().map_or_else(look, |_| Ok(false));
             if *link.as_ref().unwrap_or(&true) {
                 match canonical(&full) {
                     Err(e) if is_top => {
@@ -1937,7 +1955,10 @@ where
                     },
                 }
             }
-            match seen.entry(folder_id(&full)) {
+            match seen.entry(folder_id(
+                &full,
+                ahead.as_ref().and_then(|a| a.identity.clone()),
+            )) {
                 Entry::Occupied(read) => {
                     if *read.get() != rel {
                         passed_over(PassedOver::SecondName);
@@ -1948,8 +1969,12 @@ where
             }
             // Taken before the folder is read, so the watcher sees a file made while it is read,
             // which the read may have missed.
-            let state = FolderState::of(&full, crate::files::file_io::look_through);
-            let (dirs, files) = match list(&full, types) {
+            let read_now = || {
+                let state = FolderState::of(&full, crate::files::file_io::look_through);
+                (state, list(&full, types))
+            };
+            let (state, listed) = ahead.map_or_else(read_now, |a| (a.state, a.listed));
+            let (dirs, files) = match listed {
                 Ok(listed) => listed,
                 Err(e) if !is_top && e.kind() == std::io::ErrorKind::NotFound => Default::default(),
                 // Named by its path in the tree, so the window can tell whether the list shown
@@ -2110,7 +2135,9 @@ pub fn list_tree(
 /// so far. It ends when `stop` is set, and on a share waits between folders while the window waits
 /// for an image. With `starts` it reads only those folders, and the folders in them that are not
 /// what `known` says they were (`walk_by_from`). An error when `dir` itself could not be read.
-/// Returns with the tree what the walk passed over.
+/// Returns with the tree what the walk passed over. On a share that serves several readers well,
+/// the folders that come next are read ahead (`read_ahead::readers_on`), and the walk takes them in
+/// the same order.
 pub fn walk_tree(
     (dir, some): (&Path, Option<SomeOfATree>),
     types: Types,
@@ -2118,7 +2145,54 @@ pub fn walk_tree(
     awaited: &ImagesAwaited,
     counted: &ListingCounter,
     top: impl FnOnce(&[PathBuf]),
+    part: impl FnMut(&FolderReadWhole),
+) -> Result<(ListedTree, Vec<PassedOver>), Unread> {
+    use std::sync::atomic::Ordering::Relaxed;
+    let readers = match some {
+        Some(_) => 1,
+        None => {
+            read_ahead::readers_on(crate::files::base::mounts::mounted_type_or_test(dir).as_deref())
+        }
+    };
+    let has_link = std::sync::atomic::AtomicBool::new(false);
+    let read = |folder: &Path| {
+        wait_for_reads_that_go_first(stop, awaited, None, WALK_WAITS_FOR_IMAGES_AT_MOST);
+        // The walk works out itself where a link leads.
+        if stop.load(Relaxed) || !matches!(crate::files::file_io::is_link(folder), Ok(false)) {
+            return None;
+        }
+        let mut gate = ReadsFirst::new(Default::default(), awaited.clone(), true);
+        Some(FolderReadAhead {
+            identity: crate::files::base::identity::disk_identity(folder),
+            state: FolderState::of(folder, crate::files::file_io::look_through),
+            listed: list_folder_after(
+                folder,
+                types,
+                &mut || gate.before_a_look(folder),
+                &mut || has_link.store(true, Relaxed),
+                None,
+            ),
+        })
+    };
+    read_ahead::with_readers(readers, read, |ahead| {
+        let told = (awaited, counted, &has_link);
+        walk_tree_with((dir, some), types, stop, told, top, part, ahead)
+    })
+}
+
+/// As `walk_tree`, in one thread, with the folders that `ahead` has read.
+fn walk_tree_with(
+    (dir, some): (&Path, Option<SomeOfATree>),
+    types: Types,
+    stop: &std::sync::atomic::AtomicBool,
+    (awaited, counted, has_link): (
+        &ImagesAwaited,
+        &ListingCounter,
+        &std::sync::atomic::AtomicBool,
+    ),
+    top: impl FnOnce(&[PathBuf]),
     mut part: impl FnMut(&FolderReadWhole),
+    ahead: &read_ahead::ReadAhead<FolderReadAhead>,
 ) -> Result<(ListedTree, Vec<PassedOver>), Unread> {
     use std::sync::atomic::Ordering::Relaxed;
     let (mut own, mut top, mut out) = (Vec::new(), Some(top), Vec::new());
@@ -2130,16 +2204,15 @@ pub fn walk_tree(
         awaited.clone(),
         on_a_share,
     ));
-    let (passed, has_link) = (
-        std::cell::RefCell::new(Vec::new()),
-        std::cell::Cell::new(false),
-    );
+    let passed = std::cell::RefCell::new(Vec::new());
+    // Whether the folder walked last was read ahead, and so is not counted yet.
+    let was_ahead = std::cell::Cell::new(false);
     let list = |folder: &Path, types: Types| {
         list_folder_after(
             folder,
             types,
             &mut || gate.borrow_mut().before_a_look(folder),
-            &mut || has_link.set(true),
+            &mut || has_link.store(true, Relaxed),
             Some(counted),
         )
     };
@@ -2169,6 +2242,12 @@ pub fn walk_tree(
         list,
         is_still_as_read,
         |folder| passed.borrow_mut().push(folder),
+        |folder, todo| {
+            let next = todo.iter().rev().map(|rel| dir.join(rel));
+            let read = ahead.take(&dir.join(folder), next);
+            was_ahead.set(read.is_some());
+            read
+        },
     );
     for walked in walked.take_while(|_| !stop.load(Relaxed)) {
         let (rel, dirs, files, state) = match walked {
@@ -2184,6 +2263,13 @@ pub fn walk_tree(
                 continue;
             }
         };
+        if was_ahead.get() {
+            let mut folder_counted = counted.folder_opened();
+            files
+                .iter()
+                .for_each(|(f, _)| folder_counted.image_found(f));
+            folder_counted.done();
+        }
         read.push((dir.join(&rel), state));
         let is_top = rel.as_os_str().is_empty();
         if is_top && let Some(top) = top.take() {
@@ -2207,7 +2293,7 @@ pub fn walk_tree(
         }
     }
     let mut passed = passed.into_inner();
-    if has_link.get() {
+    if has_link.load(Relaxed) {
         passed.push(PassedOver::ALink);
     }
     Ok(((own, out, read, left_out), passed))
@@ -2951,6 +3037,7 @@ mod tests {
                 super::PassedOver::LinkLeadsTo(folder) => led_to.push(folder),
                 other => panic!("{other:?}"),
             },
+            |_, _| None,
         );
         let mut folders: Vec<PathBuf> = walked.map(Result::unwrap).map(|(rel, ..)| rel).collect();
         folders.sort();
@@ -2984,6 +3071,7 @@ mod tests {
             },
             |_| false,
             |passed| passed_over.push(passed),
+            |_, _| None,
         )
         .collect();
         let led_to = super::PassedOver::LinkLeadsTo("s2/locked".into());
@@ -3013,10 +3101,54 @@ mod tests {
             super::list_folder,
             |_| false,
             |passed| second_names += usize::from(matches!(passed, super::PassedOver::SecondName)),
+            |_, _| None,
         );
         let folders: Vec<_> = walked.map(Result::unwrap).map(|(rel, ..)| rel).collect();
         assert_eq!(folders, ["s1", "s1/twin", "s2"].map(PathBuf::from));
         assert_eq!(second_names, 1);
+    }
+
+    /// Risk: with several readers a tree gets another order, a folder twice through a link, a link
+    /// that is not told or another count.
+    #[test]
+    fn a_tree_read_by_several_readers_is_the_one_that_one_reader_gives() {
+        let dir = fs::canonicalize(temp_dir()).unwrap();
+        for folder in (0..40).map(|i| dir.join(format!("{}/{i}", i % 7))) {
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join("a.jpg"), "x").unwrap();
+            fs::write(folder.join("b.mp4"), "x").unwrap();
+        }
+        std::os::unix::fs::symlink("../3", dir.join("1/link")).unwrap();
+        std::os::unix::fs::symlink("/", dir.join("2/out")).unwrap();
+        fs::write(dir.join("5/gone.jpg"), "x").unwrap();
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let read_on = |kind: &str| {
+            crate::files::base::mounts::test_mount(&dir, Some(kind));
+            let (counted, progress) = super::ListingCounter::new(super::Types::IMAGES);
+            let types = super::Types::EVERY;
+            let (awaited, mut parts) = (Default::default(), Vec::new());
+            let part = |p: &super::FolderReadWhole| parts.push((p.folder.to_owned(), p.first));
+            let (tree, passed) =
+                super::walk_tree((&dir, None), types, &stop, &awaited, &counted, |_| {}, part)
+                    .unwrap();
+            crate::files::base::mounts::test_mount(&dir, None);
+            let (own, files, read, left_out) = tree;
+            assert!(left_out.is_empty());
+            let folders: Vec<_> = read.into_iter().map(|(folder, _)| folder).collect();
+            (
+                own,
+                files,
+                folders,
+                passed,
+                parts,
+                progress.folders_and_images(),
+            )
+        };
+        let by_one = read_on("ext4");
+        assert_eq!(by_one.5, (48, 41));
+        for kind in ["cifs", "nfs4", "fuse.sshfs"] {
+            assert_eq!(read_on(kind), by_one, "{kind}");
+        }
     }
 
     /// Risk: `--remote select` misses it in a tree with Include Subfolders.

@@ -6,6 +6,7 @@ pub(crate) mod folder;
 pub(crate) mod list;
 pub(crate) mod listing;
 pub(crate) mod listing_thread;
+pub(crate) mod read_ahead;
 pub(crate) mod saved_list;
 pub(crate) mod search;
 pub(crate) mod selection;
