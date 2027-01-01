@@ -118,6 +118,7 @@ holds only its `mod` lines, and a new module goes into the folder of what it doe
 | `src/support/file_kinds.rs` | Which kind a file is, by its extension: image (`EXTS`), RAW, video, JPEG, HEIF |
 | `src/support/format.rs` | Text for the user: sizes, counts, times, templates |
 | `src/support/instance.rs` | The ID of this Glimt in the names of its sockets, logs and hidden files |
+| `src/support/job_folders.rs` | The folders that one job's sidecar locks looked up, kept until it ends (`FoldersOfOneJob`) |
 | `src/support/lang.rs` | The languages: the `.po` files, `tr`/`tf!`, the plural rules |
 | `src/support/notice.rs` | The message shown over the image (`Notice`), and the failures it tells (`Failure`) |
 | `src/support/source_rules.rs` | Tests of the source itself, the rules of this file kept by tests |

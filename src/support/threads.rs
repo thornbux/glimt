@@ -464,9 +464,9 @@ pub(crate) enum Unwaited {
 }
 
 /// One job of `told_work`, made on its stack while the job runs. No other module can make one.
-/// `xmp::FoldersOfOneJob` borrows it, so the folders that the job's sidecar locks look up are kept
-/// for that job alone: kept for longer, they would lock a folder mounted anew since by its old
-/// identity (#171, #346).
+/// `job_folders::FoldersOfOneJob` borrows it, so the folders that the job's sidecar locks look up
+/// are kept for that job alone: kept for longer, they would lock a folder mounted anew since by its
+/// old identity (#171, #346).
 pub(crate) struct OneJob(());
 
 impl OneJob {
@@ -1094,7 +1094,7 @@ pub(crate) fn thread_cpu_us() -> u64 {
 /// failure first, and the window `ctx` is then asked for a frame, so the busy pointer goes at once.
 /// This is the one way work that writes is run in a thread
 /// (`source_rules::writing_threads_tell_what_they_did`). The folders that the work's sidecar locks
-/// look up are kept for this work alone (`xmp::FoldersOfOneJob`).
+/// look up are kept for this work alone (`job_folders::FoldersOfOneJob`).
 pub(crate) fn told_work(
     notices: NoticeSender,
     ctx: &eframe::egui::Context,
@@ -1106,7 +1106,7 @@ pub(crate) fn told_work(
         // The folders of the sidecars that the work locks are looked up once for the work, and
         // again by the next work on this thread (#171).
         let job = OneJob(());
-        let _folders = crate::metadata::xmp::FoldersOfOneJob::for_this_job(&job);
+        let _folders = crate::support::job_folders::FoldersOfOneJob::for_this_job(&job);
         let broke = || {
             Some(Told::FailedWrite(Failure::from(crate::support::lang::tr(
                 "A change could not be saved, because Glimt met an error while writing it",

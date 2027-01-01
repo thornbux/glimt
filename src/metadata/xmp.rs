@@ -18,7 +18,8 @@ use crate::files::transfer_plan::{self, AfterSidecarStep, SidecarStep};
 use crate::metadata::xmp_packet::Packet;
 use crate::support::format::ShownText;
 use crate::support::format::escaped_name;
-use crate::support::threads::{OneJob, lock_even_if_poisoned};
+use crate::support::job_folders::FOLDERS_OF_THE_JOB;
+use crate::support::threads::lock_even_if_poisoned;
 use std::path::{Path, PathBuf};
 
 /// Why a sidecar without an rdf:Description is not written.
@@ -66,13 +67,6 @@ thread_local! {
     /// The file the sidecar write of this thread is for (`write_for`), which `update` checks under
     /// the sidecar's lock, and the refusal of that check.
     static WRITING_FOR: std::cell::RefCell<Option<(ListedFile, Option<ShownText>)>> =
-        const { std::cell::RefCell::new(None) };
-    /// The folders whose sidecars this thread's job locked one at a time (`lock_sidecar`), each
-    /// with who it was when it was looked at (`disk_identity`) and who it is for its sidecars'
-    /// locks (`folder_id`), while the job holds `FoldersOfOneJob`. A folder that is still who it
-    /// was is not looked at again within the job, so stars set on 500,000 files of one folder read
-    /// the mount table once. `None` outside a job, where each lock looks its folder up.
-    static FOLDERS_OF_THE_JOB: std::cell::RefCell<Option<FoldersLocked>> =
         const { std::cell::RefCell::new(None) };
     /// By this thread (`own_sidecar`), for the test that a writer reads a sidecar once.
     #[cfg(test)]
@@ -276,30 +270,6 @@ pub(crate) type SidecarLock = (Option<std::fs::File>, std::sync::MutexGuard<'sta
 /// Of the sidecars that one operation locks, each with who it is (`folder_id`). Each folder is
 /// looked at once for the whole operation, as finding its file system's type reads the mount table.
 pub(crate) type FolderIds = std::collections::HashMap<PathBuf, Option<DiskIdentity>>;
-
-/// Of `FOLDERS_OF_THE_JOB`, each with who it was when it was looked at and its `folder_id`.
-type FoldersLocked = std::collections::HashMap<PathBuf, (DiskIdentity, Option<DiskIdentity>)>;
-
-/// Keeps the folders that this thread's sidecar locks look up (`FOLDERS_OF_THE_JOB`) for one job,
-/// until it is dropped at the job's end (`threads::told_work`). The next job looks each folder up
-/// again, as it may since have been mounted anew with another file system at the same device and
-/// inode, or a link to it pointed elsewhere (#171). It is not `Send`, so it is dropped on the
-/// thread whose folders it keeps, and it borrows the `threads::OneJob` that only `told_work` makes,
-/// so it cannot outlive that job (#346).
-pub(crate) struct FoldersOfOneJob<'job>(std::marker::PhantomData<(*const (), &'job OneJob)>);
-
-impl<'job> FoldersOfOneJob<'job> {
-    pub(crate) fn for_this_job(_job: &'job OneJob) -> Self {
-        FOLDERS_OF_THE_JOB.set(Some(FoldersLocked::new()));
-        FoldersOfOneJob(std::marker::PhantomData)
-    }
-}
-
-impl Drop for FoldersOfOneJob<'_> {
-    fn drop(&mut self) {
-        FOLDERS_OF_THE_JOB.set(None);
-    }
-}
 
 /// The RAW files and Adobe sidecars of each folder that one operation looks at, by their name stem
 /// (`adobe_stem`). A folder is read once for the whole operation, and only when a RAW file in it is
@@ -2608,7 +2578,7 @@ mod tests {
         fs::create_dir_all(&photos).unwrap();
         // The job that `threads::told_work` runs each write in.
         let job = threads::OneJob::in_a_test();
-        let _folders = super::FoldersOfOneJob::for_this_job(&job);
+        let _folders = crate::support::job_folders::FoldersOfOneJob::for_this_job(&job);
         MOUNT_TABLES_PARSED.set(0);
         for i in 0..20 {
             let file = photos.join(format!("{i}.jpg"));

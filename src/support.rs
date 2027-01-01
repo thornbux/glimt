@@ -5,6 +5,7 @@ pub(crate) mod choices;
 pub(crate) mod file_kinds;
 pub(crate) mod format;
 pub(crate) mod instance;
+pub(crate) mod job_folders;
 pub(crate) mod lang;
 pub(crate) mod notice;
 #[cfg(test)]
