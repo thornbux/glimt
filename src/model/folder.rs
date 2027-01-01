@@ -1920,7 +1920,7 @@ impl crate::App {
                     new_keys.extend(key.take().map(|key| (kept, key)));
                     true
                 }
-                None => !is_read_again(name) || left_out.contains(Path::new(name)),
+                None => !is_read_again(name),
             };
             kept += usize::from(stays);
             stays
@@ -1933,7 +1933,7 @@ impl crate::App {
                 *identity = *now;
                 true
             }
-            None => !is_read_again(name) || left_out.contains(Path::new(name)),
+            None => !is_read_again(name),
         });
         let c = &self.config;
         let order = (c.sort, c.sort_ascending, c.sort_case_sensitive);
