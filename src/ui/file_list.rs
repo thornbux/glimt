@@ -33,7 +33,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// In points (Geeqie's default 96×72).
 const THUMB_SIZES: [egui::Vec2; 3] = [
@@ -410,8 +410,19 @@ impl Tree {
     }
 }
 
+/// Whether the hidden status bar is there for a long job.
+#[derive(Clone, Copy, Default)]
+enum ShownForJobs {
+    #[default]
+    No,
+    Now,
+    /// No job runs, but another may follow, and the image would jump if the bar went between them.
+    Until(Instant),
+}
+
 /// The status bar's numbers. It also asks for the sizes and dates of the list's files.
 pub(crate) struct StatusBar {
+    shown_for_jobs: ShownForJobs,
     /// The thread that answers is made when the first is asked for, and let go when another folder
     /// opens. A share that stopped answering may hold it for ever, and the next folder's sizes then
     /// come from a new one.
@@ -562,6 +573,7 @@ impl StatusBar {
     pub(crate) fn new(busy: &Arc<AtomicUsize>) -> Self {
         let (freed_tx, freed_rx) = kept_answer_channel(busy);
         StatusBar {
+            shown_for_jobs: ShownForJobs::No,
             sizes_and_dates_asked: None,
             sizes_and_dates_found: Receiving::none(),
             pane_images: PaneImages::default(),
@@ -2127,28 +2139,33 @@ impl crate::App {
         go_to
     }
 
-    /// A hidden bar comes for a job that takes more than a moment, as its Stop is there. A short
-    /// one, such as a delete, would only make the image jump.
-    pub(crate) fn shows_status_bar(&self, ctx: &egui::Context, now: Instant) -> bool {
+    /// A hidden bar comes for a job that takes more than a moment, as its Stop is there, and stays
+    /// for the jobs that follow it. A short one, such as a delete, would only make the image jump.
+    pub(crate) fn shows_status_bar(&mut self, ctx: &egui::Context, now: Instant) -> bool {
         if self.config.status_bar {
             return true;
         }
         let waits = self.file_operations.jobs().iter();
-        let Some(wait) = waits.map(|job| job.time_until_long(now)).min() else {
-            return false;
+        let wait = waits.map(|job| job.time_until_long(now)).min();
+        let shown = match (self.status_bar.shown_for_jobs, wait) {
+            (_, Some(Duration::ZERO)) | (ShownForJobs::Now, Some(_)) => ShownForJobs::Now,
+            (ShownForJobs::Until(end), Some(_)) if now < end => ShownForJobs::Now,
+            (ShownForJobs::Until(end), None) if now < end => ShownForJobs::Until(end),
+            (ShownForJobs::Now, None) => ShownForJobs::Until(now + Duration::from_secs(1)),
+            _ => ShownForJobs::No,
         };
-        if !wait.is_zero() {
-            ctx.request_repaint_after(wait);
+        self.status_bar.shown_for_jobs = shown;
+        match (shown, wait) {
+            (ShownForJobs::Until(end), _) => ctx.request_repaint_after(end - now),
+            (ShownForJobs::No, Some(wait)) => ctx.request_repaint_after(wait),
+            _ => {}
         }
-        wait.is_zero()
+        !matches!(shown, ShownForJobs::No)
     }
 
     /// The counts and sizes are on the left, and the shown image (or the pane under the pointer) on
     /// the right. In a narrow window the counts are cut, then the job's line, to make room for its
-    /// Stop, and what else has no room is left out.
-    ///
-    /// shortcut: the two menus are drawn whole, so long titles can still push Stop out; cut the
-    /// sort title when that matters.
+    /// Stop, and what else has no room is left out. Beside a job the menus' titles are cut too.
     pub(crate) fn status_bar(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
         // Waits until the bar is drawn, which reads the list's length and places as they were when
         // it began.
@@ -2207,11 +2224,14 @@ impl crate::App {
                     hidden = tf!(", {h} selected but hidden by the search", h);
                     left += &hidden;
                 }
-                self.sort_menu(ctx, ui);
-                types_changed = self.types_menu(ui);
-                ui.separator();
                 let job = self.file_operations.job_told().map(Job::line);
                 let button = self.width_of_job_button(ui);
+                // Each menu may take half of what Stop and two separators leave.
+                let menus = ui.available_width() - button - 2.0 * separator_width(ui);
+                let menu = job.as_ref().map(|_| (menus / 2.0).max(0.0));
+                cut_to(ui, menu, |ui| self.sort_menu(ctx, ui));
+                types_changed = cut_to(ui, menu, |ui| self.types_menu(ui));
+                ui.separator();
                 let taken = job.as_ref().map_or(0.0, |line| {
                     separator_width(ui) + text_width(ui, line) + button
                 });
@@ -2227,8 +2247,11 @@ impl crate::App {
                     }
                 }
                 if let Some(line) = &job {
-                    if shows_counts {
-                        ui.separator();
+                    match shows_counts {
+                        true => _ = ui.separator(),
+                        // The counts' and the separator's, so that Stop and an open list of jobs
+                        // keep their ids when the counts come or go.
+                        false => ui.skip_ahead_auto_ids(2),
                     }
                     cut_label(ui, line, ui.available_width() - button);
                     match self.file_operations.jobs() {
@@ -2695,10 +2718,17 @@ fn job_row(ui: &mut egui::Ui, job: &Job) {
 
 /// At most `width` wide. The whole text shows under the pointer when it is cut.
 fn cut_label(ui: &mut egui::Ui, text: &ShownText, width: f32) -> egui::Response {
+    cut_to(ui, Some(width.max(0.0)), |ui| ui.show_label(text))
+}
+
+/// The texts that `add` draws are cut at `width`, or drawn whole without one.
+fn cut_to<R>(ui: &mut egui::Ui, width: Option<f32>, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     ui.scope(|ui| {
-        ui.set_max_width(width.max(0.0));
-        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
-        ui.show_label(text)
+        if let Some(width) = width {
+            ui.set_max_width(width);
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+        }
+        add(ui)
     })
     .inner
 }
@@ -3322,10 +3352,42 @@ mod tests {
             .start_job_of("Copying", 3000, Copies, Vec::new())
             .unwrap();
         let _stop = job.offer_stop();
-        for width in [360, 420, 480, 600, 1000] {
-            let texts = texts_at(&mut app, width as f32);
-            assert!(texts.iter().any(|t| t == "Stop"), "{texts:?}");
+        // The last has one of the longest titles, as the shorter ones have in German.
+        for sort in [listing::Sort::Name, listing::Sort::ExifDigitized] {
+            app.config.sort = sort;
+            for width in [360, 420, 480, 600, 1000] {
+                let texts = texts_at(&mut app, width as f32);
+                assert!(texts.iter().any(|t| t == "Stop"), "{texts:?}");
+            }
         }
+    }
+
+    /// Risk: a press on Stop is lost, or the list of jobs closes, as the counts come or go.
+    #[test]
+    fn the_list_of_jobs_stays_open_when_the_counts_come_or_go() {
+        use crate::files::jobs::JobWrites::Copies;
+        use crate::support::test_support::{app_on, click_at, middle_of, texts_drawn};
+        let (mut app, ctx) = app_on(Path::new("/none"));
+        let _jobs = ["Copying", "Exporting"]
+            .map(|activity| app.start_job_of(activity, 3, Copies, Vec::new()).unwrap());
+        let mut frame = |width: f32, events| {
+            texts_drawn(&ctx, events, |ui| {
+                ui.set_max_width(width);
+                app.status_bar(&ctx, ui)
+            })
+        };
+        frame(1000.0, Vec::new());
+        let texts = frame(1000.0, Vec::new());
+        frame(1000.0, click_at(middle_of(&texts, "2 jobs")));
+        frame(1000.0, Vec::new());
+        let mut counts_shown = Vec::new();
+        for width in (300..1000).step_by(20) {
+            let texts = frame(width as f32, Vec::new());
+            let is_drawn = |start: &str| texts.iter().any(|(t, _)| t.starts_with(start));
+            assert!(is_drawn("Exporting"), "{width}: {texts:?}");
+            counts_shown.push(is_drawn("0 images"));
+        }
+        assert!(counts_shown.contains(&true) && counts_shown.contains(&false));
     }
 
     /// A long copy could not be stopped, nor its progress seen, without the bar.
@@ -3345,7 +3407,14 @@ mod tests {
         assert!(app.shows_status_bar(&ctx, later));
         drop(job);
         app.file_operations.drop_ended_jobs();
-        assert!(!app.shows_status_bar(&ctx, later));
+        // It stays for the next of several jobs, and goes when none comes.
+        assert!(app.shows_status_bar(&ctx, later));
+        let next = app.start_job_of("Copying", 3, Copies, Vec::new()).unwrap();
+        assert!(app.shows_status_bar(&ctx, later));
+        drop(next);
+        app.file_operations.drop_ended_jobs();
+        assert!(app.shows_status_bar(&ctx, later));
+        assert!(!app.shows_status_bar(&ctx, later + Duration::from_secs(1)));
     }
 
     /// Risk: a Stop meant for one job also ends the other (#427).
