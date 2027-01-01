@@ -1,7 +1,7 @@
 {
  "bomFormat": "CycloneDX",
  "specVersion": "1.5",
- "serialNumber": "urn:uuid:c3718298-0f0c-5c4e-b99f-3e7fc4864f57",
+ "serialNumber": "urn:uuid:2755f62f-112f-5178-8db6-9fa38e98b8b9",
  "version": 1,
  "metadata": {
   "tools": {
@@ -14,16 +14,16 @@
   },
   "component": {
    "type": "application",
-   "bom-ref": "pkg:cargo/glimt@1.0.0",
+   "bom-ref": "pkg:cargo/glimt@1.1.0",
    "name": "glimt",
-   "version": "1.0.0",
+   "version": "1.1.0",
    "description": "Fast, lightweight image viewer for Linux, inspired by Geeqie",
    "licenses": [
     {
      "expression": "MIT"
     }
    ],
-   "purl": "pkg:cargo/glimt@1.0.0",
+   "purl": "pkg:cargo/glimt@1.1.0",
    "externalReferences": [
     {
      "type": "vcs",
@@ -8496,7 +8496,7 @@
    ]
   },
   {
-   "ref": "pkg:cargo/glimt@1.0.0",
+   "ref": "pkg:cargo/glimt@1.1.0",
    "dependsOn": [
     "pkg:cargo/arboard@3.7.0",
     "pkg:cargo/eframe@0.38.1",
