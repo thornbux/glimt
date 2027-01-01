@@ -2696,7 +2696,8 @@ mod tests {
             widths.collect::<Vec<f32>>()
         };
         draw(&mut app, 0.5);
-        wait_until(&mut app, &ctx, |a| !a.working());
+        // `working` tells of the shown image alone.
+        wait_until(&mut app, &ctx, |a| a.list.loaded_images().len() == 2);
         let before = draw(&mut app, 1.0);
         assert_eq!(before.len(), 2, "{before:?}");
         app.set_fit_mode(crate::ui::actions::Action::FitWidth);
