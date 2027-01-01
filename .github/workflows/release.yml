@@ -347,7 +347,7 @@ jobs:
     # A download from Flathub that hangs would else hold the release for six hours.
     timeout-minutes: 60
     container:
-      image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-26.08@sha256:6ed6921bb5a9e1a916989971844f159b854b7b225880c381fa34f7a158863039
+      image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-26.08@sha256:67306e5eeee1fe07cc389f03e725f5080aee8286cc1848f30b9f79210ee7087c
       options: --privileged
     env:
       # The SDK is installed here and not updated where the image has it: a folder of an image's
