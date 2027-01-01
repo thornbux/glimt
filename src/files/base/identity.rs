@@ -1,12 +1,20 @@
 //! Who a file or folder is on the disk, whatever name it is reached by.
 
+use crate::files::base::look::{look_through, names_in_folder};
 use crate::files::base::{paths, read};
-use crate::files::file_io;
 use std::path::Path;
 
 /// What tells one file or folder from every other: its device and inode, or its real path where the
 /// file system gives every file inode 0.
 pub(crate) type DiskIdentity = Result<(u64, u64), std::path::PathBuf>;
+
+/// A file's identity as its folder listed it: the inode of its folder entry, which comes with its
+/// name, so no file is looked at for it. It is `None` where it is not known: a name the list got
+/// otherwise than from a listing, a file Glimt itself wrote anew since, or a file system that does
+/// not keep a file's inode (`DiskFacts::inodes_last`). The list tells these three apart for a file
+/// it shows (`list::IdentityInTheList`: `NotListedYet`, `ForgottenUntilListed` and
+/// `NoneOnThisDisk`). An unknown identity is never taken for another file's (`is_another_file`).
+pub(crate) type Identity = Option<std::num::NonZeroU64>;
 
 /// A file opened by a name: its key and its (size, modification time in seconds and nanoseconds),
 /// by which `same_named` tells two names one file.
@@ -40,7 +48,7 @@ fn look_in_same_file(p: &Path) -> std::io::Result<std::fs::Metadata> {
         crate::support::test_support::RawCall::LookToTellOneFile,
         p,
     )?;
-    file_io::look_through(p).metadata()
+    look_through(p).metadata()
 }
 
 /// As `same_file`, but by opening each name rather than looking it up. On a share, a look may be
@@ -97,7 +105,7 @@ fn case_folded(a: &Path, b: &Path) -> bool {
         return false;
     }
     // A listing that cannot be read says nothing, so the names stay two files.
-    let Some(listed) = file_io::names_in_folder(folder) else {
+    let Some(listed) = names_in_folder(folder) else {
         return false;
     };
     !(listed.contains(x) && listed.contains(y))
@@ -127,7 +135,7 @@ pub(crate) fn fold_key(path: &Path) -> Option<(Option<&Path>, String)> {
 pub(crate) fn disk_identity(path: &Path) -> Option<DiskIdentity> {
     Some(disk_identity_from_metadata(
         path,
-        &file_io::look_through(path).metadata().ok()?,
+        &look_through(path).metadata().ok()?,
     ))
 }
 
@@ -143,7 +151,7 @@ pub(crate) fn disk_identity_from_metadata(path: &Path, meta: &std::fs::Metadata)
 /// The inode the folder entry gives with the name, so no file is looked at, as a listing of 500,000
 /// files cannot look at each. `None` for inode 0. Besides `disk_identity_from_metadata`, the inode
 /// is read in no other place.
-pub(crate) fn identity_of_entry(entry: &std::fs::DirEntry) -> file_io::Identity {
+pub(crate) fn identity_of_entry(entry: &std::fs::DirEntry) -> Identity {
     use std::os::unix::fs::DirEntryExt;
     #[allow(clippy::disallowed_methods)] // a folder entry's inode, which costs no look at the file
     std::num::NonZeroU64::new(entry.ino())

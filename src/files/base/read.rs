@@ -1,7 +1,7 @@
 //! Opening a file to read it, and reading it with a bound. `decode::read_limited`, which reads one
 //! whole, counts its bytes in the decodes' budget too.
 
-use crate::files::file_io;
+use crate::files::base::look::look_at_open;
 use crate::support::format::human_size;
 use std::path::Path;
 
@@ -130,7 +130,7 @@ fn open_regular_with_flags(
             *n += 1;
         }
     });
-    let meta = file_io::look_at_open(&file).metadata()?;
+    let meta = look_at_open(&file).metadata()?;
     if !meta.is_file() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,

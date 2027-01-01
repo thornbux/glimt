@@ -2,6 +2,7 @@
 
 pub(crate) mod desktop_entry;
 pub(crate) mod identity;
+pub(crate) mod look;
 pub(crate) mod mount_table;
 pub(crate) mod mounts;
 pub(crate) mod paths;

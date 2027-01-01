@@ -440,7 +440,7 @@ const TEXT_SEARCHES: [(&str, usize); 34] = [
 /// As `drops_the_error_of_a_look` and `kept_looks_that_guess` read them. A `Look` holds the rule in
 /// its type, but a `_ =>` arm, a `let Look::There(…) else` or a `matches!` still folds a failed
 /// look into an answer. `metadata(` is a `Look`'s, and also matches the raw looks, which
-/// clippy.toml refuses outside `file_io::look`.
+/// clippy.toml refuses outside `base::look::look`.
 const LOOKS_AT_A_NAME: [&str; 6] = [
     "look_at(",
     "look_through(",
@@ -592,22 +592,22 @@ const ALLOWED_RAW_CALLS: &[(&str, &str, &str)] = &[
         "one of the two places a program is named to run",
     ),
     (
-        "files/file_io.rs",
+        "files/base/look.rs",
         "look",
         "the one raw look, which look_at and look_through wrap",
     ),
     (
-        "files/file_io.rs",
+        "files/base/look.rs",
         "look_at_entry",
         "the one look at a folder's entry, which answers a Look",
     ),
     (
-        "files/file_io.rs",
+        "files/base/look.rs",
         "entry_kind",
         "the one kind of a folder's entry, which answers a Look",
     ),
     (
-        "files/file_io.rs",
+        "files/base/look.rs",
         "look_at_open",
         "the one look at an open file, which answers a Look",
     ),
@@ -5583,7 +5583,8 @@ fn steps_are_judged_done_in_one_place() {
     let numbers = error_numbers_named_in(&code_lines(&source("files/file_io.rs")), JUDGE);
     assert!(numbers.len() > 15, "{numbers:?}");
     let outside: Vec<(String, Vec<String>)> = (rust_sources().into_iter())
-        .filter(|(f, _)| f != "files/file_io.rs")
+        // look.rs is the looks that file_io judges by, and holds no step.
+        .filter(|(f, _)| !["files/file_io.rs", "files/base/look.rs"].contains(&f.as_str()))
         .map(|(f, text)| (f, code_lines(&text)))
         .collect();
     let on_its_own: Vec<(&str, &str)> = (LOOK_ON_ITS_OWN.iter())

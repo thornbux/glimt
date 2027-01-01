@@ -1,6 +1,6 @@
 //! Glimt's folder in the user's runtime folder, which holds its sockets and the sidecar locks.
 
-use crate::files::file_io;
+use crate::files::base::look::{look_at, look_through};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
@@ -57,10 +57,7 @@ fn glimt_folder_for(
 fn own_glimt_folder(dir: PathBuf) -> Option<PathBuf> {
     // A folder of this name may be another user's, where $XDG_RUNTIME_DIR is not private as it
     // should be (/tmp). Its sockets would be theirs to answer, and its locks theirs to hold.
-    let uid = file_io::look_through(Path::new("/proc/self"))
-        .metadata()
-        .ok()?
-        .uid();
+    let uid = look_through(Path::new("/proc/self")).metadata().ok()?.uid();
     is_own_or_missing(&dir, uid).then_some(dir)
 }
 
@@ -78,7 +75,7 @@ pub(crate) fn runtime_dir_from(set: Option<std::ffi::OsString>) -> Option<PathBu
 
 /// Not a link. `listen` makes a missing one.
 pub(crate) fn is_own_or_missing(dir: &std::path::Path, uid: u32) -> bool {
-    match file_io::look_at(dir).metadata() {
+    match look_at(dir).metadata() {
         Ok(m) => m.is_dir() && m.uid() == uid,
         Err(e) => e.kind() == std::io::ErrorKind::NotFound,
     }
