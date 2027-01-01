@@ -272,7 +272,7 @@ pub(crate) struct Zoom {
     offset: egui::Vec2,
     /// How far the image can be panned each way, in points.
     max_pan: egui::Vec2,
-    /// The scale painted last, for the status bar.
+    /// The scale that the image has once a step of the zoom has led there, also for the status bar.
     last_scale: f32,
     glide: Option<Glide>,
     /// By the last frame. `None` before the first frame of an image, and while its size is not
@@ -347,7 +347,8 @@ impl Zoom {
         let scale = target.scale * (from.scale / target.scale).powf(left);
         // The offset goes with the size, as the room to move the image does. Ahead of it or behind,
         // it would show the background beside an image larger than the view.
-        let left = match from.scale == target.scale {
+        // Two sizes that differ by a rounding alone say nothing about how far it has come.
+        let left = match (from.scale / target.scale - 1.0).abs() < 1e-3 {
             true => left,
             false => (scale - target.scale) / (from.scale - target.scale),
         };
@@ -1696,7 +1697,8 @@ impl crate::App {
     }
 
     /// Paints the shown image in `area`, fading from the one before in a slideshow. While it is
-    /// decoded, it paints `placeholder`, and otherwise why there is no image.
+    /// decoded, it paints its last texture in the same place, or else `placeholder`, and otherwise
+    /// why there is no image.
     fn paint_shown(
         &mut self,
         ctx: &egui::Context,
@@ -2596,7 +2598,10 @@ mod tests {
                 .collect()
         };
         // Another image, or one not drawn yet, is at its size at once.
+        zoom.last_scale = 2.0;
         zoom.glide();
+        assert_eq!(frames(&mut zoom, &[8.0]), [(2.0, false)]);
+        zoom.last_scale = 1.0;
         assert_eq!(frames(&mut zoom, &[9.0]), [(1.0, false)]);
         zoom.last_scale = 4.0;
         zoom.glide();
@@ -2617,6 +2622,24 @@ mod tests {
         // A step that leads to where the image is asks for no frame.
         zoom.glide();
         assert_eq!(frames(&mut zoom, &[11.0]), [(2.0, false)]);
+    }
+
+    /// + and then - lead back to a size that differs by a rounding. Risk: the offset is doubled.
+    #[test]
+    fn a_step_of_the_zoom_between_equal_sizes_moves_the_image_straight() {
+        let mut zoom = super::Zoom::default();
+        zoom.offset.y = 1000.0;
+        zoom.last_scale = 1.0 + f32::EPSILON;
+        zoom.draw_at(1.0);
+        zoom.fit();
+        zoom.last_scale = 1.0;
+        zoom.glide();
+        let offsets = [1.0, 1.02, 1.05, 1.1].map(|now| {
+            zoom.draw_at(now);
+            zoom.drawn.unwrap().offset.y
+        });
+        assert_eq!(offsets[0], 1000.0);
+        assert!(offsets.is_sorted_by(|a, b| a > b), "{offsets:?}");
     }
 
     /// Fitted from 1:1 at the image's edge. Risk: a third of the view is empty on the way.
