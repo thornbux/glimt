@@ -496,7 +496,7 @@ fn file_stamp(file: &Path) -> Option<FileStamp> {
     use std::os::unix::fs::MetadataExt;
     let m = crate::files::file_io::look_through(file).metadata().ok()?;
     #[allow(clippy::disallowed_methods)]
-    // never tells two files apart, which is crate::files::base::identity::disk_identity's
+    // never tells two files apart, which is identity::disk_identity's
     Some((m.ino(), m.modified().ok()?))
 }
 

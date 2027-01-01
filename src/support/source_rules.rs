@@ -811,7 +811,7 @@ const ALLOWED_RAW_CALLS: &[(&str, &str, &str)] = &[
     (
         "metadata/marks.rs",
         "file_stamp",
-        "never tells two files apart, which is save::disk_identity's",
+        "never tells two files apart, which is identity::disk_identity's",
     ),
     (
         "metadata/marks.rs",
