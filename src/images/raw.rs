@@ -7,13 +7,6 @@ use crate::images::decode::{DecodeError, DecodeFailure, ImageBytes};
 use crate::support::format::ShownText;
 use image::ImageDecoder;
 
-pub const EXTS: &[&str] = &[
-    "cr2", "cr3", "crw", "nef", "nrw", "arw", "sr2", "srf", "dng", "orf", "rw2", "raf", "pef",
-    "srw", "erf", "kdc", "dcr", "3fr", "fff", "iiq", "mef", "mos", "mrw", "rwl", "x3f",
-    // Sony pixel shift, GoPro (DNG inside), Panasonic before RW2.
-    "arq", "gpr", "raw",
-];
-
 /// The preview, turned upright if `rotate`.
 pub fn load_data(data: &[u8], rotate: bool) -> Result<image::DynamicImage, DecodeError> {
     let (mut img, orientation) = unturned(data)?;

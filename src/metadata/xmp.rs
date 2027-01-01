@@ -718,7 +718,7 @@ pub(crate) fn read_with_stars(path: &Path) -> (KeywordsAndComment, Option<u8>) {
 #[cfg(feature = "marks")]
 pub(crate) fn stars(path: &Path) -> Option<u8> {
     let side = own_sidecar(path).map(|side| side.map(Packet::from_bytes));
-    stars_from(&side, || match crate::files::external::is_video(path) {
+    stars_from(&side, || match crate::support::file_kinds::is_video(path) {
         true => Some(None),
         false => read_embedded(path).ok(),
     })
@@ -756,7 +756,7 @@ fn embedded(path: &Path) -> Option<Packet> {
 /// written then would start without the image's own keywords, and hide them from then on.
 fn read_embedded(path: &Path) -> Result<Option<Packet>, ShownText> {
     const JPEG: &[u8] = b"http://ns.adobe.com/xap/1.0/\0";
-    let is_raw = crate::model::listing::has_ext(path, crate::images::raw::EXTS);
+    let is_raw = crate::support::file_kinds::has_ext(path, crate::support::file_kinds::RAW_EXTS);
     let judged = |e: image::ImageError| match crate::images::save::is_failed_read(&e, is_raw) {
         true => Err(crate::tf!(
             "the metadata of {name} could not be read, and its sidecar is not written without it: {e}",
@@ -1573,7 +1573,9 @@ fn is_adobe_raw(path: &Path) -> bool {
     let ext = path
         .extension()
         .map(|e| e.to_string_lossy().to_ascii_lowercase());
-    ext.is_some_and(|ext| ext != "dng" && crate::images::raw::EXTS.contains(&ext.as_str()))
+    ext.is_some_and(|ext| {
+        ext != "dng" && crate::support::file_kinds::RAW_EXTS.contains(&ext.as_str())
+    })
 }
 
 /// `NAME.xmp`, with the extension in any case, because Capture One and Photo Mechanic write

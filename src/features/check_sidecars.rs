@@ -571,7 +571,7 @@ fn is_to_be_told(lacking: &Lacking) -> bool {
 pub(super) fn type_of(extension: &std::ffi::OsStr) -> TypeInList {
     let extension = extension.to_string_lossy().to_ascii_lowercase();
     let image = IMAGES_READ.iter().find(|(e, _)| *e == extension);
-    let is_raw = crate::images::raw::EXTS.contains(&extension.as_str());
+    let is_raw = crate::support::file_kinds::RAW_EXTS.contains(&extension.as_str());
     TypeInList {
         name: image.map_or_else(|| extension.to_uppercase(), |(_, name)| (*name).to_owned()),
         files: 0,

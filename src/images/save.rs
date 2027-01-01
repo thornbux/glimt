@@ -8,7 +8,7 @@ use crate::images::decode::{ImageBytes, Source, load_icc, start_decode_job};
 use crate::images::shared_copy::{is_motion_photo_flag, is_property_of_images_after};
 use crate::metadata::exif;
 use crate::metadata::xmp_packet::{Packet, TopLevelProperty};
-use crate::model::listing::has_ext;
+use crate::support::file_kinds::has_ext;
 use crate::support::format::{ShownText, escaped_name};
 use crate::support::lang::tr;
 use crate::support::threads::{self, Busy, Unwaited};
@@ -226,7 +226,7 @@ impl Format {
     /// The format `file` would be copied in "as the original".
     pub fn of<'a>(file: impl ImageBytes<'a>) -> Format {
         let path = file.path();
-        if crate::model::listing::is_jpeg(path) {
+        if crate::support::file_kinds::is_jpeg(path) {
             Format::Jpeg
         } else if has_ext(path, &["webp"]) && webp_lossless(file) == Some(false) {
             Format::WebPLossy
@@ -1417,7 +1417,7 @@ fn derived_metadata<'a>(
     // The EXIF block comes from the panel's reader, also for the formats the image crate cannot
     // open.
     let mut exif = exif::derived(file, how).map_err(|e| metadata_not_read(path, e))?;
-    let is_raw = has_ext(path, crate::images::raw::EXTS);
+    let is_raw = has_ext(path, crate::support::file_kinds::RAW_EXTS);
     let (mut decoder, format) = match file.image_reader() {
         Ok(reader) => {
             let format = reader.format();
@@ -1550,7 +1550,7 @@ pub(crate) fn shared_metadata<'a>(
     // A PNG without an eXIf chunk may keep its EXIF in a text chunk, as exiv2 and GIMP write it,
     // which the panel's reader unpacks (`exif::derived`).
     let path = file.path();
-    let is_png = crate::model::listing::has_ext(path, &["png"]);
+    let is_png = crate::support::file_kinds::has_ext(path, &["png"]);
     let exif = match embedded_exif {
         Some(block) => Some(block.to_vec()),
         None if is_png => {

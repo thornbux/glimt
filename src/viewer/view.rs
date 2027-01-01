@@ -2,11 +2,11 @@
 //! painting, and the wheel.
 
 use crate::files::config::Config;
-use crate::files::external::is_video;
 use crate::files::file_io::Identity;
 use crate::images::decode::jpeg_part;
 use crate::images::decode::{Decoded, ImagePart, catch_panic_as_error, decode, histogram};
 use crate::model::list::LoadedImage;
+use crate::support::file_kinds::is_video;
 use crate::support::format::{ShownText, escaped_name, fill_template};
 use crate::support::lang::tr;
 use crate::support::notice::{Notice, NoticeMessage};
@@ -493,7 +493,7 @@ impl crate::App {
             return false;
         };
         let large = !s.is_full_resolution
-            && crate::model::listing::is_jpeg(&path)
+            && crate::support::file_kinds::is_jpeg(&path)
             && is_too_large_for_one_texture(s.original_size, self.decoding.max_side)
             && self.decoding.part_failed.is_none();
         if !large {

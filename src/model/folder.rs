@@ -2456,7 +2456,7 @@ impl crate::App {
                 .any(|step| step.as_os_str().as_encoded_bytes().starts_with(b"."))
         };
         self.leave_out(ctx, |name| {
-            listing::is_hidden(name) || (folder && in_hidden_folder(name))
+            crate::support::file_kinds::is_hidden(name) || (folder && in_hidden_folder(name))
         });
     }
 

@@ -3,7 +3,7 @@
 //! are decoded frame by frame.
 
 use crate::images::colour::{ADOBE_RGB, to_display, to_srgb};
-use crate::model::listing::has_ext;
+use crate::support::file_kinds::{RAW_EXTS, has_ext};
 use crate::support::format::ShownText;
 use crate::support::format::human_size;
 use crate::support::threads::{Progress, WaitingForRoom, lock_even_if_poisoned};
@@ -895,7 +895,7 @@ pub fn decode(
             // HEIC, AVIF and video frames come from ffmpeg no larger than the box, with their real
             // size from the probe, and an SVG is drawn at the box's size. The other formats come
             // whole and are shrunk here.
-            let svg = has_ext(path, crate::model::listing::SVG_EXTS);
+            let svg = has_ext(path, crate::support::file_kinds::SVG_EXTS);
             let to_box = (crate::files::external::ffmpeg_decodes(path) || svg).then_some(max);
             let (img, icc, turn, size) = if page > 0 {
                 let (img, icc) = page_of(path, page)?;
@@ -1317,11 +1317,11 @@ pub fn icc_profile(path: &Path) -> Option<Vec<u8>> {
     // A JPEG that the decoder reads whole counts in the budget, as a decode's does.
     let _job = start_decode_job();
     #[cfg(feature = "jxl")]
-    if has_ext(path, crate::model::listing::JXL_EXTS) {
+    if has_ext(path, crate::support::file_kinds::JXL_EXTS) {
         let mut dec = jxl_oxide::integration::JxlDecoder::new(open_image_file(path).ok()?).ok()?;
         return dec.icc_profile().ok().flatten();
     }
-    if crate::files::external::is_heif(path) {
+    if crate::support::file_kinds::is_heif(path) {
         return heif_icc(path);
     }
     image_reader(path)
@@ -1392,26 +1392,26 @@ fn load_unturned<'a>(
     #[cfg(not(any(feature = "video", feature = "heic", feature = "avif", feature = "svg")))]
     let _ = max;
     #[cfg(feature = "video")]
-    if crate::files::external::is_video(path) {
+    if crate::support::file_kinds::is_video(path) {
         let (img, size) = crate::images::video::preview(path, max)?;
         return Ok((img, None, upright, size));
     }
-    if has_ext(path, raw::EXTS) {
+    if has_ext(path, RAW_EXTS) {
         let (img, turn) = file.with_counted(raw::unturned)?;
         return Ok((img, None, if rotate { turn } else { upright }, None));
     }
     #[cfg(any(feature = "heic", feature = "avif"))]
-    if crate::files::external::is_heif(path) {
+    if crate::support::file_kinds::is_heif(path) {
         let (img, size) = crate::files::external::decode_heif(path, max)?;
         return Ok((img, heif_icc(file), upright, size));
     }
     #[cfg(feature = "svg")]
-    if has_ext(path, crate::model::listing::SVG_EXTS) {
+    if has_ext(path, crate::support::file_kinds::SVG_EXTS) {
         let (img, size) = crate::images::svg::load(path, max)?;
         return Ok((img, None, upright, size));
     }
     #[cfg(feature = "jxl")]
-    if has_ext(path, crate::model::listing::JXL_EXTS) {
+    if has_ext(path, crate::support::file_kinds::JXL_EXTS) {
         let reader = file.open_reader()?;
         let mut dec = jxl_oxide::integration::JxlDecoder::new(reader)?;
         // jxl-oxide starts with no limit on what it allocates. A lossy JPEG XL needs some 24 bytes
@@ -1441,7 +1441,7 @@ fn load_unturned<'a>(
     let dec = reader.into_decoder().map_err(DecodeError::from);
     // Grey TIFFs that the image crate does not take (floats, signed) go through the tiff crate.
     let mut dec = match dec {
-        Err(e) if has_ext(path, crate::model::listing::TIFF_LIKE) => {
+        Err(e) if has_ext(path, crate::support::file_kinds::TIFF_LIKE) => {
             return tiff_page(file, 0)
                 .map(|(img, icc)| (img, icc, upright, None))
                 .map_err(|page| failure_of_a_fallback(e, page));
@@ -1519,10 +1519,10 @@ fn scaled_jpeg(
     max: [u32; 2],
     rotate: bool,
 ) -> Option<(image::DynamicImage, Option<Vec<u8>>, [usize; 2])> {
-    if crate::model::listing::is_jpeg(path) {
+    if crate::support::file_kinds::is_jpeg(path) {
         return scaled(&DecodeInput::read(path).ok()?, max, rotate, None);
     }
-    if has_ext(path, raw::EXTS) {
+    if has_ext(path, RAW_EXTS) {
         // As in raw::load, the orientation comes from the RAW itself when it has one, and there
         // is no profile.
         let from = |data: &[u8]| {
@@ -1863,7 +1863,7 @@ pub fn decode_glimts_own_image(bytes: &'static [u8]) -> Result<image::DynamicIma
 /// grey at the bottom.
 pub fn check_decodes(path: &Path) -> Result<(), DecodeError> {
     catch_panic_as_decode_error(|| decode(path, [64, 64], false, 0).map(drop))?;
-    if crate::model::listing::is_jpeg(path) && !is_whole_jpeg_file(path)? {
+    if crate::support::file_kinds::is_jpeg(path) && !is_whole_jpeg_file(path)? {
         let cause = ShownText::untranslated("cut off: the JPEG has no end");
         return Err(DecodeError::new(DecodeFailure::OfTheFile, cause));
     }
@@ -2147,12 +2147,12 @@ fn noted_if_failed<T>(result: std::io::Result<T>) -> std::io::Result<T> {
 pub fn dimensions(path: &Path) -> Option<(u32, u32)> {
     // A file that is read whole for its size counts in the budget, as a decode's does.
     let _job = start_decode_job();
-    if crate::model::listing::is_jpeg(path)
+    if crate::support::file_kinds::is_jpeg(path)
         && let Some(size) = jpeg_head_size(path)
     {
         return Some(size);
     }
-    if has_ext(path, raw::EXTS) {
+    if has_ext(path, RAW_EXTS) {
         // The head first, as for a thumbnail. Find Duplicates over a folder of 50 MB RAWs then
         // reads the whole of one only when its first part has no preview.
         if let Some(p) = raw::preview(&read_head(path, 8 << 20).ok()?) {
@@ -3783,7 +3783,7 @@ mod tests {
     /// writes only as PPM (PBM, PGM, PAM) are written by hand.
     #[test]
     fn every_listed_extension_is_decoded() {
-        use crate::model::listing::{EXTS, TIFF_LIKE};
+        use crate::support::file_kinds::{EXTS, TIFF_LIKE};
         let dir = temp_dir();
         let pam_head = b"P7\nWIDTH 6\nHEIGHT 4\nDEPTH 3\nMAXVAL 255\nTUPLTYPE RGB\nENDHDR\n";
         let by_hand: [(&str, Vec<u8>); 3] = [

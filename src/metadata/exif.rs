@@ -1169,18 +1169,18 @@ fn read_exif_block_up_to_the_cap<'a>(
     // A RAW or HEIC whose EXIF is not in its first MB, or a JPEG under another name, is read whole,
     // by several threads at once in the sort by date and the "exif:" search.
     let _job = crate::images::decode::start_decode_job();
-    if crate::model::listing::has_ext(path, crate::images::raw::EXTS) {
+    if crate::support::file_kinds::has_ext(path, crate::support::file_kinds::RAW_EXTS) {
         return crate::images::raw::exif(file);
     }
     #[cfg(feature = "jxl")]
-    if crate::model::listing::has_ext(path, crate::model::listing::JXL_EXTS) {
+    if crate::support::file_kinds::has_ext(path, crate::support::file_kinds::JXL_EXTS) {
         let mut dec = jxl_oxide::integration::JxlDecoder::new(file.open_reader()?)
             .map_err(|e| std::io::Error::other(e.to_string()))?;
         return block_from_decoder(file, &mut dec);
     }
     // HEIC and AVIF keep the EXIF block as an item of its own, "Exif\0\0" and a TIFF header. It is
     // usually in the first MB. A MB of it is read at most.
-    if crate::files::external::is_heif(path) {
+    if crate::support::file_kinds::is_heif(path) {
         let find = |data: &[u8]| {
             let at = (data.windows(8))
                 .position(|w| w.starts_with(b"Exif\0\0") && matches!(&w[6..], b"II" | b"MM"))?;
@@ -1197,7 +1197,7 @@ fn read_exif_block_up_to_the_cap<'a>(
             (None, false) => Ok(find(&file.all_bytes()?)),
         };
     }
-    if crate::model::listing::is_jpeg(path)
+    if crate::support::file_kinds::is_jpeg(path)
         && let Some(exif) = jpeg_app1(file, b"Exif\0\0")
     {
         return Ok(exif);
@@ -1205,13 +1205,13 @@ fn read_exif_block_up_to_the_cap<'a>(
     // Once, by the png crate, as the date sort and the search read every PNG of a folder: the image
     // crate would open one without an eXIf chunk a second time for its text. One the png crate
     // cannot read is read again below, which tells why.
-    if crate::model::listing::has_ext(path, &["png"])
+    if crate::support::file_kinds::has_ext(path, &["png"])
         && let Ok(exif) = png_exif(file)
     {
         return Ok(exif);
     }
     // Also of one whose pixels no decoder here reads, and without opening it twice.
-    if crate::model::listing::has_ext(path, crate::model::listing::TIFF_LIKE)
+    if crate::support::file_kinds::has_ext(path, crate::support::file_kinds::TIFF_LIKE)
         && let Some(exif) = tiff_exif(&mut file.open_reader()?)?
     {
         return Ok(exif);
@@ -1779,12 +1779,18 @@ pub fn block_from_decoder<'a>(
 ) -> std::io::Result<Option<Vec<u8>>> {
     let exif = dec.exif_metadata().map_err(std::io::Error::other)?;
     match exif {
-        None if crate::model::listing::has_ext(file.path(), &["png"]) => match png_exif(file) {
-            // A file named .png that the decoder read as another format holds no PNG chunks.
-            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => Ok(None),
-            read => read,
-        },
-        None if crate::model::listing::has_ext(file.path(), crate::model::listing::TIFF_LIKE) => {
+        None if crate::support::file_kinds::has_ext(file.path(), &["png"]) => {
+            match png_exif(file) {
+                // A file named .png that the decoder read as another format holds no PNG chunks.
+                Err(e) if e.kind() == std::io::ErrorKind::InvalidData => Ok(None),
+                read => read,
+            }
+        }
+        None if crate::support::file_kinds::has_ext(
+            file.path(),
+            crate::support::file_kinds::TIFF_LIKE,
+        ) =>
+        {
             Ok(tiff_exif(&mut file.open_reader()?)?.flatten())
         }
         exif => Ok(exif),

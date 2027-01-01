@@ -4,11 +4,6 @@
 use crate::images::decode::{DecodeError, DecodeFailure};
 use std::path::Path;
 
-pub const EXTS: &[&str] = &[
-    "mp4", "m4v", "mkv", "webm", "avi", "mov", "mpg", "mpeg", "wmv", "flv", "3gp", "ts", "mts",
-    "m2ts",
-];
-
 /// One second in (the very first frame is often black), or the first frame of shorter videos, no
 /// larger than `max` if given, and then the video's real size. ffmpeg applies the rotation stored
 /// in the video.

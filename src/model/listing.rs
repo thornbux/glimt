@@ -1,47 +1,17 @@
-//! The file list: which files are images (by extension and file type), reading a folder or a tree
-//! of them, and sorting them.
+//! The file list: which files are listed, reading a folder or a tree of them, and sorting them.
 
-use crate::files::external::{is_heif, is_video};
 use crate::files::file_io::Identity;
 use crate::images::save::DiskIdentity;
+use crate::metadata::exif;
+use crate::support::file_kinds::{
+    EXTS, JXL_EXTS, RAW_EXTS, SVG_EXTS, has_ext, is_heif, is_hidden, is_video,
+};
 use crate::support::notice::Failure;
 use crate::support::threads::lock_even_if_poisoned;
-use crate::{images::raw, metadata::exif};
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-
-pub const EXTS: &[&str] = &[
-    "jpg", "jpeg", "png", "webp", "gif", "tif", "tiff", "bmp", "ico", "qoi", "pbm", "pgm", "ppm",
-    "pnm", "pam", "hdr", "lsm", "gel",
-];
-
-/// TIFF under other names: Zeiss LSM microscopy and GE Typhoon gels (square-root coded, shown as
-/// stored). Only their first page: an LSM file's others are thumbnails.
-pub const TIFF_LIKE: &[&str] = &["tif", "tiff", "lsm", "gel"];
-
-/// iPhone photos, decoded by ffmpeg.
-pub const HEIC_EXTS: &[&str] = if cfg!(feature = "heic") {
-    &["heic", "heif", "hif"]
-} else {
-    &[]
-};
-
-/// Decoded by ffmpeg (dav1d).
-pub const AVIF_EXTS: &[&str] = if cfg!(feature = "avif") {
-    &["avif"]
-} else {
-    &[]
-};
-
-pub const JXL_EXTS: &[&str] = if cfg!(feature = "jxl") { &["jxl"] } else { &[] };
-
-pub const SVG_EXTS: &[&str] = if cfg!(feature = "svg") {
-    &["svg", "svgz"]
-} else {
-    &[]
-};
 
 /// Each order with its config value and menu label. "modified" is what the menu calls "date", the
 /// name it had before the other dates came. Glimt 0.106 and older wrote it "date", which the
@@ -1010,7 +980,7 @@ impl Types {
     /// A name in a list, by its ending alone. An added format counts as an image, as looking it up
     /// reads the formats' files, and it never has the ending of a RAW file or a video.
     pub fn hold_name(self, name: &Path) -> bool {
-        let (raw, video) = (has_ext(name, raw::EXTS), is_video(name));
+        let (raw, video) = (has_ext(name, RAW_EXTS), is_video(name));
         (raw && self.raw) || (video && self.videos) || (!raw && !video && self.images)
     }
 
@@ -1531,16 +1501,6 @@ impl ReadAlone {
     }
 }
 
-/// By its name: the one test, wherever Glimt treats JPEG in a way of its own.
-pub fn is_jpeg(path: &Path) -> bool {
-    has_ext(path, &["jpg", "jpeg"])
-}
-
-pub fn has_ext(path: &Path, exts: &[&str]) -> bool {
-    let ext = path.extension().and_then(|e| e.to_str());
-    ext.is_some_and(|e| exts.contains(&e.to_ascii_lowercase().as_str()))
-}
-
 /// `*` is the old name without extension, a run of `#` the number `n` with that many digits; the
 /// old extension is kept. As bytes: an old name that is not UTF-8 (Latin-1 from an old camera)
 /// keeps its letters.
@@ -1571,12 +1531,6 @@ pub fn is_listed(path: &Path, types: Types) -> bool {
     (types.hidden || !is_hidden(path)) && is_listed_type(path, types)
 }
 
-/// A name starting with a dot.
-pub fn is_hidden(path: &Path) -> bool {
-    path.file_name()
-        .is_some_and(|n| n.as_encoded_bytes().starts_with(b"."))
-}
-
 /// Why `name` cannot be the new name of a file, a folder or a collection. One that starts with a
 /// dot is refused unless `hidden_shown`, because the file would vanish from the list.
 pub fn refused_name(name: &str, hidden_shown: bool) -> Option<Failure> {
@@ -1600,7 +1554,7 @@ pub fn refused_name(name: &str, hidden_shown: bool) -> Option<Failure> {
 fn is_listed_type(path: &Path, types: Types) -> bool {
     (types.images
         && (built_in_image(path) || crate::images::added_formats::for_path(path).is_some()))
-        || (types.raw && has_ext(path, raw::EXTS))
+        || (types.raw && has_ext(path, RAW_EXTS))
         || (types.videos && is_video(path))
 }
 
@@ -1610,7 +1564,7 @@ fn built_in_image(path: &Path) -> bool {
 
 /// An added format is not asked.
 pub fn built_in_format(path: &Path) -> bool {
-    built_in_image(path) || has_ext(path, raw::EXTS) || is_video(path)
+    built_in_image(path) || has_ext(path, RAW_EXTS) || is_video(path)
 }
 
 /// `dir` and every folder below it, one at a time. A folder reached again through a link or a bind

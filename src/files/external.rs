@@ -5,7 +5,7 @@
 
 #[cfg(any(feature = "video", feature = "heic", feature = "avif"))]
 use crate::images::decode::{DecodeError, DecodeFailure};
-use crate::model::listing::{AVIF_EXTS, HEIC_EXTS, has_ext};
+use crate::support::file_kinds::{is_heif, is_video};
 use crate::support::format::ShownText;
 use crate::support::format::escaped_name;
 use crate::support::threads::lock_even_if_poisoned;
@@ -154,11 +154,6 @@ pub struct Login {
     pub user: String,
     pub domain: String,
     pub password: String,
-}
-
-/// HEIC or AVIF. Both are HEIF files and are decoded the same way.
-pub fn is_heif(path: &Path) -> bool {
-    has_ext(path, HEIC_EXTS) || has_ext(path, AVIF_EXTS)
 }
 
 /// At `at` seconds, no larger than `max`.
@@ -640,16 +635,6 @@ pub fn djpeg_part(
             ShownText::untranslated("djpeg failed"),
         ))),
     }
-}
-
-#[cfg(feature = "video")]
-pub fn is_video(path: &Path) -> bool {
-    has_ext(path, crate::images::video::EXTS)
-}
-
-#[cfg(not(feature = "video"))]
-pub fn is_video(_: &Path) -> bool {
-    false
 }
 
 /// The local path of a URI (smb://, sftp:// …), mounted with gio first if needed. GVfs puts mounted

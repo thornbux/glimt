@@ -24,7 +24,7 @@ holds only its `mod` lines, and a new module goes into the folder of what it doe
 | `src/model/folder.rs` | Opening and listing folders and collections, following changes, the status bar's sizes |
 | `src/model/listing_thread.rs` | The thread that reads the place shown (`Listing`): what it sends, a tree's parts, and what of a tree it reads again |
 | `src/model/selection.rs` | Moving through the list, and the selection |
-| `src/model/listing.rs` | Image extensions (`EXTS`), reading a folder or tree, sorting (`Sort`) |
+| `src/model/listing.rs` | Reading a folder or tree, sorting (`Sort`) |
 | `src/model/saved_list.rs` | The saved file lists: a folder's list kept in `$XDG_CACHE_HOME/glimt/lists`, shown at once when it opens again |
 | `src/model/collections.rs` | Collections: Geeqie `.gqv` files of images from any folders |
 | `src/model/search.rs` | The search and its terms, and the EXIF index |
@@ -103,6 +103,7 @@ holds only its `mod` lines, and a new module goes into the folder of what it doe
 | `src/support/test_hooks.rs` | The release tests' hook (feature `test-hooks`): where a widget was drawn (`noted`) |
 | `src/support/test_support.rs` | What tests start from: `app_on`, `contract_folder`, `broken`, `SimulatedShare`, whose rules answer file_io's raw calls before the disk and after it, `KilledJob`, a job killed in a child process at each moment and the next start after it, and `Seeded`, the numbers of a seed for `broken` and the property tests' cases |
 | `src/support/threads.rs` | Threads: how many for each kind of work, `Receiving`, `AnswerSender`, `catch_panic` |
+| `src/support/file_kinds.rs` | Which kind a file is, by its extension: image (`EXTS`), RAW, video, JPEG, HEIF |
 | `src/support/format.rs` | Text for the user: sizes, counts, times, templates |
 | `src/support/instance.rs` | The ID of this Glimt in the names of its sockets, logs and hidden files |
 | `src/support/lang.rs` | The languages: the `.po` files, `tr`/`tf!`, the plural rules |

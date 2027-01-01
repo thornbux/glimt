@@ -136,7 +136,7 @@ every language but `no_nb.po`. How, and what the tests of `lang` hold, is in
     the menu does happens there too (`source_rules::settings_change_through_their_setters`).
   - The rules: docs/FROZEN.md.
 - **A format:** built in when the `image` crate reads it with no new dependency (its feature in
-  `Cargo.toml`, the extension in `listing::EXTS`, a test in `decode.rs`). Otherwise it is an
+  `Cargo.toml`, the extension in `file_kinds::EXTS`, a test in `decode.rs`). Otherwise it is an
   added format in `examples/formats` (read by `src/images/added_formats.rs`) with a check in
   `tests.sh`, not code or a dependency in Glimt.
 - **An optional feature** (chosen when building, not a tool): a Cargo feature in `[features]`

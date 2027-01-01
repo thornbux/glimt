@@ -1,9 +1,9 @@
 //! Edit → Crop: a part of the shown image dragged out over it, saved as a new file beside it.
 
-#[cfg(feature = "video")]
-use crate::files::external::is_video;
 use crate::files::file_io::Transfer;
 use crate::files::file_ops::{FilesMoved, Names, OperationReport};
+#[cfg(feature = "video")]
+use crate::support::file_kinds::is_video;
 use crate::support::lang::tr;
 use crate::tf;
 use crate::ui::menus::{DrawShown, PaintShown};

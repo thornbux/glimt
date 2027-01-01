@@ -2,11 +2,11 @@
 //! the rubber band, and the status bar under it.
 
 use crate::files::config::{sort_folders_from, sort_folders_path};
-use crate::files::external::is_video;
 use crate::files::file_io::{Identity, is_another_file};
 use crate::files::jobs::{Job, JobState, StopButton};
 use crate::model::folder::{REST_AFTER_LISTING, add_sent_sizes};
 use crate::model::listing::{ImagesAwaited, ReadsFirst, SORTS, Types, list_folder};
+use crate::support::file_kinds::is_video;
 use crate::support::format::{
     NOT_COUNTED_ON_A_SHARE, ShownText, count, escaped_file_name, escaped_name, human_size,
     middle_cut, shown_time, size_text, thousands,

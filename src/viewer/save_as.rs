@@ -1,13 +1,13 @@
 //! File → Save As: the shown image saved again, smaller or in another format, never over the image
 //! itself.
 
-#[cfg(feature = "video")]
-use crate::files::external::is_video;
 use crate::files::file_io::{FileFingerprint, PickedFiles, Transfer};
 use crate::files::file_ops::{FilesMoved, Names, OperationReport};
 use crate::images::decode;
 use crate::images::save;
 use crate::images::save::{CopyAs, Format};
+#[cfg(feature = "video")]
+use crate::support::file_kinds::is_video;
 use crate::support::format::{ShownText, escaped_file_name, escaped_name};
 use crate::support::lang::tr;
 use crate::support::test_hooks::noted;

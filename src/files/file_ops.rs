@@ -2004,7 +2004,7 @@ impl crate::App {
             self.notice.keep_until_drawn(held.into());
             return false;
         }
-        let jpeg = crate::model::listing::is_jpeg(&path);
+        let jpeg = crate::support::file_kinds::is_jpeg(&path);
         // The turn is meant for the picture decoded and shown. A file that has taken its name
         // since, or was written anew, is not turned with it.
         let decoded = (self.list.loaded_images().values())
