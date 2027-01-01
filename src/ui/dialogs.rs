@@ -1082,14 +1082,11 @@ impl crate::App {
                 }
             });
         });
-        let list = || {
-            self.file_operations
-                .names_left()
-                .map(|(list, _)| list.to_owned())
-        };
-        if let Some(list) = list().filter(|_| copy) {
-            self.file_operations.copies_something_else();
-            ctx.copy_text(list);
+        let list = (self.file_operations.names_left())
+            .filter(|_| copy || save)
+            .map(|(list, _)| list.to_owned());
+        if let Some(list) = list.clone().filter(|_| copy) {
+            self.file_operations.copy_text(ctx, list);
             if let Some(kept) = self.file_operations.names_left_kept() {
                 kept.store(true, std::sync::atomic::Ordering::Relaxed);
             }
@@ -1099,7 +1096,7 @@ impl crate::App {
                     are left as they are.",
             ));
         }
-        if let Some(list) = list().filter(|_| save) {
+        if let Some(list) = list.filter(|_| save) {
             self.pick(ctx, Pick::SaveNamesLeft(list));
         }
         if leave {

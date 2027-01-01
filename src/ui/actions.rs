@@ -15,7 +15,7 @@ use crate::support::format::count;
 use crate::support::format::{ShownText, thousands};
 use crate::support::lang::tr;
 use crate::support::threads::lock_even_if_poisoned;
-use crate::support::threads::{self, Busy, Unwaited};
+use crate::support::threads::{self, Busy, Took, Unwaited};
 use crate::ui::dialogs::{Pick, Prompt};
 use crate::viewer::pan::PanView;
 use crate::viewer::view::LAYOUTS;
@@ -1640,7 +1640,7 @@ impl crate::App {
         let copy = self.file_operations.copy_files_from(rx);
         threads::spawn_answering(tx, ctx, move || {
             // arboard leaves out a file that is gone. They are looked up before the copy waits for
-            // its turn, as that is what takes long on a share.
+            // its turn, so that arboard's own look finds most of them known.
             let gone = (paths.iter())
                 .filter(|p| crate::files::file_io::is_surely_gone(p))
                 .count();
@@ -1659,7 +1659,14 @@ impl crate::App {
     }
 
     pub(crate) fn receive_files_copied(&mut self) {
-        let text = match self.file_operations.take_files_copied() {
+        let copied = match self.file_operations.take_files_copied() {
+            Took::Answer((copied, _pointer)) => copied,
+            Took::Gone => {
+                return self.tell_background_stopped(tr("Copy Files to Clipboard"));
+            }
+            Took::Nothing => return,
+        };
+        let text = match copied {
             None | Some((Ok(()), 0)) => return,
             Some((Ok(()), 1)) => tr("1 is no longer there."),
             Some((Ok(()), n)) => tf!("{n} are no longer there.", n = thousands(n)),

@@ -152,6 +152,8 @@ pub(crate) struct FilesClipboard {
     open: Arc<Mutex<Option<arboard::Clipboard>>>,
     /// The number of the copy asked for last, of files or of anything else.
     newest: Arc<AtomicUsize>,
+    /// The threads that are setting it, one at most.
+    setting: Arc<AtomicUsize>,
 }
 
 /// One copy of files. Only the newest copy reaches the clipboard, also when an older one is looked
@@ -162,6 +164,11 @@ pub(crate) struct FilesCopy {
 }
 
 impl FilesClipboard {
+    /// By a thread, which a slow share may hold. What was copied since must wait for it.
+    fn is_being_set(&self) -> bool {
+        self.setting.load(Ordering::Acquire) > 0
+    }
+
     fn start_copy(&self) -> FilesCopy {
         FilesCopy {
             clipboard: self.clone(),
@@ -178,7 +185,9 @@ impl FilesCopy {
         set: impl FnOnce(&mut Option<arboard::Clipboard>) -> R,
     ) -> Option<R> {
         let mut open = lock_even_if_poisoned(&self.clipboard.open);
-        let is_newest = self.clipboard.newest.load(Ordering::Acquire) == self.number;
+        let _setting = Working::new(&self.clipboard.setting);
+        // Not a plain load: a copy that raises the number after this must see that it is being set.
+        let is_newest = self.clipboard.newest.fetch_add(0, Ordering::AcqRel) == self.number;
         is_newest.then(|| set(&mut open))
     }
 }
@@ -455,6 +464,8 @@ pub(crate) struct FileOperations {
     files_copied_rx: Receiving<(FilesCopied, Working)>,
     /// For the clipboard. egui takes an image only during a frame.
     clip_rx: Receiving<(Option<egui::ColorImage>, Working)>,
+    /// Copied while files were being set, so it goes to the clipboard once they are there.
+    text_to_copy: Option<String>,
     /// For what waits for a look at a folder, once the look has answered or been given up
     /// (`wait_for_look_up_before_the_job`). The sender is kept, so the receiver lasts as long as
     /// the window.
@@ -530,6 +541,7 @@ impl FileOperations {
             files_clipboard: FilesClipboard::default(),
             files_copied_rx: Receiving::none(),
             clip_rx: Receiving::none(),
+            text_to_copy: None,
             real_folder_tx,
             real_folder_found: Receiving::of(real_folder_found),
             real_folders_awaited: Arc::default(),
@@ -894,10 +906,30 @@ impl FileOperations {
         self.clip_rx = Receiving::of(rx);
     }
 
-    /// Something other than files goes to the clipboard, so files still being looked up must not
-    /// replace it.
-    pub(crate) fn copies_something_else(&self) {
+    /// Something other than files goes to the clipboard, so what was copied before and is still on
+    /// its way must not replace it.
+    fn copies_something_else(&mut self) {
         drop(self.files_clipboard.start_copy());
+        self.clip_rx = Receiving::none();
+        self.text_to_copy = None;
+    }
+
+    pub(crate) fn copy_text(&mut self, ctx: &egui::Context, text: String) {
+        self.copies_something_else();
+        match self.files_clipboard.is_being_set() {
+            true => self.text_to_copy = Some(text),
+            false => ctx.copy_text(text),
+        }
+    }
+
+    /// Once the files copied before it are set, whose thread asks for a frame.
+    pub(crate) fn copy_text_that_waited(&mut self, ctx: &egui::Context) {
+        if self.text_to_copy.is_some()
+            && !self.files_clipboard.is_being_set()
+            && let Some(text) = self.text_to_copy.take()
+        {
+            ctx.copy_text(text);
+        }
     }
 
     /// For the thread that looks the files up and answers through `rx`. An image still being
@@ -907,20 +939,22 @@ impl FileOperations {
         rx: mpsc::Receiver<(FilesCopied, Working)>,
     ) -> FilesCopy {
         self.clip_rx = Receiving::none();
+        self.text_to_copy = None;
         self.files_copied_rx = Receiving::of(rx);
         self.files_clipboard.start_copy()
     }
 
-    pub(crate) fn take_files_copied(&mut self) -> FilesCopied {
-        match self.files_copied_rx.take() {
-            Took::Answer((copied, _pointer)) => copied,
-            Took::Gone | Took::Nothing => None,
-        }
+    pub(crate) fn take_files_copied(&mut self) -> Took<(FilesCopied, Working)> {
+        self.files_copied_rx.take()
     }
 
     /// For the clipboard, with the busy pointer that the window drops once the image is on it.
     /// `None` also when the decode failed, which its thread told.
     pub(crate) fn take_image(&mut self) -> Option<(egui::ColorImage, Working)> {
+        // Files copied before it come first, or they would replace it.
+        if self.files_clipboard.is_being_set() {
+            return None;
+        }
         match self.clip_rx.take() {
             Took::Answer((Some(image), pointer)) => Some((image, pointer)),
             Took::Answer((None, _)) | Took::Gone | Took::Nothing => None,
@@ -2497,8 +2531,7 @@ impl crate::App {
         let paths: Vec<String> = (targets.iter())
             .map(|&i| copied_path(&self.path(i), quote))
             .collect();
-        self.file_operations.copies_something_else();
-        ctx.copy_text(paths.join(" "));
+        self.file_operations.copy_text(ctx, paths.join(" "));
     }
 
     /// Only the name is asked for, without the folders that a list with subfolders gives it.
@@ -2817,6 +2850,17 @@ mod tests {
             app.run(&ctx, action);
             assert!(!set(&files), "{action:?}");
         }
+
+        // A text copied while a share still holds the files comes after them.
+        let files = app.file_operations.files_clipboard.start_copy();
+        let is_set = files.unless_outdated(|_| {
+            app.run(&ctx, Action::CopyPath);
+            app.file_operations.copy_text_that_waited(&ctx);
+            app.file_operations.text_to_copy.is_some()
+        });
+        assert_eq!(is_set, Some(true));
+        app.file_operations.copy_text_that_waited(&ctx);
+        assert!(app.file_operations.text_to_copy.is_none());
     }
 
     /// Risk: the files that are left out are not told of.
