@@ -5,6 +5,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.4.0] - 2027-01-01
+
 ### Changed
 
 - Zooming with the keys and buttons, 1:1 and the fit modes glides to the new size, as the wheel does. It
@@ -6099,7 +6101,8 @@ The first release. Glimt is not 1.0 yet: it is in daily use, but expect rough ed
 - Remote control from the command line: `glimt --remote` and `--remote-all`.
 - Remembers the folder, window size and position.
 
-[Unreleased]: https://github.com/thornbux/glimt/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/thornbux/glimt/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/thornbux/glimt/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/thornbux/glimt/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/thornbux/glimt/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/thornbux/glimt/compare/v1.0.0...v1.1.0
