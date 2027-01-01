@@ -151,6 +151,7 @@ impl crate::App {
         }
         self.viewing = Viewing::default();
         self.decoding.forget_zoomed_part();
+        self.zoom.end_glide();
     }
 
     /// The file `delta` rows from the shown one, in the order the list shows; clamped at the ends,

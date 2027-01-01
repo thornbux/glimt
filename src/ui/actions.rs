@@ -1484,7 +1484,10 @@ impl crate::App {
             | Action::Flip => self.turn(action),
             Action::ZoomIn => self.zoom_by(1.25),
             Action::ZoomOut => self.zoom_by(0.8),
-            Action::Zoom1To1 => self.zoom.one_to_one(),
+            Action::Zoom1To1 => {
+                self.zoom.one_to_one();
+                self.zoom.glide();
+            }
             // Modes that stay for the next images, as ImageGlass's; X goes back to the whole.
             Action::ZoomFit | Action::FitWidth | Action::FitHeight | Action::FitFill => {
                 self.set_fit_mode(action)

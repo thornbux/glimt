@@ -43,6 +43,9 @@ const NOTICE_PADDING: f32 = 16.0;
 /// With the gap after it.
 const NOTICE_SIGN: f32 = 30.0;
 
+/// How long a step of the zoom takes to reach the new size, in seconds.
+const GLIDE_TIME: f64 = 0.15;
+
 /// A texture shown and its image's size, which a fade goes from.
 type ShownTexture = (egui::TextureHandle, [usize; 2]);
 
@@ -237,14 +240,43 @@ impl Decoding {
     }
 }
 
+/// A step of the zoom on its way: the image is drawn from where it was to where it is to be.
+struct Glide {
+    /// By egui's clock. `None` until the first frame after the step.
+    start: Option<f64>,
+    from: Drawn,
+}
+
+/// The scale and the offset that the image is drawn at.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Drawn {
+    scale: f32,
+    offset: egui::Vec2,
+}
+
+impl Drawn {
+    /// The rectangle of an image that this is drawn of, when it would be `at` once `target` is
+    /// reached.
+    // shortcut: an image in another pane that fits at another scale follows the shown one's change
+    // of size, so it may jump as the step begins; give each pane its own if that disturbs.
+    fn of(self, at: egui::Rect, target: Drawn) -> egui::Rect {
+        let moved = at.center() + self.offset - target.offset;
+        egui::Rect::from_center_size(moved, at.size() * (self.scale / target.scale))
+    }
+}
+
 pub(crate) struct Zoom {
-    /// Screen pixels per image pixel. `None` fits the window.
+    /// Screen pixels per image pixel. `None` fits the window. It is where a step of the zoom leads,
+    /// from the moment the step is taken, as `offset` and `last_scale` are.
     level: Option<f32>,
     offset: egui::Vec2,
     /// How far the image can be panned each way, in points.
     max_pan: egui::Vec2,
     /// The scale painted last, for the status bar.
     last_scale: f32,
+    glide: Option<Glide>,
+    /// By the last frame.
+    drawn: Drawn,
     /// Notches not yet turned into an image step (wheel_zoom off).
     wheel_notches: f32,
 }
@@ -256,12 +288,60 @@ impl Default for Zoom {
             offset: egui::Vec2::ZERO,
             max_pan: egui::Vec2::ZERO,
             last_scale: 1.0,
+            glide: None,
+            drawn: Drawn {
+                scale: 1.0,
+                offset: egui::Vec2::ZERO,
+            },
             wheel_notches: 0.0,
         }
     }
 }
 
 impl Zoom {
+    /// Has the next frames draw the image on its way from where it is now to where the step just
+    /// taken leads.
+    pub(crate) fn glide(&mut self) {
+        self.glide = Some(Glide {
+            start: None,
+            from: self.drawn,
+        });
+    }
+
+    /// Draws the image where it is to be at once, as for another image, the wheel and a drag.
+    pub(crate) fn end_glide(&mut self) {
+        self.glide = None;
+    }
+
+    fn target(&self) -> Drawn {
+        Drawn {
+            scale: self.last_scale,
+            offset: self.offset,
+        }
+    }
+
+    /// Works out what the frame at `now` draws. Returns whether another frame is needed.
+    fn draw_at(&mut self, now: f64) -> bool {
+        let target = self.target();
+        self.drawn = target;
+        let Some(glide) = &mut self.glide else {
+            return false;
+        };
+        let t = ((now - *glide.start.get_or_insert(now)) / GLIDE_TIME) as f32;
+        if t >= 1.0 || glide.from == target {
+            self.glide = None;
+            return false;
+        }
+        // Eased out, and the size by the same factor in the same time.
+        let left = (1.0 - t).powi(3);
+        let from = glide.from;
+        self.drawn = Drawn {
+            scale: target.scale * (from.scale / target.scale).powf(left),
+            offset: target.offset + (from.offset - target.offset) * left,
+        };
+        true
+    }
+
     pub(crate) fn fit(&mut self) {
         self.level = None;
         self.offset = egui::Vec2::ZERO;
@@ -282,6 +362,7 @@ impl Zoom {
 
     /// Moves the image by `d` points, no further than it can go.
     pub(crate) fn pan_by(&mut self, d: egui::Vec2) {
+        self.end_glide();
         self.offset = (self.offset + d).clamp(-self.max_pan, self.max_pan);
     }
 
@@ -953,6 +1034,7 @@ impl crate::App {
     pub(crate) fn zoom_by(&mut self, factor: f32) {
         self.zoom.level =
             Some((self.zoom.level.unwrap_or(self.zoom.last_scale) * factor).clamp(0.02, 32.0));
+        self.zoom.glide();
     }
 
     /// Paints image `i` in `rect`, as pane `k` or as the compared image, zoomed as the shown one
@@ -981,6 +1063,7 @@ impl crate::App {
         let look = (self.config.enlarge_small_images, self.config.fit_mode);
         let zoom = zoom.map(|z| (z, self.zoom.offset));
         let (at, scale) = placed(rect, loaded.original_size, ppp, look, zoom);
+        let at = self.zoom.drawn.of(at, self.zoom.target());
         let uv = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
         let p = ui.painter().with_clip_rect(rect);
         let shown = match &fade {
@@ -1309,6 +1392,15 @@ impl crate::App {
                 let scale = self.zoom.level.unwrap_or(fit);
                 self.zoom.last_scale = scale;
                 self.pan_within(&response, area, scale, ppp);
+                // The crop's frame is drawn where the image is to be.
+                let is_still = self.viewing.crop.is_some()
+                    || self.desktop_settings.look().motion != theme::Motion::Full;
+                if is_still {
+                    self.zoom.end_glide();
+                }
+                if self.zoom.draw_at(ctx.input(|i| i.time)) {
+                    ctx.request_repaint();
+                }
                 self.decode_again_if_needed(area, ppp, scale, long);
                 self.paint_blurred_background(ui, area, several);
                 self.paint_shown(ctx, ui, area, scale, max_fit);
@@ -1372,6 +1464,7 @@ impl crate::App {
         .or(self.decoding.last_drawn.as_ref().map(|d| d.1));
         if let Some([w, h]) = orig.map(|o| self.turned_size(o)) {
             if response.dragged() && self.viewing.crop.is_none() {
+                self.zoom.end_glide();
                 self.zoom.offset += response.drag_delta();
             }
             let size = egui::vec2(w as f32, h as f32) * scale / ppp;
@@ -1588,6 +1681,7 @@ impl crate::App {
             ) * scale
                 / ppp;
             let rect = egui::Rect::from_center_size(area.center() + self.zoom.offset, size);
+            let rect = self.zoom.drawn.of(rect, self.zoom.target());
             let tex = self.texture(loaded, ctx);
             // Zoom makes it overflow its pane.
             let clip = ui.clip_rect();
@@ -1787,6 +1881,7 @@ impl crate::App {
             let old = self.zoom.level.unwrap_or(fit);
             let new = (old * factor).clamp(0.02, 32.0);
             self.zoom.level = Some(new);
+            self.zoom.end_glide();
             if let Some(p) = response.hover_pos() {
                 // The panes share the offset, so the zoom is about the centre of the one under the
                 // pointer.
@@ -1909,6 +2004,7 @@ impl crate::App {
     /// These modes stay for the next images, until X.
     pub(crate) fn set_fit_mode(&mut self, action: Action) {
         self.zoom.fit();
+        self.zoom.glide();
         self.config.fit_mode = match action {
             Action::FitWidth => 1,
             Action::FitHeight => 2,
@@ -2443,6 +2539,55 @@ mod tests {
         app.decoding.last_drawn = Some((sharp, [4, 4], file));
         let placeholder = app.placeholder().unwrap();
         assert_eq!((placeholder.0.id(), placeholder.2), (thumbnail.id(), true));
+    }
+
+    /// Risk: an image that overshoots, or a window that goes on drawing frames for nothing.
+    #[test]
+    fn a_step_of_the_zoom_is_drawn_from_where_the_image_is() {
+        let mut zoom = super::Zoom::default();
+        let frames = |zoom: &mut super::Zoom, times: &[f64]| -> Vec<(f32, bool)> {
+            (times.iter())
+                .map(|&now| {
+                    let goes_on = zoom.draw_at(now);
+                    (zoom.drawn.scale, goes_on)
+                })
+                .collect()
+        };
+        zoom.last_scale = 4.0;
+        zoom.glide();
+        // The clock starts with the first frame, however late it comes.
+        let drawn = frames(&mut zoom, &[10.0, 10.05, 10.1]);
+        assert_eq!(drawn[0], (1.0, true));
+        assert!(
+            drawn
+                .windows(2)
+                .all(|d| d[0].0 < d[1].0 && d[1].0 < 4.0 && d[1].1)
+        );
+        // A second step goes on from there, and ends at its own size.
+        zoom.last_scale = 2.0;
+        zoom.glide();
+        let on = frames(&mut zoom, &[10.11, 10.2, 10.27, 10.3]);
+        assert_eq!(on[0].0, drawn[2].0);
+        assert_eq!(on[2..], [(2.0, false); 2]);
+        // A step that leads to where the image is asks for no frame.
+        zoom.glide();
+        assert_eq!(frames(&mut zoom, &[11.0]), [(2.0, false)]);
+    }
+
+    /// Risk: the keys add up from a size on its way, or browsing waits for the image before.
+    #[test]
+    fn a_step_of_the_zoom_counts_at_once_and_ends_with_the_image() {
+        let dir = temp_dir();
+        save_images(&dir, 40, &["a.png", "b.png"]);
+        let (mut app, ctx) = app_on(&dir);
+        app.zoom.one_to_one();
+        app.zoom_by(2.0);
+        app.zoom_by(2.0);
+        assert_eq!(app.zoom.level, Some(4.0));
+        assert!(app.zoom.glide.is_some());
+        app.config.keep_zoom = true;
+        app.show_file(&ctx, 1 - app.list.shown());
+        assert!(app.zoom.glide.is_none() && app.zoom.level == Some(4.0));
     }
 
     /// An image left lets go of its zoomed part with no frame drawn, so its djpeg is stopped (#406)
