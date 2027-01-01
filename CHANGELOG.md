@@ -20,8 +20,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- Text in the info panel that could not be saved is no longer counted as saved. It is saved with the
-  next change in the panel, or when a field is left again, unless it was changed meanwhile.
+- Text in the info panel that could not be saved is no longer counted as saved. While the image is
+  shown, it is saved with the next change in the panel, or when a field is left again, unless it was
+  changed meanwhile.
 - In a window as narrow as a phone's, long menu titles no longer push a job's Stop out of the status
   bar, and an open list of jobs stays open. A hidden status bar stays between jobs that follow each
   other.
