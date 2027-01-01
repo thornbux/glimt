@@ -5,6 +5,12 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- With Include Subfolders, a tree on a network share is listed 2 to 6 times as fast, as several of its
+  folders are read at once: eight on cifs (SMB) and NFS, four on sshfs. A share opened in the file
+  manager (gvfs) is read one folder at a time, as before.
+
 ## [1.2.0] - 2027-01-01
 
 ### Changed
