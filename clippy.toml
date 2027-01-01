@@ -213,7 +213,7 @@ disallowed-methods = [
     { path = "png::Reader::next_frame", reason = "decode::from_memory or from_decoder: `fits_decode_limit` first, as a header may claim gigabytes" },
     { path = "std::os::unix::fs::MetadataExt::ino", reason = "identity::disk_identity or disk_identity_from_metadata: a file system that numbers every file 0 would make two files one" },
     { path = "std::os::linux::fs::MetadataExt::st_ino", reason = "identity::disk_identity or disk_identity_from_metadata: a file system that numbers every file 0 would make two files one" },
-    { path = "std::os::unix::fs::DirEntryExt::ino", reason = "save::identity_of_entry: a file system that numbers every file 0 would make two files one" },
+    { path = "std::os::unix::fs::DirEntryExt::ino", reason = "identity::identity_of_entry: a file system that numbers every file 0 would make two files one" },
     { path = "glimt::files::file_io::file_lock", reason = "file_io::edit_shared: lock, read, change and write a shared file as one" },
     { path = "std::sync::Mutex::lock", reason = "threads::lock_even_if_poisoned: a panic caught in one thread must not stop the others at the lock" },
     { path = "std::sync::RwLock::read", reason = "threads::read_even_if_poisoned: a panic caught in one thread must not stop the others at the lock" },
