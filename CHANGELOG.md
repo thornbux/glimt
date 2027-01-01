@@ -15,6 +15,11 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- With Remember file lists for faster loading on, the list of a very large tree is saved: up to 512 MiB
+  before it is packed, where 256 MiB was the limit. A larger one is no longer packed in vain.
+- The list of a tree with a folder that you may not read, such as lost+found, is saved too.
+- Marks and settings no longer wait while the saved list of a large tree is packed, and an older list no
+  longer takes the place of a newer one.
 - Preferences and the manual say that the daily check for updates shows glimt.pario.no your IP
   address and, since 1.1.0, the name Glimt. They said only the address.
 
