@@ -2281,7 +2281,9 @@ fn walk_tree_with(
             }
         };
         // One that was gone is not counted, as `list_folder_after` counts none either.
-        if was_ahead.get() && state != FolderState::default() {
+        // A look at it may have failed before its read worked.
+        let was_there = state != FolderState::default() || !(dirs.is_empty() && files.is_empty());
+        if was_ahead.get() && was_there {
             let mut folder_counted = counted.folder_opened();
             files
                 .iter()
