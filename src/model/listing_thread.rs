@@ -722,10 +722,10 @@ impl Listing {
             Some(kept) => ListedRows::InListOrder(kept, not_shown),
             None => ListedRows::Rows(sent.sorted(files, known).with_not_shown(not_shown.into())),
         };
-        // Saved only when every folder was read. Its bytes are made before the list is sent, and
-        // packed after.
+        // Saved only when every folder that the user may read was read. Its bytes are made before
+        // the list is sent, and packed after.
         let to_save = match (&rows, &key) {
-            (ListedRows::Rows(rows), Some(key)) if left_out.is_empty() => {
+            (ListedRows::Rows(rows), Some(key)) if saved_list::is_saved_without(&left_out) => {
                 saved_list::unpacked(key, rows)
             }
             _ => None,

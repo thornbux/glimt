@@ -9,7 +9,7 @@ use std::os::unix::ffi::OsStringExt;
 use std::path::{Component, Path};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use crate::model::listing::{NotShown, Rows, Sort, SortKey, Types};
+use crate::model::listing::{NotShown, Rows, Sort, SortKey, Types, Unread};
 
 const MAGIC: &[u8; 8] = b"GLMTLIST";
 
@@ -18,9 +18,9 @@ const MAGIC: &[u8; 8] = b"GLMTLIST";
 const VERSION: u32 = 2;
 
 /// The most bytes that a saved list's rows may take unpacked.
-/// shortcut: a list larger than 256 MiB unpacked (about 2.5 million names of 100 bytes) is taken as
-/// damaged, removed, and its folder read as usual; raise it if folders grow past that.
-const MOST_UNPACKED: usize = 256 << 20;
+/// shortcut: a list larger than 512 MiB unpacked (about 5 million names of 100 bytes) is not saved,
+/// and its folder is read as usual; raise it if folders grow past that.
+const MOST_UNPACKED: usize = 512 << 20;
 
 /// A save carries the count from when its listing began (`SaveTicket`), and is not written when the
 /// lists were cleared since, so that turning the setting off leaves no list behind.
@@ -307,9 +307,21 @@ fn parse(bytes: &[u8], key: &ListKey) -> Option<Rows> {
     Some(rows.with_not_shown(NotShown::of(not_shown).into()))
 }
 
-/// `None` when the rows are in another order than the key's. The listing thread makes the bytes
-/// before it sends the rows, and packs and saves them after (`save`).
+/// Whether a list without the parts `left_out` is saved: those the user may not read, such as
+/// lost+found, will most often be left out the next time too. Any other failure, as of a share that
+/// dropped, would have a list with most of it missing take the place of a whole one.
+pub(crate) fn is_saved_without(left_out: &[Unread]) -> bool {
+    (left_out.iter()).all(|(_, e)| e.kind() == std::io::ErrorKind::PermissionDenied)
+}
+
+/// `None` when the rows are in another order than the key's, or take more than `read` takes. The
+/// listing thread makes the bytes before it sends the rows, and packs and saves them after
+/// (`save`).
 pub(crate) fn unpacked(key: &ListKey, rows: &Rows) -> Option<Vec<u8>> {
+    unpacked_up_to(MOST_UNPACKED, key, rows)
+}
+
+fn unpacked_up_to(most: usize, key: &ListKey, rows: &Rows) -> Option<Vec<u8>> {
     if rows.order() != Some(key.order) {
         return None;
     }
@@ -321,9 +333,15 @@ pub(crate) fn unpacked(key: &ListKey, rows: &Rows) -> Option<Vec<u8>> {
         if let Some(sort_key) = rows.key(i) {
             put_sort_key(&mut out, sort_key);
         }
+        if out.len() > most {
+            return None;
+        }
     }
     for name in rows.not_shown().names() {
         put_bytes(&mut out, name.as_encoded_bytes());
+        if out.len() > most {
+            return None;
+        }
     }
     Some(out)
 }
@@ -422,7 +440,10 @@ fn put_sort_key(out: &mut Vec<u8>, key: &SortKey) {
 
 #[cfg(test)]
 mod tests {
-    use super::{ListKey, SaveTicket, SavesStopped, packed, parse, put_bytes, save_at, unpacked};
+    use super::{
+        ListKey, SaveTicket, SavesStopped, is_saved_without, packed, parse, put_bytes, save_at,
+        unpacked, unpacked_up_to,
+    };
     use crate::files::file_io;
     use crate::model::listing::{NotShown, Rows, Sort, SortKey};
     use crate::support::test_support::{broken, temp_dir};
@@ -632,6 +653,34 @@ mod tests {
             path.exists()
         });
         assert!(written);
+    }
+
+    /// Risk: a list too large to be read back is packed and written at every listing.
+    #[test]
+    fn a_list_too_large_to_be_read_back_is_not_saved() {
+        let order = (Sort::Name, true, true);
+        let key = tree_key(order);
+        let raw = NotShown::of(vec![("b.raf".into(), None)]);
+        let rows = rows_of(&["a.jpg"], order, &[]).with_not_shown(raw.into());
+        let size = unpacked(&key, &rows).unwrap().len();
+        assert!(unpacked_up_to(size, &key, &rows).is_some());
+        assert!(unpacked_up_to(size - 1, &key, &rows).is_none());
+    }
+
+    /// Risk: a tree with a lost+found is never saved, or a share that dropped has a list of its
+    /// first few folders saved over the whole one.
+    #[test]
+    fn a_list_is_saved_without_what_the_user_may_not_read() {
+        use std::io::{Error, ErrorKind};
+        let denied = || {
+            (
+                "lost+found".into(),
+                Error::from(ErrorKind::PermissionDenied),
+            )
+        };
+        let dropped = ("s".into(), Error::from(ErrorKind::HostUnreachable));
+        assert!(is_saved_without(&[denied(), denied()]));
+        assert!(!is_saved_without(&[denied(), dropped]));
     }
 
     #[test]
