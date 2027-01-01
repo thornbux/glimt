@@ -466,6 +466,14 @@ pub fn read_all(path: &Path) -> (KeywordsAndComment, Vec<String>, AltText) {
     )
 }
 
+/// The comment, the alt text and the extended description as `read_all` gives them. `None` when a
+/// sidecar is there that cannot be read, which a write then refuses too.
+pub fn texts_unless_unreadable(path: &Path) -> Option<[String; 3]> {
+    own_sidecar(path).ok()?;
+    let (meta, _, alt_text) = read_all(path);
+    Some([meta.comment, alt_text.text, alt_text.extended_description])
+}
+
 /// Only the fields that were edited, so an extended description that another window saved after the
 /// panel read the file is not written over by an edit of the alt text. Fields the image holds
 /// itself and that were cleared are written empty, as the comment is.
@@ -528,7 +536,7 @@ fn set_alt_text(
 }
 
 /// Letter case does not count ("Oslo" and "oslo").
-fn same_keyword(a: &str, b: &str) -> bool {
+pub(crate) fn same_keyword(a: &str, b: &str) -> bool {
     a.to_lowercase() == b.to_lowercase()
 }
 

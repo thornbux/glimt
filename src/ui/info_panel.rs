@@ -66,9 +66,28 @@ enum Drawn {
 #[derive(Clone, Default, Debug, PartialEq)]
 struct FieldChanges {
     keywords: Option<KeywordChange>,
-    comment: Option<String>,
-    alt_text: Option<String>,
-    extended_description: Option<String>,
+    comment: Option<TextChange>,
+    alt_text: Option<TextChange>,
+    extended_description: Option<TextChange>,
+}
+
+/// A text is written whole, so one sent again after a failed write could take the place of a newer
+/// one that another window or a tool wrote meanwhile. It is then written only over `was`.
+#[derive(Clone, Default, Debug, PartialEq)]
+struct TextChange {
+    text: String,
+    /// What the file had when the text was typed, as far as the panel knows.
+    was: String,
+    has_failed: bool,
+}
+
+impl TextChange {
+    /// `now` is what the file has. An empty one is no newer text that could be lost, as when the
+    /// sidecar that could not be read was deleted.
+    fn is_outdated(&self, now: &str) -> bool {
+        let is = |text: &str| now.trim() == text.trim();
+        self.has_failed && !is("") && !is(&self.was) && !is(&self.text)
+    }
 }
 
 impl FieldChanges {
@@ -80,7 +99,10 @@ impl FieldChanges {
     /// for each keyword and each other field.
     fn without(mut self, later: &FieldChanges) -> Self {
         if let (Some(mine), Some(later)) = (&mut self.keywords, &later.keywords) {
-            let is_untouched = |k: &String| !later.added.contains(k) && !later.removed.contains(k);
+            let is_untouched = |k: &String| {
+                let mut changed = later.added.iter().chain(&later.removed);
+                !changed.any(|c| xmp::same_keyword(c, k))
+            };
             mine.added.retain(is_untouched);
             mine.removed.retain(is_untouched);
         }
@@ -92,8 +114,42 @@ impl FieldChanges {
         self
     }
 
-    /// Both as one change, `later` made after this one.
-    fn then(self, later: FieldChanges) -> Self {
+    fn texts(&mut self) -> [&mut Option<TextChange>; 3] {
+        [
+            &mut self.comment,
+            &mut self.alt_text,
+            &mut self.extended_description,
+        ]
+    }
+
+    /// `failed` was made before this change and did not reach the file, so the file still has what
+    /// it had before that.
+    fn comes_after_failed(&mut self, failed: &mut FieldChanges) {
+        for (mine, failed) in self.texts().into_iter().zip(failed.texts()) {
+            if let (Some(mine), Some(failed)) = (mine, failed) {
+                mine.was.clone_from(&failed.was);
+            }
+        }
+    }
+
+    /// Without the texts that another window or a tool has written over since they were typed, and
+    /// whether there were any. What cannot be read now is left to the write, which refuses it.
+    fn without_outdated(mut self, path: &Path) -> (Self, bool) {
+        let has_failed = self.texts().into_iter().flatten().any(|t| t.has_failed);
+        let now = has_failed.then(|| xmp::texts_unless_unreadable(path));
+        let Some(now) = now.flatten() else {
+            return (self, false);
+        };
+        let mut any = false;
+        for (text, now) in self.texts().into_iter().zip(now) {
+            any |= text.take_if(|t| t.is_outdated(&now)).is_some();
+        }
+        (self, any)
+    }
+
+    /// Both as one change, `later` made after this one, which failed.
+    fn then(mut self, mut later: FieldChanges) -> Self {
+        later.comes_after_failed(&mut self);
         let mine = self.without(&later);
         FieldChanges {
             keywords: match (mine.keywords, later.keywords) {
@@ -128,12 +184,21 @@ impl Drop for WriteOutcome {
     }
 }
 
+/// What the panel does when a write of the shown file fails.
+enum IfFailed {
+    SendAgain,
+    /// The box ticked in the keyword tree, and whether it was ticked on, goes back, as the tree's
+    /// path is not in the changes.
+    Untick(String, bool),
+    /// The keywords added go out of the panel. They were added to all the files selected, and a
+    /// Stop may be why this one did not get them.
+    TakeOut,
+}
+
 /// A write of the shown file that the fields already count as saved.
 struct SentWrite {
     changes: FieldChanges,
-    /// The box ticked in the keyword tree, and whether it was ticked on. When its write fails the
-    /// box goes back, as the tree's path is not in `changes`.
-    ticked: Option<(String, bool)>,
+    if_failed: IfFailed,
     outcome: Arc<AtomicU8>,
 }
 
@@ -187,11 +252,11 @@ impl MetadataEdit {
         }
     }
 
-    fn send(&mut self, changes: FieldChanges, ticked: Option<(String, bool)>) -> WriteOutcome {
+    fn send(&mut self, changes: FieldChanges, if_failed: IfFailed) -> WriteOutcome {
         let outcome = Arc::new(AtomicU8::new(WRITE_PENDING));
         self.sent.push_back(SentWrite {
             changes,
-            ticked,
+            if_failed,
             outcome: outcome.clone(),
         });
         WriteOutcome(outcome)
@@ -208,14 +273,27 @@ impl MetadataEdit {
             let Some(write) = self.sent.pop_front().filter(|_| outcome == WRITE_FAILED) else {
                 continue;
             };
-            let left =
-                (self.sent.iter()).fold(write.changes, |left, later| left.without(&later.changes));
+            let mut left = write.changes;
+            for later in &mut self.sent {
+                later.changes.comes_after_failed(&mut left);
+                left = left.without(&later.changes);
+            }
             if left.is_empty() {
                 continue;
             }
-            match write.ticked {
-                Some((tag, on)) => self.show_tick(&tag, !on),
-                None => self.unsaved = std::mem::take(&mut self.unsaved).then(left),
+            match write.if_failed {
+                IfFailed::Untick(tag, on) => self.show_tick(&tag, !on),
+                IfFailed::TakeOut => {
+                    for keyword in left.keywords.into_iter().flat_map(|k| k.added) {
+                        self.show_tick(&keyword, false);
+                    }
+                }
+                IfFailed::SendAgain => {
+                    for text in left.texts().into_iter().flatten() {
+                        text.has_failed = true;
+                    }
+                    self.unsaved = std::mem::take(&mut self.unsaved).then(left);
+                }
             }
         }
     }
@@ -238,8 +316,12 @@ impl MetadataEdit {
             if *typed == *saved || trimmed == *saved {
                 return None;
             }
-            (*typed, *saved) = (trimmed.clone(), trimmed.clone());
-            Some(trimmed)
+            *typed = trimmed.clone();
+            Some(TextChange {
+                was: std::mem::replace(saved, trimmed.clone()),
+                text: trimmed,
+                has_failed: false,
+            })
         };
         let alt_text = edited(&mut self.alt_text, &mut self.saved_alt_text.text);
         let extended_description = edited(
@@ -259,11 +341,14 @@ impl MetadataEdit {
             change.apply(&mut self.saved.keywords);
             self.keywords = self.saved.keywords_text();
         }
-        let comment = (self.comment != self.saved.comment).then(|| self.comment.trim().to_owned());
-        if let Some(c) = &comment {
-            self.saved.comment = c.clone();
-            self.comment = c.clone();
-        }
+        let comment = (self.comment != self.saved.comment).then(|| {
+            self.comment = self.comment.trim().to_owned();
+            TextChange {
+                was: std::mem::replace(&mut self.saved.comment, self.comment.clone()),
+                text: self.comment.clone(),
+                has_failed: false,
+            }
+        });
         FieldChanges {
             keywords: keywords.filter(|k| *k != KeywordChange::default()),
             comment,
@@ -863,7 +948,7 @@ impl crate::App {
                 keywords: Some(KeywordChange { added, removed }),
                 ..FieldChanges::default()
             };
-            outcome = Some((shown, edit.send(changes, Some((tag.clone(), on)))));
+            outcome = Some((shown, edit.send(changes, IfFailed::Untick(tag.clone(), on))));
         }
         let files: Vec<_> = targets.iter().map(|&i| (self.listed_file(i), ())).collect();
         let activity = match on {
@@ -967,22 +1052,23 @@ impl crate::App {
             comment: changes.comment,
             ..FieldChanges::default()
         };
-        let alt_text =
-            (!alt_text.is_empty()).then(|| (edit.send(alt_text.clone(), None), alt_text));
-        let keywords =
-            (!keywords.is_empty()).then(|| (edit.send(keywords.clone(), None), keywords));
+        let alt_text = (!alt_text.is_empty())
+            .then(|| (edit.send(alt_text.clone(), IfFailed::SendAgain), alt_text));
+        let keywords = (!keywords.is_empty())
+            .then(|| (edit.send(keywords.clone(), IfFailed::SendAgain), keywords));
         if let Some((outcome, changes)) = alt_text {
-            let change = xmp::AltTextChange {
-                text: changes.alt_text,
-                extended_description: changes.extended_description,
-            };
             self.write_sidecars(
                 ctx,
                 tr("Saving the alt text"),
                 vec![(file.clone(), ())],
                 move |p, _| {
-                    xmp::write_alt_text(p, &change)
-                        .map(|_| outcome.saved())
+                    let (changes, outdated) = changes.clone().without_outdated(p);
+                    let change = xmp::AltTextChange {
+                        text: changes.alt_text.map(|t| t.text),
+                        extended_description: changes.extended_description.map(|t| t.text),
+                    };
+                    (xmp::write_alt_text(p, &change).map(|_| outcome.saved()))
+                        .and_then(|()| unless_outdated(outdated))
                         .map_err(|e| tf!("Could not save the alt text: {e}", e))
                 },
                 |_, _| None,
@@ -994,8 +1080,10 @@ impl crate::App {
                 tr("Saving keywords"),
                 vec![(file, ())],
                 move |p, _| {
-                    xmp::write_changed(p, changes.keywords.clone(), changes.comment.clone())
-                        .map(|_| outcome.saved())
+                    let (changes, outdated) = changes.clone().without_outdated(p);
+                    let comment = changes.comment.map(|t| t.text);
+                    (xmp::write_changed(p, changes.keywords, comment).map(|_| outcome.saved()))
+                        .and_then(|()| unless_outdated(outdated))
                         .map_err(|e| tf!("Could not save the keywords: {e}", e))
                 },
                 |_, _| None,
@@ -1057,16 +1145,17 @@ impl crate::App {
             && let Some(edit) = &mut self.info_panel.metadata_edit
             && edit.file.path() == shown
         {
+            let had = edit.saved.keywords.len();
             xmp::add_to(&mut edit.saved.keywords, &keywords);
             edit.keywords = edit.saved.keywords_text();
             let changes = FieldChanges {
                 keywords: Some(KeywordChange {
-                    added: keywords.clone(),
+                    added: edit.saved.keywords[had..].to_vec(),
                     removed: Vec::new(),
                 }),
                 ..FieldChanges::default()
             };
-            outcome = Some((shown, edit.send(changes, None)));
+            outcome = Some((shown, edit.send(changes, IfFailed::TakeOut)));
         }
         let files: Vec<_> = targets.iter().map(|&i| (self.listed_file(i), ())).collect();
         let n = files.len();
@@ -1220,6 +1309,15 @@ fn spawn_exif_reader(
         },
     );
     (exif_requests, exif_answers)
+}
+
+/// A text left out of a write because the file has a newer one is told, as the panel still shows
+/// it. It is not tried again, so the newer one stays unless the user types again.
+fn unless_outdated(outdated: bool) -> Result<(), ShownText> {
+    match outdated {
+        true => Err(tr("the file was changed meanwhile")),
+        false => Ok(()),
+    }
 }
 
 /// Of a write of several files, once it has saved `path`, when that is the shown file.
@@ -1769,7 +1867,7 @@ mod tests {
         let save = |edit: &mut super::MetadataEdit, field: &str| {
             edit.keywords = field.into();
             let changes = edit.take_changes();
-            edit.send(changes, None)
+            edit.send(changes, super::IfFailed::SendAgain)
         };
         let typo = save(edit, "Oslo, beech");
         let corrected = save(edit, "Oslo, beach");
@@ -1797,9 +1895,82 @@ mod tests {
             keywords: Some(keywords),
             ..super::FieldChanges::default()
         };
-        drop(edit.send(changes, Some(("Places|Bergen".into(), true))));
+        let untick = super::IfFailed::Untick("Places|Bergen".into(), true);
+        drop(edit.send(changes, untick));
         edit.settle_sent_writes();
         assert!(edit.paths.is_empty() && edit.keywords == "beach, Oslo");
+    }
+
+    /// Risk: a comment that a tool or another window wrote after a failed save is lost, with
+    /// nothing typed since. Or the text is refused though nobody else wrote.
+    #[test]
+    fn text_sent_again_never_replaces_a_newer_one() {
+        use crate::metadata::xmp;
+        let dir = temp_dir();
+        save_images(&dir, 4, &["a.png"]);
+        let file = dir.join("a.png");
+        let (mut app, ctx) = app_on(&dir);
+        read_panel(&mut app, &ctx);
+        let written = |a: &crate::App| !a.file_operations.is_writing_sidecars();
+        let mut save = |comment: &str| {
+            let edit = app.info_panel.metadata_edit.as_mut().unwrap();
+            (edit.comment, edit.alt_text) = (comment.into(), format!("{comment}!"));
+            app.save_metadata_edit_and_what_failed(&ctx);
+            wait_until(&mut app, &ctx, written);
+        };
+        let fail = || fs::write(xmp::sidecar(&file), b"\xff\xfe not UTF-8").unwrap();
+        let read = || {
+            let (meta, _, alt) = xmp::read_all(&file);
+            (meta.comment, alt.text)
+        };
+        fail();
+        save("Old");
+        save("Older");
+        fs::remove_file(xmp::sidecar(&file)).unwrap();
+        save("Older");
+        assert_eq!(read(), ("Older".into(), "Older!".into()));
+        fail();
+        save("Oldest");
+        fs::remove_file(xmp::sidecar(&file)).unwrap();
+        xmp::write_changed(&file, None, Some("New".into())).unwrap();
+        let alt = xmp::AltTextChange {
+            text: Some("New!".into()),
+            ..Default::default()
+        };
+        xmp::write_alt_text(&file, &alt).unwrap();
+        for _ in 0..2 {
+            save("Oldest");
+            assert_eq!(read(), ("New".into(), "New!".into()));
+        }
+        // Typed after it, so it counts.
+        save("Newest");
+        assert_eq!(read(), ("Newest".into(), "Newest!".into()));
+    }
+
+    /// Risk: keywords whose adding to the selected files was stopped are written to the shown one
+    /// with the next edit.
+    #[test]
+    fn keywords_not_added_leave_the_panel_again() {
+        let dir = temp_dir();
+        save_images(&dir, 4, &["a.png"]);
+        let (mut app, ctx) = app_on(&dir);
+        crate::metadata::xmp::add_keywords(&dir.join("a.png"), &["beach".into()]).unwrap();
+        read_panel(&mut app, &ctx);
+        fs::write(
+            crate::metadata::xmp::sidecar(&dir.join("a.png")),
+            b"\xff\xfe",
+        )
+        .unwrap();
+        let targets = app.targets().unwrap();
+        app.add_keywords_to_selected(&ctx, targets, vec!["Beach".into(), "Oslo".into()]);
+        wait_until(&mut app, &ctx, |a| !a.file_operations.is_writing_sidecars());
+        let edit = app.info_panel.metadata_edit.as_mut().unwrap();
+        edit.settle_sent_writes();
+        assert!(
+            edit.unsaved.is_empty() && edit.keywords == "beach",
+            "{}",
+            edit.keywords
+        );
     }
 
     /// As another window or a Lightroom import writes them.
