@@ -1212,6 +1212,9 @@ struct CallGraph {
     free: std::collections::HashMap<String, Vec<usize>>,
     /// Associated functions too.
     methods: std::collections::HashMap<String, Vec<usize>>,
+    /// Each `pub use` of a file, by the file's module. A function is called by that module's name
+    /// too, as `file_io::look_at` is.
+    passed_on: Vec<(String, String)>,
 }
 
 impl CallGraph {
@@ -1222,9 +1225,17 @@ impl CallGraph {
             fields: field_types(sources),
             free: Default::default(),
             methods: Default::default(),
+            passed_on: Vec::new(),
         };
         for (file, text) in sources {
             let lines = code_lines(text);
+            for (i, line) in lines.iter().enumerate() {
+                if line.starts_with("pub") && line.contains(" use ") {
+                    let end = (i..lines.len()).find(|&e| lines[e].contains(';'));
+                    let text = lines[i..=end.unwrap_or(i)].join(" ");
+                    graph.passed_on.push((module_of(file).to_owned(), text));
+                }
+            }
             graph.functions.extend(functions_in(file, &lines));
             graph.lines.insert(file.clone(), lines);
         }
@@ -1451,14 +1462,17 @@ impl CallGraph {
                 .collect();
         }
         let free = self.free.get(name).map_or(&[][..], Vec::as_slice);
-        let module_of = |file: &str| {
-            let stem = file.rsplit('/').next().unwrap_or(file);
-            stem.trim_end_matches(".rs").to_owned()
+        let is_passed_on = |home: &str| {
+            (self.passed_on.iter()).any(|(module, text)| {
+                module == qualifier && names_word(text, home) && names_word(text, name)
+            })
         };
         (free.iter().copied())
             .filter(|&g| {
+                let home = module_of(&self.functions[g].file);
                 ["super", "self", "crate"].contains(&qualifier)
-                    || module_of(&self.functions[g].file) == qualifier
+                    || home == qualifier
+                    || is_passed_on(home)
             })
             .collect()
     }
@@ -5816,6 +5830,12 @@ fn error_numbers_named_in(code: &[String], name: &str) -> Vec<String> {
     numbers
 }
 
+/// The name of the module that `file` holds.
+fn module_of(file: &str) -> &str {
+    let name = file.rsplit('/').next().unwrap_or(file);
+    name.trim_end_matches(".rs")
+}
+
 /// For each line of `code`, a file's `code_lines`, whether it is in an item or a statement under
 /// `#[cfg(test)]`.
 fn test_code_lines(code: &[String]) -> Vec<bool> {
@@ -9056,6 +9076,26 @@ fn is_waited_for_by_nobody(code: &[String], comments: &[String], i: usize, at: u
     let busy = (call_arguments(&call, opened).first()).map_or("", |a| &call[a.clone()]);
     let is_waited_for = busy.contains("Busy::Pointer(") || busy.contains("Busy::ShownBy(");
     !is_waited_for && !comment.contains("Its busy pointer:")
+}
+
+/// The looks are in base/look.rs and called as `file_io::look_at`. Risk: every rule that follows
+/// calls passes a look at a share in the window's thread.
+#[test]
+fn a_call_is_followed_through_a_pub_use() {
+    let sources = [
+        ("files/a.rs", "pub(crate) use crate::b::{\n    look_at, other,\n};\n"),
+        ("files/b.rs", "pub fn look_at() {\n    raw();\n}\npub fn hidden() {\n    raw();\n}\n"),
+        ("ui/c.rs", "impl App {\n    fn f(&self) {\n        a::look_at();\n        a::hidden();\n    }\n}\n"),
+    ]
+    .map(|(file, text)| (file.to_owned(), text.to_owned()));
+    let found = calls_reaching(
+        &sources,
+        "App",
+        "f",
+        |_, _, code| code.contains("raw("),
+        &HashSet::new(),
+    );
+    assert_eq!(found, ["look_at("]);
 }
 
 /// As (file, function), the functions of `sources` outside the tests that start a thread that
