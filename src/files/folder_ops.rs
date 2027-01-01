@@ -1,5 +1,6 @@
 //! Rename Folder and Move Folder to Trash, and the window that follows a folder renamed.
 
+use crate::files::base::StepFailed;
 use crate::files::delete_plan;
 use crate::files::file_io::{StepOutcome, Through, Transfer, rename_never_over};
 use crate::files::file_ops::{
@@ -7,7 +8,6 @@ use crate::files::file_ops::{
 };
 use crate::files::journal;
 use crate::files::new_names::{file_system_type_or_test, not_renamed, refused_on_fat};
-use crate::files::transfer_plan::StepFailed;
 use crate::model::listing_thread::ListingReads;
 use crate::support::format::escaped_name;
 use crate::support::notice::Failure;

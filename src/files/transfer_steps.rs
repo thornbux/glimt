@@ -3,6 +3,7 @@
 //! and `move_back` are the ways in from the jobs of file_ops.rs, and `put_photos` is the one loop
 //! over the photos that both of them run.
 
+use crate::files::base::StepFailed;
 use crate::files::file_io::{
     Checked, CopyMade, CopyTakenBack, FileFingerprint, PendingSync, PickedFingerprints,
     StepOutcome, Stepped, Transfer, copy_never_over_until_stopped, fingerprint,
@@ -12,7 +13,7 @@ use crate::files::file_ops::{Moved, name_put_in};
 use crate::files::jobs::{Job, StopReader};
 use crate::files::journal;
 use crate::files::new_names::name_in_the_way;
-use crate::files::transfer_plan::{FileIs, InTheUndo, Leaving, PhotoOutcome, Stayed, StepFailed};
+use crate::files::transfer_plan::{FileIs, InTheUndo, Leaving, PhotoOutcome, Stayed};
 use crate::metadata::xmp;
 use crate::metadata::xmp::FoundSidecar;
 use crate::support::format::{ShownText, escaped_name};

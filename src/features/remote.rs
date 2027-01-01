@@ -7,6 +7,7 @@
 use crate::features::remote;
 use crate::images::decode::{copy_limited, read_line_limited};
 use crate::support::format::{ShownText, escaped_name};
+use crate::support::instance::{self, instance_id};
 use crate::support::lang::tr;
 #[cfg(feature = "test-hooks")]
 use crate::support::test_hooks;
@@ -241,9 +242,6 @@ static LISTENING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool:
 
 /// The listening socket's file number, -1 when this Glimt does not listen.
 static LISTENER: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
-
-/// Found once (`find_instance_id`), because every new thumbnail asks.
-static INSTANCE_ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
 /// Held while the window's name is changed or its socket made, so that one change waits for the one
 /// before it, each in a thread of its own.
@@ -1214,32 +1212,11 @@ fn is_own_or_missing(dir: &std::path::Path, uid: u32) -> bool {
 /// Once. In a Flatpak that reads /.flatpak-info, so `main` calls it first, before any thread starts
 /// and before the window opens.
 pub fn find_instance_id() {
-    INSTANCE_ID.get_or_init(|| {
-        let info = (crate::files::external::in_flatpak())
+    instance::find(|| {
+        (crate::files::external::in_flatpak())
             .then(|| crate::images::decode::read_text("/.flatpak-info").ok())
-            .flatten();
-        instance_id_from(info.as_deref(), std::process::id())
+            .flatten()
     });
-}
-
-/// `info` is the text of a Flatpak's /.flatpak-info. The name goes into the names of files and
-/// sockets, so the Flatpak's instance ID keeps only letters, digits, `-` and `_`, and at most 64 of
-/// them, so that a crafted file cannot put a log in another folder or give it a hidden name.
-fn instance_id_from(info: Option<&str>, pid: u32) -> String {
-    let instance = info.and_then(|i| i.lines().find_map(|l| l.strip_prefix("instance-id=")));
-    let is_plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
-    let name_part = |i: &str| -> String {
-        (i.chars().take(64))
-            .map(|c| if is_plain(c) { c } else { '_' })
-            .collect()
-    };
-    instance.map_or_else(|| pid.to_string(), |i| format!("{}-{pid}", name_part(i)))
-}
-
-/// Its process ID, and in a Flatpak, where every instance can have the same process ID, the Flatpak
-/// instance ID too (a new window from Ctrl+N shares the instance).
-pub fn instance_id() -> &'static str {
-    INSTANCE_ID.get_or_init(|| std::process::id().to_string())
 }
 
 /// Instead of the process ID.
@@ -3975,19 +3952,6 @@ mod tests {
         fs::remove_dir(path).unwrap();
     }
 
-    /// It goes into the names of logs and sockets. Risk: a crafted one with a `/`, a dot or a
-    /// control character.
-    #[test]
-    fn an_instance_id_is_a_plain_name_part() {
-        let info = "[Instance]\ninstance-id=../a/b\u{1}.c\n";
-        assert_eq!(super::instance_id_from(Some(info), 7), "___a_b__c-7");
-        let info = "instance-id=1234\n";
-        assert_eq!(super::instance_id_from(Some(info), 7), "1234-7");
-        assert_eq!(super::instance_id_from(None, 7), "7");
-        let long = format!("instance-id={}", "x".repeat(300));
-        assert_eq!(super::instance_id_from(Some(&long), 7).len(), 66);
-    }
-
     /// With the remove's own error, both when the window starts and when it is renamed, and the
     /// name is shared under the process ID. A folder stands in for such a socket, as no user, root
     /// neither, can remove it as a file.
@@ -3997,7 +3961,7 @@ mod tests {
         let socket = |id: &str| dir.join(super::socket_name(id));
         fs::create_dir_all(socket("left")).unwrap();
         assert!(super::bind_socket(&socket("left")).is_err_and(|e| e.is_some()));
-        let shared = format!("left.{}", super::instance_id());
+        let shared = format!("left.{}", crate::support::instance::instance_id());
         let (id, bound) =
             super::bind_or_share("left".into(), Some("left".into()), |id| Some(socket(id)));
         assert_eq!(id, shared);

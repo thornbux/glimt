@@ -1978,7 +1978,7 @@ pub(crate) fn new_name() -> String {
         &mut crate::support::threads::lock_even_if_poisoned(&LAST),
         now,
     );
-    format!("{}-{nanos}", crate::features::remote::instance_id())
+    format!("{}-{nanos}", crate::support::instance::instance_id())
 }
 
 /// `now`, or one more than `last` when `now` is not later, and it is kept in `last`, so every call

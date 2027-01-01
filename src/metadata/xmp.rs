@@ -4,6 +4,7 @@
 //! digiKam read too, and read from it, or else from the XMP inside the image. `update_sidecar`
 //! writes the stars too, and `follow` takes sidecars along when their files move.
 
+use crate::files::base::StepFailed;
 use crate::files::config::fits_on_a_line;
 use crate::files::file_io::{
     Checked, IfMissing, ListedFile, StandsAlone, StepOutcome, Stepped, Transfer, copy_never_over,
@@ -12,7 +13,7 @@ use crate::files::file_io::{
 use crate::files::file_io::{
     KnownAs, fingerprint, fingerprint_before_reading, is_still_the_file, still_as_fingerprinted,
 };
-use crate::files::transfer_plan::{self, AfterSidecarStep, SidecarStep, StepFailed};
+use crate::files::transfer_plan::{self, AfterSidecarStep, SidecarStep};
 use crate::images::save::DiskIdentity;
 use crate::metadata::xmp_packet::Packet;
 use crate::support::format::ShownText;

@@ -2,11 +2,11 @@
 //! not there or the Flatpak's trash portal refuses one), and put back from it for Undo by reading
 //! the trash folders' own files.
 
+use crate::files::base::StepFailed;
 use crate::files::file_io::{
     Checked, FileFingerprint, PendingSync, StandsAlone, StepError, StepOutcome, Stepped,
     rename_never_over, shown_path,
 };
-use crate::files::transfer_plan::StepFailed;
 use crate::support::format::ShownText;
 use crate::{files::config, model::collections, tf};
 use std::collections::{HashMap, HashSet};
@@ -1043,10 +1043,10 @@ fn read_trash_info(text: &str, top: &Path) -> Option<(PathBuf, String)> {
 
 #[cfg(test)]
 mod tests {
+    use crate::files::base::StepFailed;
     use crate::files::config;
     use crate::files::file_io;
     use crate::files::new_names;
-    use crate::files::transfer_plan::StepFailed;
     use crate::support::format;
     use crate::support::test_support::{SimulatedShare, TempDir, broken, temp_dir};
     use crate::support::threads;

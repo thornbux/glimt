@@ -266,12 +266,7 @@ impl<T: Shown + ?Sized> Shown for &T {
     }
 }
 
-errors!(
-    std::io::Error,
-    crate::files::file_io::StepError,
-    image::ImageError,
-    arboard::Error
-);
+errors!(std::io::Error, image::ImageError, arboard::Error);
 
 /// Written by `ShownText::number`, and it fills a placeholder of `tf!`.
 pub(crate) trait Number: std::fmt::Display {}

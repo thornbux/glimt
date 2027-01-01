@@ -5,8 +5,8 @@
 //! that a later Glimt can add kinds of record, and an older one leaves a log of a higher version
 //! alone.
 
+use crate::files::base::StepFailed;
 use crate::files::file_io::{FileFingerprint, Look, NotLocked, TMP_PREFIX, remove_job_log};
-use crate::files::transfer_plan::StepFailed;
 use crate::support::format::escaped_name;
 use std::fs::File;
 use std::io::Write;
@@ -458,7 +458,7 @@ impl JobLog {
         use crate::files::file_io::sync_folder_of;
         let job = (JOB_KINDS.iter().find(|kind| **kind == job))
             .ok_or_else(|| std::io::Error::other(format!("no job of kind {job}")))?;
-        let mut bytes = header_bytes(job, began.0, crate::features::remote::instance_id());
+        let mut bytes = header_bytes(job, began.0, crate::support::instance::instance_id());
         bytes.extend(records_bytes(first));
         // With room for the records of what is done, which are far shorter than the steps.
         if bytes.len() as u64 > MAX_LOG_BYTES / 4 * 3 {
@@ -1115,7 +1115,7 @@ mod tests {
             panic!("not read as a log: {read:?}");
         };
         assert_eq!(job, "rename-folder");
-        assert_eq!(instance, crate::features::remote::instance_id());
+        assert_eq!(instance, crate::support::instance::instance_id());
         assert_eq!(read_back, records);
         drop(held);
         let log = super::JobLog::start_new(&dir, "delete", &[]).unwrap();

@@ -11,6 +11,7 @@
 //! disk still goes with it, and Adobe's rule of a name stem, which tells a RAW file on a camera
 //! card by who it is (`xmp::adobe_sidecars_of`), sees the photo gone from its old name.
 
+use crate::files::base::StepFailed;
 use crate::files::file_io::{FileFingerprint, StepLeft, Transfer};
 use crate::metadata::xmp;
 use crate::support::format::{Shown, ShownText, escaped_name};
@@ -127,16 +128,6 @@ pub(crate) enum InTheUndo {
     Kept(Option<FileFingerprint>),
     /// Another file has taken the photo's place, or none can tell, so the Undo lets go of it.
     Dropped,
-}
-
-/// As file_io judged it where the step was made (`file_io::Stepped`).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum StepFailed {
-    /// The file system answered that it did nothing.
-    SurelyNot,
-    /// A share may have done the step and lost its answer, so the file may be under both names or
-    /// only the new one.
-    MayHaveBeenDone,
 }
 
 /// How a sidecar follows its photo (`sidecar_step`).

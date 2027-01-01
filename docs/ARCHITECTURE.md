@@ -85,6 +85,7 @@ holds only its `mod` lines, and a new module goes into the folder of what it doe
 | `src/files/new_names.rs` | What a new name meets where it goes: the characters FAT refuses, the names in the way, and the looks at mounts that tests answer |
 | `src/files/renames.rs` | Rename and Rename Many, and the window that follows the new names |
 | `src/files/sidecar_writes.rs` | The writes of sidecars in the background, in the order asked for |
+| `src/files/base.rs` | What the rest of files/ is built on: how a step on a name failed (`StepFailed`) |
 | `src/files/transfer_plan.rs` | What a Move, a Copy and the Undo of a Move decide for each photo and its sidecars, as pure functions without I/O: how each sidecar follows (`sidecar_step`), what is done after a sidecar could not follow (`after_failure`), which RAW files of a name stem leave (`Leaving`), and how a job counts and tells what became of a photo (`PhotoOutcome`) |
 | `src/files/transfer_steps.rs` | The carrying-out of a Move, a Copy and the Undo of a Move: `put_files` and `move_back`, the one loop over their photos (`put_photos`), and a photo's sidecars following it or its way back (`follow_or_go_back`), each step through file_io as transfer_plan.rs decides |
 | `src/files/file_io.rs` | The one way each change on disk is made (also `sync_folder_of`), the writer threads (`write_later` for Glimt's own files, `write_later_in_user_folders` for collections), `save_failed` |
@@ -103,6 +104,7 @@ holds only its `mod` lines, and a new module goes into the folder of what it doe
 | `src/support/test_support.rs` | What tests start from: `app_on`, `contract_folder`, `broken`, `SimulatedShare`, whose rules answer file_io's raw calls before the disk and after it, `KilledJob`, a job killed in a child process at each moment and the next start after it, and `Seeded`, the numbers of a seed for `broken` and the property tests' cases |
 | `src/support/threads.rs` | Threads: how many for each kind of work, `Receiving`, `AnswerSender`, `catch_panic` |
 | `src/support/format.rs` | Text for the user: sizes, counts, times, templates |
+| `src/support/instance.rs` | The ID of this Glimt in the names of its sockets, logs and hidden files |
 | `src/support/lang.rs` | The languages: the `.po` files, `tr`/`tf!`, the plural rules |
 | `src/support/notice.rs` | The message shown over the image (`Notice`), and the failures it tells (`Failure`) |
 | `src/support/source_rules.rs` | Tests of the source itself, the rules of this file kept by tests |

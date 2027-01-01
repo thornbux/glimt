@@ -2,6 +2,7 @@
 //! sidecars going with it or coming back, and the files that the trash refused, each step through
 //! file_io.
 
+use crate::files::base::StepFailed;
 use crate::files::delete_plan::{
     self, AfterTheDelete, KeepLog, LookAfter, NotDeleted, RanTo, Removed, TrashedSidecar,
     WentToTheTrash, after_the_delete, kept_after_a_failed_give_back, kept_after_a_failed_put_aside,
@@ -12,7 +13,7 @@ use crate::files::file_io::{
 };
 use crate::files::file_ops::{PickedAs, Removal, broke_here};
 use crate::files::jobs::{Job, StopReader};
-use crate::files::transfer_plan::{Leaving, StepFailed};
+use crate::files::transfer_plan::Leaving;
 use crate::files::trash::{Restored, TrashMove, restore, trash_dirs};
 use crate::support::format::{ShownText, escaped_name};
 use crate::support::notice::Failure;

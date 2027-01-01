@@ -2,6 +2,7 @@
 //! languages, and what the tests and the release tests use.
 
 pub(crate) mod format;
+pub(crate) mod instance;
 pub(crate) mod lang;
 pub(crate) mod notice;
 #[cfg(test)]

@@ -7,7 +7,8 @@
 //! (`write_later`), and the collections in another (`write_later_in_user_folders`), so a share that
 //! stopped answering does not hold the settings. `flush` waits for both before Glimt ends.
 
-use crate::files::transfer_plan::StepFailed;
+use crate::files::base::StepFailed;
+use crate::support::format::{Shown, ShownText};
 use crate::support::notice::Failure;
 #[cfg(test)]
 use crate::support::test_support::{RawCall, simulated_share_after, simulated_share_before};
@@ -1421,6 +1422,12 @@ impl std::fmt::Display for StepError {
 }
 
 impl std::error::Error for StepError {}
+
+impl Shown for StepError {
+    fn shown(&self) -> ShownText {
+        ShownText::of_error(self)
+    }
+}
 
 impl From<StepError> for std::io::Error {
     /// With no number, so that no caller judges it by its number. Its kind is `AlreadyExists` when
@@ -5106,7 +5113,7 @@ pub fn instance_tag() -> &'static str {
         let n = std::collections::hash_map::RandomState::new()
             .build_hasher()
             .finish() as u32;
-        format!("{}-{n:08x}", crate::features::remote::instance_id())
+        format!("{}-{n:08x}", crate::support::instance::instance_id())
     });
     &OWN
 }
@@ -7681,7 +7688,7 @@ mod tests {
         let name = a.file_name().unwrap().to_str().unwrap();
         let rest = name.strip_prefix(".glimt-tmp-").unwrap();
         let rest = rest
-            .strip_prefix(crate::features::remote::instance_id())
+            .strip_prefix(crate::support::instance::instance_id())
             .unwrap();
         let own = rest.strip_prefix('-').unwrap().split('-').next().unwrap();
         assert!(

@@ -2,6 +2,7 @@
 //! locks, the plan on disk while the steps run, and the steps done put back after a failure or a
 //! Stop, each step through file_io and the plan (`journal`).
 
+use crate::files::base::StepFailed;
 use crate::files::file_io::{
     Checked, ListedFile, PickedFingerprints, Spelt, StandsAlone, StepOutcome, is_surely_gone,
 };
@@ -15,7 +16,6 @@ use crate::files::rename_plan::{
     AfterAFailure, PhotoToRename, PhotosOfSteps, RenamePlan, StepEnded, StepNeeds, after_a_failure,
 };
 use crate::files::renames::{LeftAlone, NamesAfterAFailure, RenameFailed, RenameOutcome};
-use crate::files::transfer_plan::StepFailed;
 use crate::support::format::{ShownText, escaped_file_name, escaped_name};
 use crate::support::lang::tr;
 use crate::{files::journal, metadata::xmp, tf};

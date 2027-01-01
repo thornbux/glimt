@@ -3,6 +3,7 @@
 //! programs and desktop portals that do work on files.
 
 pub(crate) mod backup;
+pub(crate) mod base;
 pub(crate) mod config;
 pub(crate) mod delete_plan;
 pub(crate) mod delete_steps;

@@ -7,10 +7,10 @@
 //! stem, is the rule of a Move (`transfer_plan::Leaving`), counted over the whole job with the
 //! folders read once (`xmp::AdobeNames::leaving`), whatever the chunks.
 
+use crate::files::base::StepFailed;
 use crate::files::file_io::StepError;
 use crate::files::file_ops::Removal;
 use crate::files::jobs::Job;
-use crate::files::transfer_plan::StepFailed;
 use crate::files::trash::TrashMove;
 use crate::metadata::xmp;
 use crate::support::format::{ShownText, count};
