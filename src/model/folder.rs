@@ -551,6 +551,11 @@ impl Folder {
         std::mem::take(&mut self.changes_seen.not_told)
     }
 
+    fn has_changes_to_read(&self) -> bool {
+        let seen = self.changes_seen.reads != ListingReads::default();
+        seen || self.change_waits || self.relist_when_done || self.relist_whole
+    }
+
     /// Has the folder of `path` read again, because the file was written in place, which changes no
     /// folder, and so has an old place in the list. Only of a tree, as the change is else read with
     /// the next one in the folder.
@@ -1369,6 +1374,8 @@ impl crate::App {
             self.folder.sort_again();
             return self.start_listing(ctx);
         }
+        // They are in the order before.
+        self.folder.before_types_off = None;
         let c = &self.config;
         let order = (c.sort, c.sort_ascending, c.sort_case_sensitive);
         // shortcut: the list's rows are copied in the UI thread, which takes about 10 ms for
@@ -2379,12 +2386,17 @@ impl crate::App {
 
     /// Fits the list to the types just ticked or unticked with no read of the folder, and returns
     /// false when it has to be read: the list was not read whole, a listing runs, or a type is
-    /// ticked that the list was read without, or after the list changed in another way.
+    /// ticked that the list was read without, or after the list or the folder changed in another
+    /// way.
+    /// What else a listing does is done here too: the size is summed, and the list is saved.
     pub(crate) fn fit_list_to_types(&mut self, ctx: &egui::Context) -> bool {
         let types = self.shown_types();
-        if self.folder.is_listing() {
+        // The changes of a folder that is not read by itself are not in the rows kept.
+        self.folder.receive_changes();
+        if self.folder.is_listing() || self.folder.has_changes_to_read() {
             return false;
         }
+        self.folder.forget_image_shown_by_itself();
         let Some((listed, ListRead::Whole)) = &self.folder.listed_as else {
             return false;
         };
@@ -2410,6 +2422,11 @@ impl crate::App {
         }
         listed.1 = types;
         self.folder.listed_as = Some((listed, ListRead::Whole));
+        self.status_bar.folder_size().owe_a_sum();
+        if self.config.remember_file_lists {
+            // It saves the list, in a thread.
+            self.sort_changed(ctx);
+        }
         before.version = self.list.version();
         self.folder.before_types_off = (types != before.types).then_some(before);
         true
@@ -6100,8 +6117,28 @@ mod tests {
                 assert!(!app.folder.is_listing());
                 assert_eq!(app.list.rows(), &whole);
                 assert!(app.folder.before_types_off.is_none());
+                assert!(app.status_bar.folder_size().owes_a_sum());
             }
         }
+        // An order that the images left keep, as there is one, does not bring the other order back.
+        (app.config.list_raw, app.config.list_images) = (true, false);
+        app.types_changed(&ctx);
+        app.config.sort_ascending = !app.config.sort_ascending;
+        app.sort_changed(&ctx);
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
+        app.config.list_images = true;
+        app.types_changed(&ctx);
+        assert!(app.folder.is_listing(), "the order changed meanwhile");
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
+        // Nor does a file deleted elsewhere, with the folder not read by itself.
+        app.config.auto_refresh = false;
+        app.config.list_raw = false;
+        app.types_changed(&ctx);
+        app.folder.changes_seen.reads.add(dir.clone());
+        app.config.list_raw = true;
+        app.types_changed(&ctx);
+        assert!(app.folder.is_listing(), "the folder changed meanwhile");
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         app.config.list_raw = false;
         app.types_changed(&ctx);
         app.remove_indices(&ctx, &[0]);
