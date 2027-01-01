@@ -5,6 +5,14 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- The list always holds the files of every type, and the Types menu only chooses what it shows. A type
+  turned on comes at once, also in a folder opened without it and while a large folder is read, without
+  the folder being read again. A collection is still read again.
+- Glimt reads each folder anew the first time it is opened after this update, as the saved file lists
+  now hold every type.
+
 ### Fixed
 
 - Preferences and the manual say that the daily check for updates shows glimt.pario.no your IP
