@@ -1195,6 +1195,9 @@ impl Types {
     /// A name in a list, by its ending alone. An added format counts as an image, as looking it up
     /// reads the formats' files, and it never has the ending of a RAW file or a video.
     pub fn hold_name(self, name: &Path) -> bool {
+        if self.images && self.raw && self.videos {
+            return true;
+        }
         let (raw, video) = (has_ext(name, RAW_EXTS), is_video(name));
         (raw && self.raw) || (video && self.videos) || (!raw && !video && self.images)
     }

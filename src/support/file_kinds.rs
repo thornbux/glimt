@@ -53,8 +53,9 @@ pub fn is_jpeg(path: &Path) -> bool {
 }
 
 pub fn has_ext(path: &Path, exts: &[&str]) -> bool {
-    let ext = path.extension().and_then(|e| e.to_str());
-    ext.is_some_and(|e| exts.contains(&e.to_ascii_lowercase().as_str()))
+    // No text is made for the comparison, as a listing asks several times for each file.
+    let ext = path.extension();
+    ext.is_some_and(|e| exts.iter().any(|known| e.eq_ignore_ascii_case(known)))
 }
 
 /// A name starting with a dot.
