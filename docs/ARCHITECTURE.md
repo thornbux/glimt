@@ -86,6 +86,7 @@ holds only its `mod` lines, and a new module goes into the folder of what it doe
 | `src/files/renames.rs` | Rename and Rename Many, and the window that follows the new names |
 | `src/files/sidecar_writes.rs` | The writes of sidecars in the background, in the order asked for |
 | `src/files/base.rs` | The folder of what the rest of files/ is built on |
+| `src/files/base/desktop_entry.rs` | Reading a desktop file and the words of its command, for tools, added formats and the video player |
 | `src/files/base/identity.rs` | Who a file or folder is on the disk (`disk_identity`), and whether two names are one file (`same_file`) |
 | `src/files/base/mounts.rs` | The looks at a folder's mount, which a test answers itself (`test_mount`) |
 | `src/files/base/paths.rs` | A folder's real path (`real_dir`), and a path as a URI (`uri_path`) |

@@ -49,7 +49,7 @@ pub struct AddedFormat {
     name: String,
     /// With their dot and in lower case: ".jp2", ".nii.gz".
     exts: Vec<String>,
-    exec: Vec<crate::features::tools::CommandWord>,
+    exec: Vec<crate::files::base::desktop_entry::CommandWord>,
     /// Of the desktop file: a program there is found without being on the PATH.
     dir: PathBuf,
 }
@@ -138,9 +138,9 @@ impl AddedFormat {
     }
 
     /// `%f` is the path, also inside a word without quotes, and `%%` is a `%`, as
-    /// `tools::filled_in` fills a tool's. Another code stays as it is.
+    /// `desktop_entry::filled_in` fills a tool's. Another code stays as it is.
     fn arguments(&self, path: &Path) -> Vec<std::ffi::OsString> {
-        let filled = |w| crate::features::tools::filled_in(w, &["f"], path);
+        let filled = |w| crate::files::base::desktop_entry::filled_in(w, &["f"], path);
         self.exec.iter().map(filled).collect()
     }
 }
@@ -151,7 +151,7 @@ impl AddedFormat {
 fn installed_formats() -> &'static [AddedFormat] {
     static ALL: std::sync::OnceLock<Vec<AddedFormat>> = std::sync::OnceLock::new();
     ALL.get_or_init(|| {
-        (crate::features::tools::desktop_files("formats").into_iter())
+        (crate::files::base::desktop_entry::desktop_files("formats").into_iter())
             .filter_map(|(path, text)| {
                 let format = parse(&text, path.parent()?)?;
                 Some((path.file_stem()?.to_owned(), format))
@@ -211,14 +211,14 @@ fn parse(text: &str, dir: &Path) -> Option<AddedFormat> {
     if has_old_header(text) {
         return None;
     }
-    let value = crate::features::tools::desktop_entry_values(text);
+    let value = crate::files::base::desktop_entry::desktop_entry_values(text);
     let exts: Vec<String> = (value("Extensions")?.split(';'))
         .map(|e| e.trim().trim_start_matches('.').to_lowercase())
         .filter(|e| !e.is_empty())
         .map(|e| format!(".{e}"))
         .collect();
-    let exec = crate::features::tools::command_words(value("Exec")?);
-    let has_file = |w| crate::features::tools::names_a_file(w, &["f"]);
+    let exec = crate::files::base::desktop_entry::command_words(value("Exec")?);
+    let has_file = |w| crate::files::base::desktop_entry::names_a_file(w, &["f"]);
     if exts.is_empty() || !exec.iter().any(has_file) {
         return None;
     }

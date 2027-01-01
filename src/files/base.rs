@@ -1,5 +1,6 @@
 //! What the rest of files/ is built on.
 
+pub(crate) mod desktop_entry;
 pub(crate) mod identity;
 pub(crate) mod mounts;
 pub(crate) mod paths;

@@ -1078,9 +1078,10 @@ impl crate::App {
     /// waits for each program to exit.
     pub(crate) fn open_in(&self, command_line: &str, files: Vec<PathBuf>) {
         let tx = self.notice_sender.clone();
-        let words: Vec<String> = (tools::command_words(command_line).into_iter())
-            .map(|word| word.text)
-            .collect();
+        let words: Vec<String> = (crate::files::base::desktop_entry::command_words(command_line)
+            .into_iter())
+        .map(|word| word.text)
+        .collect();
         threads::spawn(Busy::NoPointer(Unwaited::ProgramLeftOpen), move || {
             for path in files {
                 if let Err(told) = open_one_in(&words, &path) {
