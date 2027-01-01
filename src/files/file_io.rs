@@ -3815,7 +3815,8 @@ fn told_unless_removed(path: &Path, removed: std::io::Result<()>) -> bool {
 /// A file Glimt is about to write again: `None` when there is none yet, and an error when there is
 /// one that cannot be read (no permission, a folder), which the caller must not write over, as
 /// everything it holds would be lost. The one rule for the settings, the marks, the keyword tree,
-/// the sort manager's folders and a sidecar.
+/// the sort manager's folders and a sidecar. Their parsers are fed broken input where they are
+/// (`survives_broken_marks`, `survives_broken_keyword_tree`, `survives_broken_sidecars`).
 pub fn read_or_none(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
     match crate::images::decode::read_limited(path) {
         Ok(bytes) => Ok(Some(bytes)),
@@ -6102,6 +6103,19 @@ mod tests {
             at("/run/user/1000/gvfs"),
             Some("/run/user/1000/gvfs".into())
         );
+    }
+
+    /// What the kernel tells of a disk in /sys.
+    #[test]
+    fn survives_broken_disk_files() {
+        let disk = temp_dir();
+        fs::create_dir(disk.join("device")).unwrap();
+        for told in crate::support::test_support::broken(b"0\nSD\n") {
+            fs::write(disk.join("removable"), &told).unwrap();
+            fs::write(disk.join("device/type"), &told).unwrap();
+            let is_text = std::str::from_utf8(&told).is_ok();
+            assert_eq!(super::is_removable(&disk).is_some(), is_text, "{told:?}");
+        }
     }
 
     /// Risk: a list with subfolders of 10,000 folders parses it 10,000 times.
