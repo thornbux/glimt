@@ -1502,10 +1502,7 @@ impl crate::App {
 
     pub(crate) fn types_changed(&mut self, ctx: &egui::Context) {
         self.config.save();
-        if !self.fit_list_to_types(ctx) {
-            self.leave_out_types_not_shown(ctx);
-            self.start_listing(ctx);
-        }
+        self.fit_list_to_types(ctx);
     }
 
     /// Geeqie's, in the status bar.

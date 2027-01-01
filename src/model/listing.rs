@@ -13,6 +13,7 @@ use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// Each order with its config value and menu label. "modified" is what the menu calls "date", the
 /// name it had before the other dates came. Glimt 0.106 and older wrote it "date", which the
@@ -198,12 +199,84 @@ enum Places {
 /// were listed with, in the order the rows are in, and in an order that looks at the files with a
 /// key of that very order for each. Rows are made only in this module, so no list in such an order
 /// exists without its keys, and the keys of two orders are never compared: a part goes into a list
-/// only in the order the list is in.
+/// only in the order the list is in. Beside them are the files that the listing found of the types
+/// not shown, so that a type ticked comes back with no read of the folder (`NotShown`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Rows {
     files: Vec<OsString>,
     identities: Vec<Identity>,
     order: RowOrder,
+    /// Shared with the threads that read a copy of the rows, so a copy costs nothing for these.
+    not_shown: Arc<NotShown>,
+}
+
+/// The files of a listing whose types are not shown, in no order. They are no rows, so nothing acts
+/// on them, and none is looked at until its type is ticked. One whose type was shown before keeps
+/// what it was sorted by.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct NotShown {
+    names: Vec<ListedName>,
+    /// By name, in the order of `sorted_by`.
+    keys: HashMap<OsString, SortKey>,
+    sorted_by: Option<Sort>,
+}
+
+impl NotShown {
+    pub fn of(names: Vec<ListedName>) -> NotShown {
+        NotShown {
+            names,
+            ..NotShown::default()
+        }
+    }
+
+    pub fn with(mut self, others: NotShown) -> NotShown {
+        self.add(others);
+        self
+    }
+
+    pub fn names(&self) -> impl Iterator<Item = &OsString> {
+        self.names.iter().map(|(name, _)| name)
+    }
+
+    /// The files of `types` as rows in `order`, where `key` looks at one that has no key of it.
+    pub fn sorted(
+        &self,
+        types: Types,
+        order: (Sort, bool, bool),
+        mut key: impl FnMut(&OsString) -> SortKey,
+    ) -> Rows {
+        let names = (self.names.iter()).filter(|(name, _)| types.hold_name(Path::new(name)));
+        let has_keys = self.sorted_by == Some(order.0);
+        Rows::sorted(names.cloned().collect(), order, |_, name| {
+            let known = self.keys.get(name).filter(|_| has_keys);
+            known.cloned().unwrap_or_else(|| key(name))
+        })
+    }
+
+    /// `judge` tells which stay, and gives each the identity it is known by now.
+    pub fn retain_mut(&mut self, mut judge: impl FnMut(&OsString, &mut Identity) -> bool) {
+        let keys = &mut self.keys;
+        self.names.retain_mut(|(name, identity)| {
+            let stays = judge(name, identity);
+            if !stays && !keys.is_empty() {
+                keys.remove(name);
+            }
+            stays
+        });
+    }
+
+    /// Of files read again, which may have been written since.
+    pub fn forget_keys(&mut self, is_read_again: impl Fn(&OsString) -> bool) {
+        self.keys.retain(|name, _| !is_read_again(name));
+    }
+
+    fn add(&mut self, other: NotShown) {
+        if other.sorted_by.is_some() && other.sorted_by != self.sorted_by {
+            (self.keys, self.sorted_by) = (HashMap::new(), other.sorted_by);
+        }
+        self.keys.extend(other.keys);
+        self.names.extend(other.names);
+    }
 }
 
 impl Rows {
@@ -213,6 +286,93 @@ impl Rows {
             files,
             identities,
             order: RowOrder::Unsorted,
+            not_shown: Arc::default(),
+        }
+    }
+
+    pub fn with_not_shown(mut self, not_shown: Arc<NotShown>) -> Rows {
+        self.add_not_shown(not_shown);
+        self
+    }
+
+    pub fn add_not_shown(&mut self, others: Arc<NotShown>) {
+        if self.not_shown.names.is_empty() {
+            self.not_shown = others;
+        } else if !others.names.is_empty() {
+            Arc::make_mut(&mut self.not_shown).add(Arc::unwrap_or_clone(others));
+        }
+    }
+
+    pub fn not_shown(&self) -> &Arc<NotShown> {
+        &self.not_shown
+    }
+
+    pub fn retain_not_shown(&mut self, mut keep: impl FnMut(&OsString) -> bool) {
+        if !self.not_shown.names.is_empty() {
+            Arc::make_mut(&mut self.not_shown).retain_mut(|name, _| keep(name));
+        }
+    }
+
+    /// As `take_ticked`, for every file of `types`, when the rows ticked were made of these very
+    /// files not shown.
+    pub fn forget_not_shown_of(&mut self, types: Types) {
+        self.retain_not_shown(|name| !types.hold_name(Path::new(name)));
+    }
+
+    /// Of every type, the shown ones first.
+    pub fn names_of_every_type(&self) -> impl Iterator<Item = &OsString> {
+        self.files.iter().chain(self.not_shown.names())
+    }
+
+    /// Puts the rows that are not of `types` among the files not shown.
+    pub fn leave_out_types_not_in(&mut self, types: Types) {
+        let of_types = |name: &OsString| types.hold_name(Path::new(name));
+        let places: Vec<usize> = (0..self.len())
+            .filter(|&i| !of_types(&self.files[i]))
+            .collect();
+        self.stop_showing(&places);
+    }
+
+    /// Puts the rows at the sorted `places` among the files not shown, each with its key.
+    pub fn stop_showing(&mut self, places: &[usize]) {
+        let left = self.as_not_shown(places);
+        self.remove_places(places);
+        self.add_not_shown(left);
+    }
+
+    /// The rows at the sorted `places` as files not shown.
+    pub fn as_not_shown(&self, places: &[usize]) -> Arc<NotShown> {
+        let by = self.order().map(|o| o.0).filter(|by| by.looks_at_files());
+        let name = |&i: &usize| (self.files[i].clone(), self.identities[i]);
+        let key = |&i: &usize| Some((self.files[i].clone(), self.key(i)?.clone()));
+        Arc::new(NotShown {
+            names: places.iter().map(name).collect(),
+            keys: match by {
+                Some(_) => places.iter().filter_map(key).collect(),
+                None => HashMap::new(),
+            },
+            sorted_by: by,
+        })
+    }
+
+    /// Leaves in `ticked` the rows that are among the files not shown, with the identities they
+    /// have there, and takes them out of them, for the caller to merge in.
+    pub fn take_ticked(&mut self, ticked: &mut Rows) {
+        let wanted: HashSet<&OsString> = ticked.files.iter().collect();
+        if wanted.is_empty() {
+            return;
+        }
+        let mut found = HashMap::new();
+        Arc::make_mut(&mut self.not_shown).retain_mut(|name, identity| {
+            let is_wanted = wanted.contains(name);
+            if is_wanted {
+                found.insert(name.clone(), *identity);
+            }
+            !is_wanted
+        });
+        ticked.retain(|name| found.contains_key(name));
+        for (name, identity) in ticked.files.iter().zip(&mut ticked.identities) {
+            *identity = found[name];
         }
     }
 
@@ -235,6 +395,7 @@ impl Rows {
                 files,
                 identities,
                 order: RowOrder::ByName(order),
+                not_shown: Arc::default(),
             };
         }
         // The name as the order compares it is made once for each file.
@@ -295,6 +456,7 @@ impl Rows {
             files: names,
             identities,
             order,
+            not_shown: Arc::default(),
         })
     }
 
@@ -308,6 +470,7 @@ impl Rows {
                 RowOrder::ByName(order) => RowOrder::ByName(*order),
                 RowOrder::ByKey(order, _) => RowOrder::ByKey(*order, Vec::with_capacity(n)),
             },
+            not_shown: Arc::default(),
         }
     }
 
@@ -365,7 +528,9 @@ impl Rows {
         self.files == other.files && self.identities == other.identities
     }
 
-    pub fn retain(&mut self, keep: impl FnMut(&OsString) -> bool) {
+    /// Of the files not shown too.
+    pub fn retain(&mut self, mut keep: impl FnMut(&OsString) -> bool) {
+        self.retain_not_shown(&mut keep);
         let kept: Vec<bool> = self.files.iter().map(keep).collect();
         self.keep_places(|i| kept[i]);
     }
@@ -464,6 +629,7 @@ impl Rows {
             (row, self.key(i).cloned())
         });
         Rows::interleaved(&self.order, (old, self.len()), gone, new, &at)
+            .with_not_shown(self.not_shown.clone())
     }
 
     /// Returns the names of those that had one.
@@ -474,48 +640,82 @@ impl Rows {
                 forgotten.push(name.clone());
             }
         }
+        // Glimt writes no file that is not shown, but a type may have been unticked meanwhile.
+        if (self.not_shown.names()).any(|name| names.contains(name.as_os_str())) {
+            for (name, identity) in &mut Arc::make_mut(&mut self.not_shown).names {
+                if names.contains(name.as_os_str()) && identity.take().is_some() {
+                    forgotten.push(name.clone());
+                }
+            }
+        }
         forgotten
+    }
+
+    /// Of every type.
+    pub fn names_without_identity(&self) -> impl Iterator<Item = &OsString> {
+        let rows = self.files.iter().zip(&self.identities);
+        let not_shown = self.not_shown.names.iter().map(|(name, id)| (name, id));
+        (rows.chain(not_shown)).filter_map(|(name, identity)| identity.is_none().then_some(name))
     }
 
     /// Merges `new`, a part of a tree of only images that these rows lack, into these rows, and
     /// leaves out those that the folders it `read` whole no longer hold. Returns the merged rows
     /// with where the rows went, or `new` back when it is in another order. An empty list takes the
     /// part in its order. It takes a few comparisons for each row of the part and a copy of the
-    /// others, and no look at a file.
-    pub fn merged(&self, new: Rows, read: &ReadWhole) -> Result<(Rows, PlacesMoved), Rows> {
+    /// others, and no look at a file. The files not shown are merged the same way.
+    pub fn merged(&self, mut new: Rows, read: &ReadWhole) -> Result<(Rows, PlacesMoved), Rows> {
         let (gone, at) = match self.places_of_part(&new, read) {
             Places::Refused => return Err(new),
-            Places::AsTheyAre => return Ok((self.clone(), PlacesMoved::default())),
+            Places::AsTheyAre => {
+                let mut rows = self.clone();
+                rows.merge_not_shown(new.not_shown, read);
+                return Ok((rows, PlacesMoved::default()));
+            }
             Places::Moved(gone, at) => (gone, at),
         };
+        let new_not_shown = std::mem::take(&mut new.not_shown);
         let like = self.order_after_merging(&new);
         let old = (0..self.len()).map(|i| {
             let row = (self.files[i].clone(), self.identities[i]);
             (row, self.key(i).cloned())
         });
-        let merged = Rows::interleaved(&like, (old, self.len()), &gone, new, &at);
+        let mut merged = Rows::interleaved(&like, (old, self.len()), &gone, new, &at);
+        merged.not_shown = self.not_shown.clone();
+        merged.merge_not_shown(new_not_shown, read);
         Ok((merged, PlacesMoved { gone, at }))
     }
 
+    /// Leaves out those that the folders it `read` whole no longer hold.
+    fn merge_not_shown(&mut self, new: Arc<NotShown>, read: &ReadWhole) {
+        if !read.is_empty() {
+            self.retain_not_shown(|name| !read.leaves_out(name));
+        }
+        self.add_not_shown(new);
+    }
+
     /// As `merged`, taking these rows' names and keys instead of copying them.
-    pub fn merged_into(self, new: Rows, read: &ReadWhole) -> Result<Rows, Rows> {
-        let (gone, at) = match self.places_of_part(&new, read) {
-            Places::Refused => return Err(new),
-            Places::AsTheyAre => return Ok(self),
-            Places::Moved(gone, at) => (gone, at),
+    pub fn merged_into(mut self, mut new: Rows, read: &ReadWhole) -> Result<Rows, Rows> {
+        let places = self.places_of_part(&new, read);
+        if matches!(places, Places::Refused) {
+            return Err(new);
+        }
+        self.merge_not_shown(std::mem::take(&mut new.not_shown), read);
+        let Places::Moved(gone, at) = places else {
+            return Ok(self);
         };
         let (like, n) = (self.order_after_merging(&new), self.len());
         let Rows {
             files,
             identities,
             order,
+            not_shown,
         } = self;
         let mut keys = match order {
             RowOrder::ByKey(_, keys) => keys.into_iter(),
             _ => Vec::new().into_iter(),
         };
         let old = (files.into_iter().zip(identities)).map(|row| (row, keys.next()));
-        Ok(Rows::interleaved(&like, (old, n), &gone, new, &at))
+        Ok(Rows::interleaved(&like, (old, n), &gone, new, &at).with_not_shown(not_shown))
     }
 
     /// Without keys: their own, or the part's when they are none.
@@ -606,6 +806,7 @@ impl Rows {
             files,
             identities,
             order: new_order,
+            not_shown: _,
         } = new;
         let mut new_keys = match new_order {
             RowOrder::ByKey(_, keys) => keys.into_iter(),
@@ -657,11 +858,13 @@ impl Rows {
     /// are in the order they claim (#285). Kept rows of another order get the key of a file that
     /// could not be looked at. In a collection's own order, each goes after as many rows as
     /// `listed_before` says at its place.
-    pub fn with_kept_rows(self, kept: Rows, listed_before: &[usize]) -> Rows {
+    pub fn with_kept_rows(mut self, mut kept: Rows, listed_before: &[usize]) -> Rows {
+        self.add_not_shown(std::mem::take(&mut kept.not_shown));
         if kept.is_empty() {
             return self;
         }
         let n = self.len();
+        let not_shown = std::mem::take(&mut self.not_shown);
         let Some(order) = self.order() else {
             return Rows::interleaved(
                 &RowOrder::Unsorted,
@@ -669,7 +872,8 @@ impl Rows {
                 &[],
                 kept,
                 listed_before,
-            );
+            )
+            .with_not_shown(not_shown);
         };
         let kept = match kept.order() == Some(order) {
             true => kept,
@@ -680,6 +884,7 @@ impl Rows {
         let at = self.places_among_staying(&[], &kept, order);
         let like = Rows::empty_in(&self.order, 0).order;
         Rows::interleaved(&like, (self.rows_with_keys(), n), &[], kept, &at)
+            .with_not_shown(not_shown)
     }
 
     fn rows_with_keys(self) -> impl Iterator<Item = (ListedName, Option<SortKey>)> {
@@ -687,6 +892,7 @@ impl Rows {
             files,
             identities,
             order,
+            not_shown: _,
         } = self;
         let mut keys = match order {
             RowOrder::ByKey(_, keys) => keys.into_iter(),
@@ -711,11 +917,12 @@ pub struct NameHashes {
 
 impl NameHashes {
     /// `sorted` puts them in order to be looked up.
-    pub fn of(names: &[OsString]) -> NameHashes {
+    pub fn of<'a>(names: impl IntoIterator<Item = &'a OsString>) -> NameHashes {
+        let names = names.into_iter();
         let mut in_folder: std::collections::HashMap<&[u8], u32> = Default::default();
         // The names of a folder mostly come together, so its count is looked up once for them.
         let mut last: Option<(&[u8], u32)> = None;
-        let mut hashes = Vec::with_capacity(names.len());
+        let mut hashes = Vec::with_capacity(names.size_hint().0);
         for name in names {
             hashes.push(name_hash(name.as_encoded_bytes()));
             let folder = folder_of(name.as_encoded_bytes());
@@ -985,13 +1192,38 @@ impl Types {
         (raw && self.raw) || (video && self.videos) || (!raw && !video && self.images)
     }
 
-    /// Whether a list of `wider` holds every file of these types, by the names alone. Hidden files
-    /// are not told by the names, as the walk reaches some of them through a link.
-    pub fn are_among(self, wider: Types) -> bool {
-        (wider.images || !self.images)
-            && (wider.raw || !self.raw)
-            && (wider.videos || !self.videos)
-            && wider.hidden == self.hidden
+    /// What a folder is read for, whichever types are shown.
+    pub fn every(hidden: bool) -> Types {
+        Types {
+            images: true,
+            raw: true,
+            videos: true,
+            hidden,
+        }
+    }
+
+    /// `files`, each with what `keys` holds at its place, without those of other types, and those.
+    pub fn split(
+        self,
+        files: Vec<ListedName>,
+        keys: Vec<Option<SortKey>>,
+    ) -> (Vec<ListedName>, Vec<Option<SortKey>>, NotShown) {
+        // No name is looked at when every type is shown.
+        if self == Types::every(self.hidden) {
+            return (files, keys, NotShown::default());
+        }
+        let (mut shown, mut shown_keys, mut others) = (Vec::new(), Vec::new(), Vec::new());
+        let keys = keys.into_iter().chain(std::iter::repeat_with(|| None));
+        for (file, key) in files.into_iter().zip(keys) {
+            match self.hold_name(Path::new(&file.0)) {
+                true => {
+                    shown.push(file);
+                    shown_keys.push(key);
+                }
+                false => others.push(file),
+            }
+        }
+        (shown, shown_keys, NotShown::of(others))
     }
 
     /// For reading only the folders.
@@ -1401,21 +1633,29 @@ struct ListingCounts {
 
 /// The counting side of one listing. It cannot be cloned, so only that listing's thread counts into
 /// the numbers its `ListingProgress` shows.
-pub(crate) struct ListingCounter(std::sync::Arc<ListingCounts>);
+pub(crate) struct ListingCounter {
+    counts: std::sync::Arc<ListingCounts>,
+    /// Only their images are counted, as the others are not in the list shown.
+    shown: Types,
+}
 
 impl ListingCounter {
     /// The one reader is made only here, so it never shows the counts of a listing before it, whose
     /// thread may still be counting.
-    pub(crate) fn new() -> (ListingCounter, ListingProgress) {
+    pub(crate) fn new(shown: Types) -> (ListingCounter, ListingProgress) {
         let counts = std::sync::Arc::new(ListingCounts::default());
-        (ListingCounter(counts.clone()), ListingProgress(counts))
+        let counter = ListingCounter {
+            counts: counts.clone(),
+            shown,
+        };
+        (counter, ListingProgress(counts))
     }
 
     /// The count takes the folder and the images it found back again unless its reading ends with
     /// `done`.
     fn folder_opened(&self) -> FolderCounted<'_> {
         use std::sync::atomic::Ordering::Relaxed;
-        self.0.folders.fetch_add(1, Relaxed);
+        self.counts.folders.fetch_add(1, Relaxed);
         FolderCounted {
             counter: self,
             images: 0,
@@ -1456,10 +1696,13 @@ struct FolderCounted<'a> {
 }
 
 impl FolderCounted<'_> {
-    fn image_found(&mut self) {
+    fn image_found(&mut self, name: &OsStr) {
         use std::sync::atomic::Ordering::Relaxed;
+        if !self.counter.shown.hold_name(Path::new(name)) {
+            return;
+        }
         self.images += 1;
-        self.counter.0.images.fetch_add(1, Relaxed);
+        self.counter.counts.images.fetch_add(1, Relaxed);
     }
 
     /// Its drop does not take them back. It holds nothing that must be let go.
@@ -1471,8 +1714,8 @@ impl FolderCounted<'_> {
 impl Drop for FolderCounted<'_> {
     fn drop(&mut self) {
         use std::sync::atomic::Ordering::Relaxed;
-        self.counter.0.folders.fetch_sub(1, Relaxed);
-        self.counter.0.images.fetch_sub(self.images, Relaxed);
+        self.counter.counts.folders.fetch_sub(1, Relaxed);
+        self.counter.counts.images.fetch_sub(self.images, Relaxed);
     }
 }
 
@@ -1841,7 +2084,7 @@ pub fn list_tree(
     top: impl FnOnce(&[PathBuf]),
     part: impl FnMut(&FolderReadWhole),
 ) -> Result<ListedTree, Unread> {
-    let (counted, _) = ListingCounter::new();
+    let (counted, _) = ListingCounter::new(types);
     walk_tree((dir, None), types, stop, awaited, &counted, top, part).map(
         |((own, mut out, read, left_out), _)| {
             // In name order, as list_folder gives a single folder; sort_by_names builds on that.
@@ -2052,10 +2295,11 @@ fn list_folder_after(
             link_found();
         }
         if file && is_listed(&path, types) {
-            images.push((entry.file_name(), identity_of_entry(&entry)));
+            let name = entry.file_name();
             if let Some(folder_counted) = &mut folder_counted {
-                folder_counted.image_found();
+                folder_counted.image_found(&name);
             }
+            images.push((name, identity_of_entry(&entry)));
         } else if folder && lists_folder_named(entry.file_name().as_encoded_bytes(), types) {
             dirs.push(path);
         }
@@ -2899,7 +3143,7 @@ mod tests {
         }
         fs::write(dir.join("c/notes.txt"), "x").unwrap();
         let types = super::Types::IMAGES;
-        let (counted, progress) = super::ListingCounter::new();
+        let (counted, progress) = super::ListingCounter::new(super::Types::IMAGES);
         // A file is no folder, and cannot be read as one.
         let not_a_folder = dir.join("a/0.jpg");
         assert!(super::list_folder_counted(&not_a_folder, types, &counted).is_err());
@@ -2922,13 +3166,13 @@ mod tests {
         assert_eq!(progress.folders_and_images(), (3, 3));
         // A folder whose reading fails after two images is taken back out with them.
         let mut cut_short = counted.folder_opened();
-        cut_short.image_found();
-        cut_short.image_found();
+        cut_short.image_found("a.png".as_ref());
+        cut_short.image_found("a.png".as_ref());
         assert_eq!(progress.folders_and_images(), (4, 5));
         drop(cut_short);
         assert_eq!(progress.folders_and_images(), (3, 3));
         // The listing before, told to stop, still counts into its own counts alone.
-        let (_newer_counter, newer) = super::ListingCounter::new();
+        let (_newer_counter, newer) = super::ListingCounter::new(super::Types::IMAGES);
         super::list_folder_counted(&dir.join("a"), types, &counted).unwrap();
         assert_eq!(newer.folders_and_images(), (0, 0));
         assert_eq!(progress.folders_and_images(), (4, 5));

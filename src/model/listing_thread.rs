@@ -144,8 +144,8 @@ pub(crate) enum ListedRows {
     Rows(Rows),
     /// The names of the list as the listing began, in the list's order, when no name is new
     /// (`listing::kept_order`). No file was looked at, so the window gives each name what it is
-    /// sorted by from its own rows.
-    InListOrder(Vec<ListedName>),
+    /// sorted by from its own rows. Then the files not shown.
+    InListOrder(Vec<ListedName>, listing::NotShown),
     /// Some folders were read again, and their parts brought the names new there.
     InParts(FoldersReadAgain),
     /// The whole tree has to be read instead, and nothing is taken from this listing.
@@ -187,6 +187,7 @@ pub(super) struct PartsFrom {
     /// The list's names when the listing began, when the list is in another order than the
     /// listing's. The thread sends them in the listing's order with the first part.
     pub(super) to_sort_anew: Vec<ListedName>,
+    pub(super) shown: Types,
 }
 
 impl PartsFrom {
@@ -209,6 +210,7 @@ impl PartsFrom {
             to_sort_anew: std::mem::take(&mut self.to_sort_anew),
             list_sorted_anew: None,
             keys_sorted_anew: Vec::new(),
+            shown: self.shown,
         }
     }
 }
@@ -218,7 +220,11 @@ pub(super) struct Listing {
     /// The folder listed, or the one the paths of a collection or of several folders are relative
     /// to.
     pub(super) dir: PathBuf,
+    /// Every type in a folder, whichever are shown, so that one ticked later needs no new read. A
+    /// collection is read for those shown.
     pub(super) types: Types,
+    /// The others go beside the rows (`listing::NotShown`), and none of them is looked at.
+    pub(super) shown: Types,
     pub(super) by: listing::Sort,
     pub(super) ascending: bool,
     pub(super) case: bool,
@@ -327,7 +333,8 @@ impl Listing {
         forget_passing_identities(&self.dir, &mut files);
         // The whole list is in the order its parts go in by (`listing::in_order`), so the rows
         // never move when it comes after them.
-        let rows = sent.sorted(files, known);
+        let (files, known, not_shown) = self.shown.split(files, known);
+        let rows = sent.sorted(files, known).with_not_shown(not_shown.into());
         // The sizes come after, so the list shows first.
         let paths: Vec<PathBuf> = rows.files().iter().map(|f| self.dir.join(f)).collect();
         let listed = Listed {
@@ -369,17 +376,18 @@ impl Listing {
         }
         let order = (self.by, self.ascending, self.case);
         let dir = crate::files::base::paths::real_dir(&self.dir);
-        Some(ListKey::of(&dir, self.recursive, self.types, order))
+        Some(ListKey::of(&dir, self.recursive, self.types.hidden, order))
     }
 
     /// Sends the window the saved list of `key`, when there is one. The parts of a tree then bring
     /// only the images it lacks, and take out those that are gone.
     fn send_saved_list(&mut self, key: &ListKey) {
-        let Some(rows) = saved_list::read(key) else {
+        let Some(mut rows) = saved_list::read(key) else {
             return;
         };
+        rows.leave_out_types_not_in(self.shown);
         if self.recursive {
-            self.parts.listed_before = NameHashes::of(rows.files());
+            self.parts.listed_before = NameHashes::of(rows.names_of_every_type());
         }
         if self.saved_tx.send(rows).is_ok() {
             self.ctx.request_repaint();
@@ -707,17 +715,12 @@ impl Listing {
             tree_names.mounts.extend(mounts);
         }
         let before = before.map(|names| names.into_iter().map(|(name, _)| name).collect());
+        let mut files = files;
+        forget_passing_identities(&self.dir, &mut files);
+        let (files, known, not_shown) = self.shown.split(files, sent.take_keys());
         let rows = match before.and_then(|before| listing::kept_order(before, &files)) {
-            Some(mut kept) => {
-                forget_passing_identities(&self.dir, &mut kept);
-                ListedRows::InListOrder(kept)
-            }
-            None => {
-                let mut files = files;
-                forget_passing_identities(&self.dir, &mut files);
-                let known = sent.take_keys();
-                ListedRows::Rows(sent.sorted(files, known))
-            }
+            Some(kept) => ListedRows::InListOrder(kept, not_shown),
+            None => ListedRows::Rows(sent.sorted(files, known).with_not_shown(not_shown.into())),
         };
         // Saved only when every folder was read. Its bytes are made before the list is sent, and
         // packed after.
@@ -745,7 +748,7 @@ impl Listing {
         }
         send_folder_sizes(
             (&self.dir, self.recursive),
-            self.types,
+            self.shown,
             self.size_tx,
             &self.ctx,
         );
@@ -753,6 +756,7 @@ impl Listing {
 }
 
 pub(super) struct PartsSent {
+    shown: Types,
     /// Whether each look at a file may be a round trip over the network.
     pub(super) on_a_share: bool,
     /// When it sent the last part, and how long it waits before the next.
@@ -816,9 +820,15 @@ impl PartsSent {
         let keys = &mut self.keys;
         let mut part: Vec<ListedName> = new.iter().map(|&i| so_far[i].clone()).collect();
         forget_passing_identities(&dir, &mut part);
+        let is_shown = |name: &OsString| self.shown.hold_name(Path::new(name));
+        let (shown, others): (Vec<_>, Vec<_>) =
+            (part.into_iter().zip(new)).partition(|((name, _), _)| is_shown(name));
+        let (part, places): (Vec<_>, Vec<_>) = shown.into_iter().unzip();
+        let others = others.into_iter().map(|(file, _)| file).collect();
         let rows = Rows::sorted(part, order, |j, name| {
-            (keys[new[j]].get_or_insert_with(|| look(name))).clone()
+            (keys[places[j]].get_or_insert_with(|| look(name))).clone()
         });
+        let rows = rows.with_not_shown(listing::NotShown::of(others).into());
         Some(TreePart {
             rows,
             read: std::mem::take(&mut self.read_whole),
@@ -894,7 +904,7 @@ impl PartsSent {
                 true => !crate::files::file_io::is_another_file(*was, *identity),
                 false => self.on_a_share && was.is_some() && was == identity,
             });
-            if key.is_none() && !keeps_its_key {
+            if key.is_none() && !keeps_its_key && self.shown.hold_name(Path::new(name)) {
                 *key = Some(self.key_now(name));
             }
         }

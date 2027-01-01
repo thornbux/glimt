@@ -2016,7 +2016,7 @@ mod tests {
         wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         let c = &app.config;
         let order = (c.sort, c.sort_ascending, c.sort_case_sensitive);
-        let key = crate::model::saved_list::ListKey::of(&dir, false, app.shown_types(), order);
+        let key = crate::model::saved_list::ListKey::of(&dir, false, app.config.show_hidden, order);
         // The listing saves after it sent its list, so the test waits for the file.
         let saved = || {
             (0..250).find_map(|_| {

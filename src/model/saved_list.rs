@@ -9,12 +9,13 @@ use std::os::unix::ffi::OsStringExt;
 use std::path::{Component, Path};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use crate::model::listing::{Rows, Sort, SortKey, Types};
+use crate::model::listing::{NotShown, Rows, Sort, SortKey, Types};
 
 const MAGIC: &[u8; 8] = b"GLMTLIST";
 
-/// A file of another version is removed, and its folder is read as usual.
-const VERSION: u32 = 1;
+/// A file of another version is removed, and its folder is read as usual. Since version 2 the files
+/// not shown come after the rows.
+const VERSION: u32 = 2;
 
 /// The most bytes that a saved list's rows may take unpacked.
 /// shortcut: a list larger than 256 MiB unpacked (about 2.5 million names of 100 bytes) is taken as
@@ -26,11 +27,12 @@ const MOST_UNPACKED: usize = 256 << 20;
 static TIMES_CLEARED: AtomicU64 = AtomicU64::new(0);
 
 /// What makes the listings of a place differ, as the text that the file of its saved list holds and
-/// is named by: the folder's real path, whether its tree is listed, the types shown and the order.
+/// is named by: the folder's real path, whether its tree is listed, whether hidden files are, and
+/// the order. It holds the files of every type, whichever are shown.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ListKey {
     text: Vec<u8>,
-    types: Types,
+    hidden: bool,
     recursive: bool,
     order: (Sort, bool, bool),
 }
@@ -40,7 +42,7 @@ impl ListKey {
     pub(crate) fn of(
         real_dir: &Path,
         recursive: bool,
-        types: Types,
+        hidden: bool,
         order: (Sort, bool, bool),
     ) -> ListKey {
         let (by, ascending, case) = order;
@@ -48,10 +50,12 @@ impl ListKey {
         let sort = crate::model::listing::SORTS.iter().find(|s| s.0 == by);
         let fields = [
             word(recursive, "tree", "folder"),
-            word(types.images, "images", "-"),
-            word(types.raw, "raw", "-"),
-            word(types.videos, "videos", "-"),
-            word(types.hidden, "hidden", "-"),
+            // Glimt 1.1 kept a list for each choice of types, and this one takes the place of the
+            // one for every type.
+            "images".to_owned(),
+            "raw".to_owned(),
+            "videos".to_owned(),
+            word(hidden, "hidden", "-"),
             sort.map_or("", |s| s.1).to_owned(),
             word(ascending, "ascending", "descending"),
             word(case, "case", "no-case"),
@@ -63,7 +67,7 @@ impl ListKey {
         }
         ListKey {
             text,
-            types,
+            hidden,
             recursive,
             order,
         }
@@ -84,7 +88,7 @@ impl ListKey {
             && !bytes.contains(&0)
             && plain
             && (self.recursive || !bytes.contains(&b'/'))
-            && crate::model::listing::is_listed(path, self.types)
+            && crate::model::listing::is_listed(path, Types::every(self.hidden))
     }
 }
 
@@ -291,10 +295,16 @@ fn parse(bytes: &[u8], key: &ListKey) -> Option<Rows> {
             keys.push(fields.sort_key()?);
         }
     }
-    if !fields.0.is_empty() {
-        return None;
+    let mut not_shown = Vec::new();
+    while !fields.0.is_empty() {
+        let name = OsString::from_vec(fields.bytes()?.to_vec());
+        if !key.allows(&name) {
+            return None;
+        }
+        not_shown.push((name, None));
     }
-    Rows::from_saved(names, key.order, keys)
+    let rows = Rows::from_saved(names, key.order, keys)?;
+    Some(rows.with_not_shown(NotShown::of(not_shown).into()))
 }
 
 /// `None` when the rows are in another order than the key's. The listing thread makes the bytes
@@ -311,6 +321,9 @@ pub(crate) fn unpacked(key: &ListKey, rows: &Rows) -> Option<Vec<u8>> {
         if let Some(sort_key) = rows.key(i) {
             put_sort_key(&mut out, sort_key);
         }
+    }
+    for name in rows.not_shown().names() {
+        put_bytes(&mut out, name.as_encoded_bytes());
     }
     Some(out)
 }
@@ -411,18 +424,13 @@ fn put_sort_key(out: &mut Vec<u8>, key: &SortKey) {
 mod tests {
     use super::{ListKey, SaveTicket, SavesStopped, packed, parse, put_bytes, save_at, unpacked};
     use crate::files::file_io;
-    use crate::model::listing::{Rows, Sort, SortKey, Types};
+    use crate::model::listing::{NotShown, Rows, Sort, SortKey};
     use crate::support::test_support::{broken, temp_dir};
     use std::ffi::OsString;
     use std::path::Path;
 
-    /// Without hidden files.
-    fn images() -> Types {
-        Types::IMAGES
-    }
-
     fn tree_key(order: (Sort, bool, bool)) -> ListKey {
-        ListKey::of(Path::new("/photos"), true, images(), order)
+        ListKey::of(Path::new("/photos"), true, false, order)
     }
 
     /// Each name with its key from `keys`.
@@ -479,12 +487,14 @@ mod tests {
         for (by, keys) in cases {
             for ascending in [true, false] {
                 let order = (by, ascending, false);
-                let rows = rows_of(&names, order, &keys);
+                let raw = NotShown::of(vec![("sub/r.raf".into(), None), ("q.raf".into(), None)]);
+                let rows = rows_of(&names, order, &keys).with_not_shown(raw.into());
                 let key = tree_key(order);
                 let file = packed(&unpacked(&key, &rows).unwrap());
                 let back = parse(&file, &key).unwrap();
                 assert_eq!(back.files(), rows.files(), "{order:?}");
                 assert_eq!(back.order(), Some(order));
+                assert_eq!(back.not_shown(), rows.not_shown(), "{order:?}");
                 for i in 0..rows.len() {
                     assert_eq!(back.key(i), rows.key(i), "{order:?}");
                     assert_eq!(back.identity(i), None);
@@ -506,7 +516,12 @@ mod tests {
         let date = SortKey::Exif(false, Some("2020:01:01 10:00:00".to_owned()));
         let keys = [date, SortKey::Exif(true, None)];
         let key = tree_key(order);
-        let plain = unpacked(&key, &rows_of(&["a.jpg", "sub/b.jpg"], order, &keys)).unwrap();
+        let plain = unpacked(
+            &key,
+            &rows_of(&["a.jpg", "sub/b.jpg"], order, &keys)
+                .with_not_shown(NotShown::of(vec![("c.raf".into(), None)]).into()),
+        )
+        .unwrap();
         let file = packed(&plain);
         for broken in broken(&file) {
             let _ = parse(&broken, &key);
@@ -531,20 +546,24 @@ mod tests {
             &["a.txt"],
             &[""],
         ];
+        let and_not_shown = |name: &str| {
+            let others = NotShown::of(vec![(name.into(), None)]);
+            let rows = rows_of(&["a.jpg"], (Sort::Name, true, true), &[]);
+            packed(&unpacked(&key, &rows.with_not_shown(others.into())).unwrap())
+        };
+        assert!(parse(&and_not_shown("b.raf"), &key).is_some());
+        for names in refused.iter().filter(|names| names.len() == 1) {
+            assert!(parse(&and_not_shown(names[0]), &key).is_none(), "{names:?}");
+        }
         for names in refused {
             assert!(parse(&file_of(&key, names), &key).is_none(), "{names:?}");
         }
-        let folder = ListKey::of(
-            Path::new("/photos"),
-            false,
-            images(),
-            (Sort::Name, true, true),
-        );
+        let folder = ListKey::of(Path::new("/photos"), false, false, (Sort::Name, true, true));
         assert!(parse(&file_of(&folder, &["sub/b.jpg"]), &folder).is_none());
         let other = tree_key((Sort::Name, false, true));
         assert!(parse(&file_of(&key, &["a.jpg"]), &other).is_none());
         let mut next_version = file_of(&key, &["a.jpg"]);
-        next_version[8] = 2;
+        next_version[8] = 3;
         assert!(parse(&next_version, &key).is_none());
         // A count larger than the rows a small file holds, also one that unpacks to 16 MiB of
         // zeros, and no room is made for it.
@@ -618,36 +637,23 @@ mod tests {
     #[test]
     fn the_key_tells_each_kind_of_listing_apart() {
         let order = (Sort::Name, true, true);
-        let of = |dir: &str, tree: bool, types: Types, order| {
-            ListKey::of(Path::new(dir), tree, types, order)
+        let of = |dir: &str, tree: bool, hidden: bool, order| {
+            ListKey::of(Path::new(dir), tree, hidden, order)
                 .file()
                 .unwrap()
         };
-        let hidden = Types {
-            hidden: true,
-            ..images()
-        };
-        let raw = Types {
-            raw: true,
-            ..images()
-        };
         let files = [
-            of("/photos", false, images(), order),
-            of("/photos/2020", false, images(), order),
-            of("/photos", true, images(), order),
-            of("/photos", false, hidden, order),
-            of("/photos", false, raw, order),
-            of("/photos", false, images(), (Sort::Modified, true, true)),
-            of("/photos", false, images(), (Sort::Name, false, true)),
-            of("/photos", false, images(), (Sort::Name, true, false)),
+            of("/photos", false, false, order),
+            of("/photos/2020", false, false, order),
+            of("/photos", true, false, order),
+            of("/photos", false, true, order),
+            of("/photos", false, false, (Sort::Modified, true, true)),
+            of("/photos", false, false, (Sort::Name, false, true)),
+            of("/photos", false, false, (Sort::Name, true, false)),
         ];
         let distinct: std::collections::HashSet<_> = files.iter().collect();
         assert_eq!(distinct.len(), files.len());
-        assert_eq!(
-            of("/photos", false, images(), order),
-            files[0],
-            "the same key"
-        );
+        assert_eq!(of("/photos", false, false, order), files[0], "the same key");
         let dir = crate::files::config::saved_lists_dir().unwrap();
         assert!(files.iter().all(|f| f.parent() == Some(&*dir)));
     }

@@ -4,13 +4,14 @@
 use crate::files::file_io::{FileFingerprint, Identity, ListedFile, is_another_file};
 use crate::images::decode::HistogramCounts;
 use crate::model::folder::Folder;
-use crate::model::listing::{ListedName, PlacesMoved, Rows};
+use crate::model::listing::{ListedName, NotShown, PlacesMoved, Rows, Types};
 use crate::support::format::ShownText;
 use crate::ui::file_list::RubberBand;
 use eframe::egui;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// An image decoded for the view, the shown one or a neighbour read ahead.
 pub(crate) struct LoadedImage {
@@ -672,6 +673,42 @@ impl List {
         }
     }
 
+    /// As `remove`, for files whose type is shown no more: they stay beside the rows, with what is
+    /// known of them (`listing::NotShown`).
+    pub(in crate::model) fn stop_showing(&mut self, places: &[usize]) {
+        let left = self.rows.as_not_shown(places);
+        let (forgotten, not_listed) = (
+            self.forgotten_identities.clone(),
+            self.shown_before_its_listing.clone(),
+        );
+        self.remove(places);
+        self.rows.add_not_shown(left);
+        self.forgotten_identities = forgotten;
+        self.shown_before_its_listing = not_listed;
+    }
+
+    /// For hidden files, which a listing reads anew.
+    pub(in crate::model) fn retain_not_shown(&mut self, keep: impl Fn(&Path) -> bool) {
+        self.rows.retain_not_shown(|name| keep(Path::new(name)));
+    }
+
+    /// As `Rows::take_ticked`, where `ticked` holds all files of `types` in `made_of`, the files
+    /// not shown that it was made of. No name is looked up when they are the same still.
+    pub(in crate::model) fn take_ticked(
+        &mut self,
+        ticked: &mut Rows,
+        made_of: Arc<NotShown>,
+        types: Types,
+    ) {
+        let are_the_same = Arc::ptr_eq(self.rows.not_shown(), &made_of);
+        // Let go of first, so that the files not shown are changed in place and not copied.
+        drop(made_of);
+        match are_the_same {
+            true => self.rows.forget_not_shown_of(types),
+            false => self.rows.take_ticked(ticked),
+        }
+    }
+
     /// While searching, whether it is a match.
     pub(crate) fn shows_file(&self, i: usize) -> bool {
         self.matches.is_none() || self.is_match.get(i).copied().unwrap_or(false)
@@ -951,14 +988,14 @@ fn still_forgotten(forgotten: &HashSet<OsString>, rows: &Rows) -> HashSet<OsStri
     if forgotten.is_empty() {
         return HashSet::new();
     }
-    (rows.files().iter().enumerate())
-        .filter(|&(i, name)| rows.identity(i).is_none() && forgotten.contains(name))
-        .map(|(_, name)| name.clone())
+    (rows.names_without_identity())
+        .filter(|&name| forgotten.contains(name))
+        .cloned()
         .collect()
 }
 
 fn still_without_identity(name: &OsString, rows: &Rows) -> bool {
-    (rows.files().iter().enumerate()).any(|(i, row)| row == name && rows.identity(i).is_none())
+    (rows.names_without_identity()).any(|row| row == name)
 }
 
 /// The place in `rows` of each file of `wanted`, a name with the identity its file must have.

@@ -119,8 +119,16 @@ pub(crate) struct Folder {
     listing_sends_parts: bool,
     /// What the list shown was read and sorted as, and whether it was read whole.
     listed_as: Option<(ListedAs, ListRead)>,
-    /// While a type is turned off, the list as it was before, to turn it on again from.
-    before_types_off: Option<ListBeforeTypesOff>,
+    /// The types shown when the listing that runs started, by which it tells the rows it sends from
+    /// the files not shown.
+    listing_shows: Types,
+    /// A type was ticked, or a listing brought files as not shown that are shown now
+    /// (`App::show_types_ticked`).
+    has_types_to_show: bool,
+    /// The files of the types just ticked, sorted.
+    ticked_rx: Receiving<Ticked>,
+    /// Ends its looks at files, whose answer is then not taken.
+    ticked_stop: Arc<AtomicBool>,
     /// The last listing failed, so the list is not of what the folder holds.
     could_not_be_read: bool,
     /// The list's own rows put in the order chosen in the Sort menu (`App::sort_changed`), and the
@@ -225,7 +233,10 @@ impl Folder {
             lists_tree_in_parts: false,
             listing_sends_parts: false,
             listed_as: None,
-            before_types_off: None,
+            listing_shows: Types::NONE,
+            has_types_to_show: false,
+            ticked_rx: Receiving::none(),
+            ticked_stop: Arc::default(),
             could_not_be_read: false,
             resorted_rx: Receiving::none(),
             resorted_version: 0,
@@ -393,9 +404,19 @@ impl Folder {
         Some(self.dir.clone())
     }
 
+    /// Those it sorted are still to show.
+    fn stop_sorting_ticked(&mut self) {
+        self.ticked_stop.store(true, Ordering::Relaxed);
+        self.has_types_to_show |= self.ticked_rx.is_some();
+        self.ticked_rx.clear();
+    }
+
     /// Also while the place to open is looked up before it is read.
     pub(crate) fn is_listing(&self) -> bool {
-        self.listing_rx.is_some() || self.looking_up.is_some() || self.resorted_rx.is_some()
+        self.listing_rx.is_some()
+            || self.looking_up.is_some()
+            || self.resorted_rx.is_some()
+            || self.ticked_rx.is_some()
     }
 
     pub(crate) fn could_not_be_read(&self) -> bool {
@@ -552,11 +573,6 @@ impl Folder {
         std::mem::take(&mut self.changes_seen.not_told)
     }
 
-    fn has_changes_to_read(&self) -> bool {
-        let seen = self.changes_seen.reads != ListingReads::default();
-        seen || self.change_waits || self.relist_when_done || self.relist_whole
-    }
-
     /// Has the folder of `path` read again, because the file was written in place, which changes no
     /// folder, and so has an old place in the list. Only of a tree, as the change is else read with
     /// the next one in the folder.
@@ -672,7 +688,6 @@ impl Folder {
     /// forgotten.
     fn listing_starts(&mut self) {
         self.listings_started += 1;
-        self.before_types_off = None;
         self.relist_when_done = false;
         self.change_waits = false;
         self.changes_seen = ChangesSeen::default();
@@ -743,14 +758,8 @@ enum ListRead {
     PartsLeftOut,
 }
 
-/// The rows of a list read whole as `types`. They hold as long as nothing but the types changed the
-/// list since, which `version` tells. The next listing lets them go, so they take memory only
-/// until the folder changes.
-struct ListBeforeTypesOff {
-    rows: Rows,
-    types: Types,
-    version: usize,
-}
+/// The rows of the types ticked, and the types and files not shown that they were made of.
+type Ticked = (Rows, Types, Arc<listing::NotShown>);
 
 /// Since the last listing began.
 #[derive(Default)]
@@ -1095,6 +1104,9 @@ impl crate::App {
         // A sort carried over would put another collection in order and rewrite its file.
         self.folder.sort_collection = false;
         self.folder.resorted_rx.clear();
+        // The types ticked were the old list's.
+        self.folder.stop_sorting_ticked();
+        self.folder.has_types_to_show = false;
         self.thumbs.forget_all();
         self.status_bar.forget_sizes_and_dates_asked();
         #[cfg(feature = "marks")]
@@ -1254,7 +1266,8 @@ impl crate::App {
     fn start_listing_of(&mut self, ctx: &egui::Context, reads: ListingReads) {
         let (tx, rx) = mpsc::channel();
         let (size_tx, size_rx) = mpsc::channel();
-        let (list_dir, ctx2, types) = (self.folder.dir.clone(), ctx.clone(), self.shown_types());
+        let (list_dir, ctx2, shown) = (self.folder.dir.clone(), ctx.clone(), self.shown_types());
+        self.folder.listing_shows = shown;
         let c = &self.config;
         let (by, ascending, case) = (c.sort, c.sort_ascending, c.sort_case_sensitive);
         let recursive = self.folder.recursive;
@@ -1308,11 +1321,15 @@ impl crate::App {
         self.folder.first_part_shown = None;
         self.folder.list_is_a_part = false;
         // The listing before, told to stop, may still count into its own.
-        let (counted, progress) = ListingCounter::new();
+        let (counted, progress) = ListingCounter::new(shown);
         self.folder.listing_progress = collection.is_none().then_some(progress);
         let listing = Listing {
             dir: list_dir,
-            types,
+            types: match collection.is_some() {
+                true => shown,
+                false => Types::every(shown.hidden),
+            },
+            shown,
             by,
             ascending,
             case,
@@ -1370,13 +1387,12 @@ impl crate::App {
     /// folder (#396), and only an order whose keys the rows lack looks at the files. A whole
     /// folder's list is then saved in the new order.
     pub(crate) fn sort_changed(&mut self, ctx: &egui::Context) {
+        self.folder.stop_sorting_ticked();
         // Not `is_listing`, which counts a sort that runs, as that would read the folder.
         if self.folder.listing_rx.is_some() || self.folder.looking_up.is_some() {
             self.folder.sort_again();
             return self.start_listing(ctx);
         }
-        // They are in the order before.
-        self.folder.before_types_off = None;
         let c = &self.config;
         let order = (c.sort, c.sort_ascending, c.sort_case_sensitive);
         // shortcut: the list's rows are copied in the UI thread, which takes about 10 ms for
@@ -1386,9 +1402,12 @@ impl crate::App {
         self.folder.listing_stop.store(true, Ordering::Relaxed);
         self.folder.listing_stop = Arc::default();
         let save = match (&self.folder.listed_as, c.remember_file_lists) {
-            (Some((listed, ListRead::Whole)), true) => {
-                Some((listed.0.clone(), listed.1, listed.5, self.save_ticket()))
-            }
+            (Some((listed, ListRead::Whole)), true) => Some((
+                listed.0.clone(),
+                listed.1.hidden,
+                listed.5,
+                self.save_ticket(),
+            )),
             _ => None,
         };
         let mut gate = listing::ReadsFirst::for_files_anywhere(self.decoding.images_awaited())
@@ -1409,11 +1428,12 @@ impl crate::App {
                     None => gate.sort_key(&dir.join(name), by),
                 }
             });
-            let plain = save.as_ref().and_then(|(dir, types, recursive, _)| {
+            let sorted = sorted.with_not_shown(rows.not_shown().clone());
+            let plain = save.as_ref().and_then(|(dir, hidden, recursive, _)| {
                 let key = ListKey::of(
                     &crate::files::base::paths::real_dir(dir),
                     *recursive,
-                    *types,
+                    *hidden,
                     order,
                 );
                 Some((saved_list::unpacked(&key, &sorted)?, key))
@@ -1483,9 +1503,9 @@ impl crate::App {
     /// What a whole listing of the open folder's tree is read and sorted as now.
     fn tree_listed_as(&self) -> ListedAs {
         let c = &self.config;
-        let (dir, types) = (self.folder.dir.clone(), self.shown_types());
+        let types = Types::every(self.shown_types().hidden);
         (
-            dir,
+            self.folder.dir.clone(),
             types,
             c.sort,
             c.sort_ascending,
@@ -1513,7 +1533,7 @@ impl crate::App {
         // for 500,000 names, once for each listing of a tree that sends parts; share the names with
         // the thread (an Arc in List) if folders grow far past that.
         let listed_before = match sends_parts {
-            true => NameHashes::of(self.list.files()),
+            true => NameHashes::of(self.list.rows().names_of_every_type()),
             false => NameHashes::default(),
         };
         // shortcut: the list's names are copied in the UI thread, which takes about 10 ms for
@@ -1537,6 +1557,7 @@ impl crate::App {
             awaited: self.decoding.images_awaited().clone(),
             listed_before,
             to_sort_anew,
+            shown: self.shown_types(),
         }
     }
 
@@ -1647,7 +1668,8 @@ impl crate::App {
         let mut took_parts = false;
         while let Took::Answer(part) = self.folder.part_rx.next() {
             let anew = part.list_sorted_anew;
-            self.take_listing(ctx, part.rows, false, (&part.read, anew));
+            let rows = self.by_types_shown_now(part.rows);
+            self.take_listing(ctx, rows, false, (&part.read, anew));
             took_parts = true;
         }
         if took_parts {
@@ -1671,6 +1693,8 @@ impl crate::App {
             self.folder.subdirs = dirs;
         }
         self.receive_resorted(ctx);
+        self.receive_types_ticked(ctx);
+        self.show_types_ticked(ctx);
         self.receive_saved_list(ctx);
         self.receive_parts(ctx);
         let listed = match self.folder.listing_rx.wait(wait) {
@@ -1722,8 +1746,15 @@ impl crate::App {
                 let rows = self.with_shown_files_of_parts(rows, &left_out);
                 (Some(rows), dirs, ListRead::Whole)
             }
-            Ok(ListedRows::InListOrder(kept)) => {
+            Ok(ListedRows::InListOrder(mut kept, mut not_shown)) => {
+                // Those of a type unticked since have left the list's rows.
+                let types = self.shown_types();
+                if types != self.folder.listing_shows {
+                    let (shown, _, others) = types.split(kept, Vec::new());
+                    (kept, not_shown) = (shown, not_shown.with(others));
+                }
                 let rows = (self.list.rows().in_step(kept))
+                    .map(|rows| rows.with_not_shown(not_shown.into()))
                     .map(|rows| self.with_shown_files_of_parts(rows, &left_out));
                 (rows, dirs, ListRead::Whole)
             }
@@ -1788,9 +1819,14 @@ impl crate::App {
             _ => ListRead::PartsLeftOut,
         };
         match rows {
-            Some(rows) => self.take_listing(ctx, rows, true, (&ReadWhole::default(), None)),
+            Some(rows) => {
+                let rows = self.by_types_shown_now(rows);
+                self.take_listing(ctx, rows, true, (&ReadWhole::default(), None));
+            }
             None => self.folder.relist_later(),
         }
+        // In the same frame, so that the list is never told as done without them.
+        self.show_types_ticked(ctx);
         // The time taken counts the list made from it in this thread too.
         let listed = threads::now();
         let took = read_in + listed.saturating_duration_since(listed_from);
@@ -1816,7 +1852,7 @@ impl crate::App {
     /// None for a collection or several folders.
     fn note_listed_as(&mut self, read: ListRead) {
         self.folder.could_not_be_read = false;
-        let types = self.shown_types();
+        let types = Types::every(self.shown_types().hidden);
         let c = &self.config;
         self.folder.listed_as =
             (self.folder.collection.is_none() && self.folder.folders.is_empty()).then(|| {
@@ -1885,10 +1921,20 @@ impl crate::App {
             kept += usize::from(stays);
             stays
         });
+        let mut not_shown = self.list.rows().not_shown().clone();
+        let not_shown_now = Arc::make_mut(&mut not_shown);
+        not_shown_now.forget_keys(|name| found.contains_key(name));
+        not_shown_now.retain_mut(|name, identity| match found.get(name) {
+            Some((now, _)) => {
+                *identity = *now;
+                true
+            }
+            None => !is_read_again(name),
+        });
         let c = &self.config;
         let order = (c.sort, c.sort_ascending, c.sort_case_sensitive);
         let rows = self.list.rows().in_step(rows)?;
-        let rows = rows.with_new_keys(new_keys, order);
+        let rows = (rows.with_new_keys(new_keys, order)).with_not_shown(not_shown);
         self.save_list_read_again(&rows, again.saved_as);
         Some(rows)
     }
@@ -1927,9 +1973,12 @@ impl crate::App {
             (slashes.map(|(end, _)| end).chain([name.len()]))
                 .any(|end| parts.contains(&name[..end]))
         };
-        let place: HashMap<&OsString, usize> = (rows.files().iter().enumerate())
+        let place: HashMap<&OsString, usize> = (rows.names_of_every_type().enumerate())
             .map(|(i, f)| (f, i))
             .collect();
+        let mut not_shown = self.list.rows().not_shown().clone();
+        Arc::make_mut(&mut not_shown)
+            .retain_mut(|name, _| !place.contains_key(name) && is_in_a_part(name));
         // The places of the files kept, and for each the number of the listing's files before it,
         // which places it only in a collection's own order.
         let (mut kept, mut listed_before) = (HashSet::new(), Vec::new());
@@ -1944,7 +1993,7 @@ impl crate::App {
                 None => {}
             }
         }
-        let kept = self.list.rows().only(|i| kept.contains(&i));
+        let kept = (self.list.rows().only(|i| kept.contains(&i))).with_not_shown(not_shown);
         rows.with_kept_rows(kept, &listed_before)
     }
 
@@ -1993,6 +2042,8 @@ impl crate::App {
         }
         let first = rows.files().first().cloned();
         self.replace_list(ctx, rows, first.clone(), Carry::Opened);
+        // It may have been saved while other types were shown.
+        self.folder.has_types_to_show = true;
         self.list.set_unchecked_entries(true);
         self.folder.first_part_shown = first;
     }
@@ -2123,6 +2174,7 @@ impl crate::App {
                 return None;
             }
         }
+        let anew = anew.with_not_shown(self.list.rows().not_shown().clone());
         Some((anew.merged_into(rows, read).ok()?, None))
     }
 
@@ -2296,6 +2348,16 @@ impl crate::App {
     /// Takes the files at the sorted places `removed` out of the list, and moves what the others
     /// hold by place with them (`List::remove`).
     pub(crate) fn remove_indices(&mut self, ctx: &egui::Context, removed: &[usize]) {
+        self.take_out(ctx, removed, List::remove);
+    }
+
+    /// As `remove_indices`, by `how` the list does it.
+    fn take_out(
+        &mut self,
+        ctx: &egui::Context,
+        removed: &[usize],
+        how: impl Fn(&mut List, &[usize]),
+    ) {
         let gone = removed.binary_search(&self.list.shown()).is_ok();
         if gone {
             self.viewing = Viewing::default();
@@ -2303,7 +2365,7 @@ impl crate::App {
         let version = self.list.version();
         // Before anything reads the list, because with Compare on `refill_preload` at the old place
         // would drop the decode of the image shown.
-        self.list.remove(removed);
+        how(&mut self.list, removed);
         // First, as in `replace_list`.
         self.update_search(ctx);
         self.selection_changed(ctx);
@@ -2390,58 +2452,121 @@ impl crate::App {
         self.start_listing(ctx);
     }
 
-    /// Fits the list to the types just ticked or unticked with no read of the folder, and returns
-    /// false when it has to be read: the list was not read whole, a listing or a sort runs, the
-    /// folder has changes that are not read yet, or a type is ticked that the list was read
-    /// without, or after the list or its order changed. What else a listing does is done here too:
-    /// the size is summed, and the list is saved when file lists are remembered.
-    pub(crate) fn fit_list_to_types(&mut self, ctx: &egui::Context) -> bool {
+    /// Shows the list by the types just ticked or unticked, with no read of the folder, also while
+    /// the folder is read: the list holds the files of every type (`listing::NotShown`). Those
+    /// unticked leave at once. Those ticked come once they are sorted in the background, as an
+    /// order by date or size looks at them then. A collection holds only the types shown, and is
+    /// read again.
+    pub(crate) fn fit_list_to_types(&mut self, ctx: &egui::Context) {
         let types = self.shown_types();
-        // The changes of a folder that is not read by itself are not in the rows kept.
-        self.folder.receive_changes();
-        if self.folder.is_listing() || self.folder.has_changes_to_read() {
-            return false;
+        let left: Vec<usize> = (self.list.files().iter().enumerate())
+            .filter(|(_, name)| !types.hold_name(Path::new(name)))
+            .map(|(i, _)| i)
+            .collect();
+        if !left.is_empty() {
+            self.take_out(ctx, &left, List::stop_showing);
+        }
+        if self.folder.collection.is_some() {
+            return self.start_listing(ctx);
         }
         self.folder.forget_image_shown_by_itself();
-        let Some((listed, ListRead::Whole)) = &self.folder.listed_as else {
-            return false;
-        };
-        let (mut listed, version) = (listed.clone(), self.list.version());
-        let before = (self.folder.before_types_off.take()).filter(|b| b.version == version);
-        let mut before = match before {
-            Some(before) => before,
-            None if types.are_among(listed.1) => ListBeforeTypesOff {
-                rows: self.list.rows().clone(),
-                types: listed.1,
-                version,
-            },
-            None => return false,
-        };
-        if types.are_among(listed.1) {
-            self.leave_out_types_not_shown(ctx);
-        } else if types.are_among(before.types) {
-            let mut rows = before.rows.clone();
-            rows.retain(|name| types.hold_name(Path::new(name)));
-            self.take_listing(ctx, rows, true, (&ReadWhole::default(), None));
-        } else {
-            return false;
-        }
-        listed.1 = types;
-        self.folder.listed_as = Some((listed, ListRead::Whole));
         self.status_bar.folder_size().owe_a_sum();
-        if self.config.remember_file_lists {
-            // It saves the list, in a thread.
-            self.sort_changed(ctx);
-        }
-        before.version = self.list.version();
-        self.folder.before_types_off = (types != before.types).then_some(before);
-        true
+        self.folder.has_types_to_show = true;
+        self.show_types_ticked(ctx);
     }
 
-    /// Takes them out of the list at once, as the whole list of a tree on a share takes minutes.
-    pub(crate) fn leave_out_types_not_shown(&mut self, ctx: &egui::Context) {
+    /// Sorts the files not shown whose types are ticked, in a thread, when there may be any. It
+    /// waits for the list to be in the order chosen, as after the first part of a listing that runs
+    /// in another.
+    fn show_types_ticked(&mut self, ctx: &egui::Context) {
+        let c = &self.config;
+        let order = (c.sort, c.sort_ascending, c.sort_case_sensitive);
+        let (rows, f) = (self.list.rows(), &self.folder);
+        let in_order = rows.files().is_empty() || rows.order() == Some(order);
+        let is_sorting = f.ticked_rx.is_some() || f.resorted_rx.is_some();
+        if !f.has_types_to_show || is_sorting || !in_order || f.collection.is_some() {
+            return;
+        }
+        self.folder.has_types_to_show = false;
+        if self.list.rows().not_shown().names().next().is_none() {
+            return;
+        }
+        let (not_shown, types) = (self.list.rows().not_shown().clone(), self.shown_types());
+        self.folder.ticked_stop = Arc::default();
+        let mut gate = listing::ReadsFirst::for_files_anywhere(self.decoding.images_awaited())
+            .ended_by(self.folder.ticked_stop.clone());
+        let (dir, ctx) = (self.folder.dir.clone(), ctx.clone());
+        let (tx, rx) = mpsc::channel();
+        // Its busy pointer is `is_listing`, while `ticked_rx` waits for this answer.
+        threads::spawn(Busy::ShownBy(ShownBy::IsListing), move || {
+            let rows =
+                not_shown.sorted(types, order, |name| gate.sort_key(&dir.join(name), order.0));
+            if tx.send((rows, types, not_shown)).is_ok() {
+                ctx.request_repaint();
+            }
+        });
+        self.folder.ticked_rx = Receiving::of(rx);
+    }
+
+    /// Merges them into the list, which may have changed meanwhile: only those still not shown come
+    /// in, and in another order they are sorted again.
+    fn receive_types_ticked(&mut self, ctx: &egui::Context) {
+        let (mut rows, sorted_for, made_of) = match self.folder.ticked_rx.take() {
+            Took::Answer(ticked) => ticked,
+            Took::Gone => return self.tell_background_stopped(tr("Reading the folder")),
+            Took::Nothing => return,
+        };
+        let own = self.list.rows();
+        let c = &self.config;
+        let order = Some((c.sort, c.sort_ascending, c.sort_case_sensitive));
+        if rows.order() != order || (!own.files().is_empty() && own.order() != order) {
+            self.folder.has_types_to_show = true;
+            return;
+        }
         let types = self.shown_types();
-        self.leave_out(ctx, |name| !types.hold_name(name));
+        if types != sorted_for {
+            self.folder.has_types_to_show = true;
+            return;
+        }
+        self.list.take_ticked(&mut rows, made_of, types);
+        if rows.files().is_empty() {
+            return;
+        }
+        let Ok((rows, moved)) = self.list.rows().merged(rows, &ReadWhole::default()) else {
+            return self.folder.relist_later();
+        };
+        // No listing brought them, so what the list was listed as stays, and so do the sizes read.
+        let listed_as = self.folder.listed_as.take();
+        let sizes_and_dates = self.list.take_sizes_and_dates();
+        let shown = self.list.files().get(self.list.shown()).cloned();
+        self.replace_list(ctx, rows, shown, Carry::Moved(&moved));
+        self.list.keep_sizes_and_dates(sizes_and_dates);
+        self.folder.listed_as = listed_as;
+    }
+
+    /// `rows` of the listing that runs, by the types shown now, as one may have been ticked or
+    /// unticked since it started. Files ticked that the list shows already stay in it.
+    fn by_types_shown_now(&mut self, mut rows: Rows) -> Rows {
+        let (types, then) = (self.shown_types(), self.folder.listing_shows);
+        if types == then || self.folder.collection.is_some() {
+            return rows;
+        }
+        rows.leave_out_types_not_in(types);
+        self.folder.has_types_to_show = true;
+        let own = self.list.rows();
+        if own.order() != rows.order() {
+            return rows;
+        }
+        let mut ticked = own.only(|i| {
+            let name = Path::new(&own.files()[i]);
+            types.hold_name(name) && !then.hold_name(name)
+        });
+        rows.take_ticked(&mut ticked);
+        match ticked.files().is_empty() {
+            true => rows,
+            // They are in the same order, so the merge refuses nothing.
+            false => (rows.merged_into(ticked, &ReadWhole::default())).unwrap_or_else(|rows| rows),
+        }
     }
 
     /// Takes the hidden images out of the list at once when they are not shown. It goes by the
@@ -2466,6 +2591,7 @@ impl crate::App {
     }
 
     fn leave_out(&mut self, ctx: &egui::Context, is_left_out: impl Fn(&Path) -> bool) {
+        self.list.retain_not_shown(|name| !is_left_out(name));
         let removed: Vec<usize> = (self.list.files().iter().enumerate())
             .filter(|(_, name)| is_left_out(Path::new(name)))
             .map(|(i, _)| i)
@@ -3409,7 +3535,11 @@ mod tests {
         assert_eq!(app.list.files(), ["a.png", "sub/b.png"]);
         app.set_selection(&ctx, [0, 1].into());
         let only_a = vec![("a.png".into(), None)];
-        send_listed(&mut app, "sub", super::ListedRows::InListOrder(only_a));
+        send_listed(
+            &mut app,
+            "sub",
+            super::ListedRows::InListOrder(only_a, Default::default()),
+        );
         assert_eq!(app.list.files(), ["a.png", "sub/b.png"]);
         assert_eq!(app.list.selected(), &[0, 1].into());
         assert!(is_in_its_order(&app));
@@ -3437,7 +3567,7 @@ mod tests {
         listed(&mut app);
         let c = &app.config;
         let order = (c.sort, c.sort_ascending, c.sort_case_sensitive);
-        let key = crate::model::saved_list::ListKey::of(&dir, false, app.shown_types(), order);
+        let key = crate::model::saved_list::ListKey::of(&dir, false, app.config.show_hidden, order);
         let file = key.file().unwrap();
         // The listing saves after it sent its list, so the test waits for the file.
         let saved_as = |names: &[&str]| {
@@ -3501,7 +3631,7 @@ mod tests {
         app.start_listing(&ctx);
         assert!(ticket.listing_was_stopped());
         listed(&mut app);
-        let tree = crate::model::saved_list::ListKey::of(&dir, true, app.shown_types(), order);
+        let tree = crate::model::saved_list::ListKey::of(&dir, true, app.config.show_hidden, order);
         let tree_file = tree.file().unwrap();
         crate::model::saved_list::save(&tree, b"a.png", ticket);
         file_io::wait_for_queued_writes();
@@ -4081,7 +4211,7 @@ mod tests {
         assert!(!read_changes(&mut app, &ctx, vec![dir.join("s1")]));
         let c = &app.config;
         let order = (c.sort, c.sort_ascending, c.sort_case_sensitive);
-        let key = crate::model::saved_list::ListKey::of(&dir, true, app.shown_types(), order);
+        let key = crate::model::saved_list::ListKey::of(&dir, true, app.config.show_hidden, order);
         // The list is saved after it is shown, so the test waits for the file.
         assert!((0..250).any(|_| {
             file_io::wait_for_queued_writes();
@@ -5286,7 +5416,8 @@ mod tests {
         let c = &app.config;
         let order = (c.sort, c.sort_ascending, c.sort_case_sensitive);
         let real = crate::files::base::paths::real_dir(&dir);
-        let key = crate::model::saved_list::ListKey::of(&real, false, app.shown_types(), order);
+        let key =
+            crate::model::saved_list::ListKey::of(&real, false, app.config.show_hidden, order);
         wait_until(&mut app, &ctx, |_| {
             file_io::wait_for_queued_writes();
             let rows = crate::model::saved_list::read(&key);
@@ -6064,15 +6195,29 @@ mod tests {
             "at once"
         );
         app.config.list_raw = false;
-        app.leave_out_types_not_shown(&ctx);
+        app.types_changed(&ctx);
         assert_eq!(app.list.files(), names(&["a.png", "s/d.png"]));
         wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
     }
 
-    /// The list is as a new listing makes it. Risk: an image of a hidden folder that the walk
-    /// reaches through a link leaves the list with the RAW files, and no listing brings it back.
+    /// The names with the file types shown, and whether a new listing of the folder gives the same.
+    fn names_as_a_new_listing_gives_them(
+        app: &mut crate::App,
+        ctx: &egui::Context,
+    ) -> Vec<OsString> {
+        let shown = app.list.files().to_vec();
+        app.start_listing(ctx);
+        wait_until(app, ctx, |a| !a.folder.is_listing());
+        assert_eq!(shown, app.list.files(), "as a new listing gives them");
+        shown
+    }
+
+    /// Every choice of types shows the list that a new listing makes, in every kind of order, with
+    /// no read of the folder. Risk: a type ticked waits for minutes on a share, an image of a
+    /// hidden folder that the walk reaches through a link is lost with its type, or the files come
+    /// back in another order.
     #[test]
-    fn a_type_turned_off_leaves_the_list_without_a_listing() {
+    fn the_types_ticked_change_the_list_without_a_listing() {
         let dir = temp_dir();
         for name in ["a.png", ".h/c.png", "s/d.png"] {
             fs::create_dir_all(dir.join(name).parent().unwrap()).unwrap();
@@ -6080,77 +6225,165 @@ mod tests {
         }
         std::os::unix::fs::symlink(".h", dir.join("link")).unwrap();
         fs::write(dir.join("s/e.raf"), "raw").unwrap();
+        fs::write(dir.join("b.raf"), "longer raw").unwrap();
         let (mut app, ctx) = app_on(&dir);
-        app.config.show_hidden = false;
-        app.config.list_raw = true;
         app.folder.include_subfolders(true);
-        app.start_listing(&ctx);
-        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
-        assert_eq!(app.list.files().len(), 4, "{:?}", app.list.files());
-        app.config.list_raw = false;
-        app.types_changed(&ctx);
-        assert!(!app.folder.is_listing());
-        assert!(app.lists_the_tree_whole(), "a change is read as before");
-        let at_once = app.list.files().to_vec();
-        app.start_listing(&ctx);
-        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
-        assert_eq!(at_once, app.list.files());
-        assert_eq!(at_once.len(), 3);
-    }
-
-    /// Risk: a file deleted while its type is off comes back to the list, or the list comes back in
-    /// another order.
-    #[test]
-    fn a_type_turned_on_again_comes_back_without_a_listing() {
-        let dir = temp_dir();
-        for name in ["a.png", "c.png"] {
-            image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
-        }
-        fs::write(dir.join("b.raf"), "raw").unwrap();
-        let (mut app, ctx) = app_on(&dir);
-        for sort in [listing::Sort::Name, listing::Sort::Modified] {
-            (app.config.sort, app.config.list_raw) = (sort, true);
-            app.start_listing(&ctx);
-            wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
-            let whole = app.list.rows().clone();
-            assert_eq!(whole.len(), 3);
-            for images in [true, false] {
-                (app.config.list_raw, app.config.list_images) = (false, images);
-                app.types_changed(&ctx);
-                (app.config.list_raw, app.config.list_images) = (true, true);
-                app.types_changed(&ctx);
-                assert!(!app.folder.is_listing());
-                assert_eq!(app.list.rows(), &whole);
-                assert!(app.folder.before_types_off.is_none());
-                assert!(app.status_bar.folder_size().owes_a_sum());
+        let orders = [listing::Sort::Name, listing::Sort::Size];
+        for sort in orders {
+            app.config.sort = sort;
+            for first in [(true, true), (true, false), (false, true)] {
+                (app.config.list_images, app.config.list_raw) = first;
+                app.start_listing(&ctx);
+                wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
+                for (images, raw, count) in [
+                    (true, false, 3),
+                    (false, true, 2),
+                    (true, true, 5),
+                    (false, false, 0),
+                    (true, true, 5),
+                ] {
+                    let listings = app.folder.listings_started;
+                    (app.config.list_images, app.config.list_raw) = (images, raw);
+                    app.types_changed(&ctx);
+                    assert!(app.status_bar.folder_size().owes_a_sum());
+                    wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
+                    assert_eq!(app.folder.listings_started, listings, "the folder was read");
+                    assert!(app.lists_the_tree_whole(), "a change is read as before");
+                    assert_eq!(app.list.files().len(), count, "{:?}", app.list.files());
+                    names_as_a_new_listing_gives_them(&mut app, &ctx);
+                }
             }
         }
-        // An order that the images left keep, as there is one, does not bring the other order back.
-        (app.config.list_raw, app.config.list_images) = (true, false);
-        app.types_changed(&ctx);
-        app.config.sort_ascending = !app.config.sort_ascending;
-        app.sort_changed(&ctx);
+    }
+
+    /// Risk: an order by date or size on a share looks at every RAW file again each time RAW is
+    /// ticked, or looks at files that are not shown.
+    #[test]
+    fn a_file_is_looked_at_once_its_type_is_shown() {
+        let dir = temp_dir();
+        save_images(&dir, 2, &["a.png"]);
+        fs::write(dir.join("b.raf"), "raw").unwrap();
+        let (mut app, ctx) = app_on(&dir);
+        (app.config.sort, app.config.list_raw) = (listing::Sort::Size, false);
+        app.start_listing(&ctx);
         wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
-        app.config.list_images = true;
-        app.types_changed(&ctx);
-        assert!(app.folder.is_listing(), "the order changed meanwhile");
-        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
-        // Nor does a file deleted elsewhere, with the folder not read by itself.
-        app.config.auto_refresh = false;
+        let not_shown = |a: &crate::App| a.list.rows().not_shown().as_ref().clone();
+        let rows_now = |a: &crate::App, types, looks: &mut usize| {
+            let order = (
+                a.config.sort,
+                a.config.sort_ascending,
+                a.config.sort_case_sensitive,
+            );
+            (not_shown(a).sorted(types, order, |_| {
+                *looks += 1;
+                super::SortKey::Size(Some(3))
+            }))
+            .len()
+        };
+        let (mut looks, every) = (0, listing::Types::every(false));
+        assert_eq!(rows_now(&app, every, &mut looks), 1);
+        assert_eq!(looks, 1, "it was never shown");
+        for raw in [true, false] {
+            app.config.list_raw = raw;
+            app.types_changed(&ctx);
+            wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
+        }
+        assert_eq!(rows_now(&app, every, &mut looks), 1);
+        assert_eq!(looks, 1, "its size is known from when it was shown");
+    }
+
+    /// A file gone while its type is not shown does not come back with it, and a new one does.
+    /// Taking every row out takes none of those not shown out. Risk: a file deleted elsewhere is
+    /// shown again, or Delete acts on a file that the user cannot see.
+    #[test]
+    fn files_not_shown_follow_the_folder_and_are_no_rows() {
+        let dir = temp_dir();
+        save_images(&dir, 2, &["a.png", "c.png"]);
+        for name in ["b.raf", "d.raf"] {
+            fs::write(dir.join(name), "raw").unwrap();
+        }
+        let (mut app, ctx) = app_on(&dir);
         app.config.list_raw = false;
-        app.types_changed(&ctx);
-        app.folder.changes_seen.reads.add(dir.clone());
+        app.start_listing(&ctx);
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
+        assert_eq!(app.list.files(), ["a.png", "c.png"]);
+        app.remove_indices(&ctx, &[0, 1]);
+        assert!(app.list.files().is_empty());
+        fs::remove_file(dir.join("b.raf")).unwrap();
+        fs::write(dir.join("new.raf"), "raw").unwrap();
+        app.start_listing(&ctx);
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         app.config.list_raw = true;
         app.types_changed(&ctx);
-        assert!(app.folder.is_listing(), "the folder changed meanwhile");
         wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
+        assert_eq!(app.list.files(), ["a.png", "c.png", "d.raf", "new.raf"]);
+    }
+
+    /// Risk: an order chosen while the files of a type just ticked are sorted leaves them out, or
+    /// puts them in by sizes that were never read. The folders shown together are read again.
+    #[test]
+    fn types_ticked_come_in_the_order_chosen_meanwhile() {
+        let dir = temp_dir();
+        for name in ["d/c.png", "e/a.png"] {
+            fs::create_dir(dir.join(name).parent().unwrap()).unwrap();
+            image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
+        }
+        fs::write(dir.join("d/b.raf"), "raw").unwrap();
+        fs::write(dir.join("e/a.raf"), "longer raw").unwrap();
+        let (mut app, ctx) = app_on(&dir);
         app.config.list_raw = false;
-        app.types_changed(&ctx);
-        app.remove_indices(&ctx, &[0]);
+        app.open_folders(&ctx, vec![dir.join("d"), dir.join("e")]);
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
+        assert_eq!(app.list.files().len(), 2);
+        let listings = app.folder.listings_started;
         app.config.list_raw = true;
         app.types_changed(&ctx);
-        assert!(app.folder.is_listing(), "the list changed meanwhile");
+        for sort in [
+            listing::Sort::Size,
+            listing::Sort::Name,
+            listing::Sort::Size,
+        ] {
+            app.config.sort = sort;
+            app.sort_changed(&ctx);
+        }
         wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
+        assert_eq!(app.folder.listings_started, listings);
+        assert_eq!(names_as_a_new_listing_gives_them(&mut app, &ctx).len(), 4);
+    }
+
+    /// Risk: a type ticked while a large tree is read starts the reading over, or its files found
+    /// before or after are missing at the end.
+    #[test]
+    fn types_ticked_while_a_tree_is_read_take_effect_at_once() {
+        let order = (listing::Sort::Name, true, true);
+        let dir = temp_dir();
+        for folder in ["s", "t"] {
+            fs::create_dir(dir.join(folder)).unwrap();
+        }
+        save_images(&dir, 2, &["a.png", "s/b.png", "t/c.png"]);
+        for name in ["r.raf", "s/r.raf", "t/r.raf"] {
+            fs::write(dir.join(name), "raw").unwrap();
+        }
+        for (raw_before, raw_after) in [(false, true), (true, false)] {
+            let (mut app, ctx) = app_on(&dir);
+            (app.config.sort, app.config.sort_ascending) = (order.0, order.1);
+            app.config.sort_case_sensitive = order.2;
+            app.config.list_raw = raw_before;
+            app.folder.include_subfolders(true);
+            app.start_listing(&ctx);
+            // What the listing sends stays in its channels until the window takes it.
+            let waited = std::mem::replace(&mut app.config.list_raw, raw_after);
+            assert_eq!(waited, raw_before);
+            let listings = app.folder.listings_started;
+            app.types_changed(&ctx);
+            wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
+            assert_eq!(
+                app.folder.listings_started, listings,
+                "it was not started over"
+            );
+            let shown = names_as_a_new_listing_gives_them(&mut app, &ctx);
+            assert_eq!(shown.len(), if raw_after { 6 } else { 3 });
+        }
     }
 
     /// A hundred looks wait at most `WALK_WAITS_FOR_IMAGES_AT_MOST` in all, so the walk never stops
@@ -7255,7 +7488,7 @@ mod tests {
                     let exif = matches!(order.0, Sort::ExifOriginal | Sort::ExifDigitized);
                     let kept = (exif).then(|| listing::kept_order(before, &tree)).flatten();
                     let rows = match kept {
-                        Some(kept) => super::ListedRows::InListOrder(kept),
+                        Some(kept) => super::ListedRows::InListOrder(kept, Default::default()),
                         None => {
                             super::ListedRows::Rows(super::Rows::sorted(tree, order, |_, name| {
                                 sort_key_of(&dir, name, order.0)
