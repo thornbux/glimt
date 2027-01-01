@@ -14,6 +14,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 - Text in the info panel that could not be saved is no longer counted as saved. It is saved with the
   next change in the panel, or when a field is left again, unless it was changed meanwhile.
+- Copy Files to Clipboard no longer stops the window while a slow disk answers, and it tells when
+  files are no longer there.
 
 ## [1.0.0] - 2026-12-30
 
