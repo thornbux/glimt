@@ -14,20 +14,23 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 - A type turned off in the Types menu leaves the list at once, and comes back at once when it is
   turned on again, without the folder being read again. A type that was off when the folder was read,
-  or is turned on after the folder changed, still needs a read.
+  or is turned on after the folder, the list or its order changed, still needs a read.
 - The update check gives the website the name Glimt, without a version. Before, it gave the name
   and version of curl.
 
 ### Fixed
 
 - Text in the info panel that could not be saved is no longer counted as saved. While the image is
-  shown, it is saved with the next change in the panel, or when a field is left again, unless it was
-  changed meanwhile.
+  shown, it is saved with the next change in the panel, or when a field is left again. A comment or
+  alt text that another window or program has written meanwhile is not replaced, and Glimt says so.
+  A keyword ticked in the tree, or added to the selected files, goes out of the panel again when it
+  could not be saved.
 - In a window as narrow as a phone's, long menu titles no longer push a job's Stop out of the status
   bar, and an open list of jobs stays open. A hidden status bar stays between jobs that follow each
   other.
 - Copy Files to Clipboard no longer stops the window while a slow disk answers, and it tells when
-  files are no longer there.
+  files are no longer there. A path copied while an image is still on its way to the clipboard is no
+  longer replaced by that image.
 
 ## [1.0.0] - 2026-12-30
 
