@@ -18,7 +18,7 @@ use crate::files::transfer_plan::{self, AfterSidecarStep, SidecarStep};
 use crate::metadata::xmp_packet::Packet;
 use crate::support::format::ShownText;
 use crate::support::format::escaped_name;
-use crate::support::job_folders::FOLDERS_OF_THE_JOB;
+use crate::support::job_folders::with_folders_of_the_job;
 use crate::support::threads::lock_even_if_poisoned;
 use std::path::{Path, PathBuf};
 
@@ -1162,8 +1162,8 @@ fn lock_by_hash(dir: Option<&Path>, hash: u64) -> SidecarLock {
 }
 
 /// `folder_id` of the folder of the sidecar `side`, worked out again only when this thread's job
-/// has not seen the folder before or another has taken its place since (`FOLDERS_OF_THE_JOB`), so
-/// the mount table is not read for each file of a write over many files. `None` when the folder
+/// has not seen the folder before or another has taken its place since (`with_folders_of_the_job`),
+/// so the mount table is not read for each file of a write over many files. `None` when the folder
 /// cannot be looked at.
 ///
 /// shortcut: within one job, a folder mounted anew at the same device and inode keeps the lock it
@@ -1175,7 +1175,7 @@ fn known_folder_id(side: &Path) -> Option<DiskIdentity> {
         .metadata()
         .ok()?;
     let now = crate::files::base::identity::disk_identity_from_metadata(folder, &meta);
-    FOLDERS_OF_THE_JOB.with_borrow_mut(|known| {
+    with_folders_of_the_job(|known| {
         let Some(known) = known else {
             return folder_id_from(folder, &meta);
         };

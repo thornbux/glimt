@@ -9,7 +9,7 @@ thread_local! {
     /// locks (`folder_id`), while the job holds `FoldersOfOneJob`. A folder that is still who it
     /// was is not looked at again within the job, so stars set on 500,000 files of one folder read
     /// the mount table once. `None` outside a job, where each lock looks its folder up.
-    pub(crate) static FOLDERS_OF_THE_JOB: std::cell::RefCell<Option<FoldersLocked>> =
+    static FOLDERS_OF_THE_JOB: std::cell::RefCell<Option<FoldersLocked>> =
         const { std::cell::RefCell::new(None) };
 }
 
@@ -17,7 +17,8 @@ thread_local! {
 type DiskIdentity = Result<(u64, u64), PathBuf>;
 
 /// Of `FOLDERS_OF_THE_JOB`, each with who it was when it was looked at and its `folder_id`.
-type FoldersLocked = std::collections::HashMap<PathBuf, (DiskIdentity, Option<DiskIdentity>)>;
+pub(crate) type FoldersLocked =
+    std::collections::HashMap<PathBuf, (DiskIdentity, Option<DiskIdentity>)>;
 
 /// Keeps the folders that this thread's sidecar locks look up (`FOLDERS_OF_THE_JOB`) for one job,
 /// until it is dropped at the job's end (`threads::told_work`). The next job looks each folder up
@@ -38,4 +39,10 @@ impl Drop for FoldersOfOneJob<'_> {
     fn drop(&mut self) {
         FOLDERS_OF_THE_JOB.set(None);
     }
+}
+
+/// The folders kept for this thread's job, or `None` outside one. Only `FoldersOfOneJob` starts and
+/// ends the keeping.
+pub(crate) fn with_folders_of_the_job<R>(f: impl FnOnce(Option<&mut FoldersLocked>) -> R) -> R {
+    FOLDERS_OF_THE_JOB.with_borrow_mut(|known| f(known.as_mut()))
 }
