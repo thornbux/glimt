@@ -10,6 +10,11 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - The update check gives the website the name Glimt, without a version. Before, it gave the name
   and version of curl.
 
+### Fixed
+
+- Text in the info panel that could not be saved is no longer counted as saved. It is saved with the
+  next change in the panel, or when a field is left again, unless it was changed meanwhile.
+
 ## [1.0.0] - 2026-12-30
 
 The first stable release. The names of settings, options, `--remote` commands and actions, and the
