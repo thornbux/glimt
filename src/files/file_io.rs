@@ -735,10 +735,9 @@ impl PickedFingerprints {
                 // A file at the name now is not the folder picked, whatever its inode or time.
                 // Files need no such look, as a folder's size and time never pass for a file's. A
                 // failed look is judged by the look below.
-                if let Ok(meta) = look(path, false)
-                    && !meta.is_dir()
-                {
-                    return Err(changed_meanwhile());
+                match look_at(path) {
+                    Look::There(meta, _) if !meta.is_dir() => return Err(changed_meanwhile()),
+                    Look::There(..) | Look::Gone(_) | Look::CannotTell(..) => {}
                 }
                 let keeps_inodes = disk_facts(path).inodes_last();
                 return is_still_the_folder(path, picked, keeps_inodes, &self.list_is_old);
@@ -1609,8 +1608,9 @@ impl BeforeRename {
     /// the rename on, as rclone, s3fs and MTP give a renamed file a new time (#276). A look that
     /// fails says no.
     fn is_at(&self, from: &Path, to: &Path) -> bool {
-        let Ok(meta) = look(to, false) else {
-            return false;
+        let meta = match look_at(to) {
+            Look::There(meta, _) => meta,
+            Look::Gone(_) | Look::CannotTell(..) => return false,
         };
         let now = fingerprint_from(to, &meta);
         if meta.is_dir() != self.is_folder {
@@ -2015,7 +2015,7 @@ fn rename_unjudged(from: Checked<'_>, to: &Path) -> Result<Renamed, StepError> {
     // Right before the rename, so that after a lost answer it can be told from a file or folder
     // that another program put at `to` meanwhile (#176). A rename after a failed look could be done
     // without Glimt knowing it (#275).
-    let (before, mount) = match look(from, false) {
+    let (before, mount) = match look_at(from).metadata() {
         Ok(meta) => (BeforeRename::of(from, &meta), MountKey::of(from, &meta)),
         // A look whose answer may have been lost loses its number, so that the caller takes the
         // rename for not done. Any other error is the look's own, with its number, which a caller
@@ -2285,7 +2285,7 @@ fn probe_renames(folder: &Path, sweep: bool) -> std::io::Result<(RenameFacts, Pr
         };
         let in_capitals =
             at.with_file_name(at.file_name().unwrap_or_default().to_ascii_uppercase());
-        let looked = look(&in_capitals, false);
+        let looked = look_at(&in_capitals).metadata();
         eio |= looked.as_ref().is_err_and(is_eio);
         let case = case_by_a_look_in_capitals(looked)?;
         let rests = match eio {
@@ -2307,11 +2307,11 @@ fn probe_renames(folder: &Path, sweep: bool) -> std::io::Result<(RenameFacts, Pr
 /// Linux 6.8, 2026-12-10), where one that keeps case answers ENOENT. Any other failed look is a
 /// failed probe.
 fn case_by_a_look_in_capitals(looked: std::io::Result<std::fs::Metadata>) -> std::io::Result<Case> {
-    match Look::of(looked) {
-        Look::There(..) => Ok(Case::Folds),
-        Look::Gone(_) => Ok(Case::Kept),
-        Look::CannotTell(e, _) if e.raw_os_error() == Some(libc::EIO) => Ok(Case::Folds),
-        Look::CannotTell(e, _) => Err(e),
+    match looked {
+        Ok(_) => Ok(Case::Folds),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Case::Kept),
+        Err(e) if e.raw_os_error() == Some(libc::EIO) => Ok(Case::Folds),
+        Err(e) => Err(e),
     }
 }
 
@@ -3219,7 +3219,7 @@ fn is_the_file_picked(
     if same_fingerprint(picked, at_open) {
         return Ok(true);
     }
-    let meta = look(from, false)?;
+    let meta = look_at(from).metadata()?;
     let is_the_link_picked =
         meta.file_type().is_symlink() && same_fingerprint(picked, fingerprint_from(from, &meta));
     Ok(is_the_link_picked && same_fingerprint(fingerprint_looked(from, true)?, at_open))
@@ -4067,7 +4067,7 @@ pub(crate) fn is_another_file(a: Identity, b: Identity) -> bool {
 /// As its folder entry gives it: the inode of the name itself, not of a link's target. `None` when
 /// nothing is there. It waits for the disk.
 pub(crate) fn identity_of(path: &Path) -> Identity {
-    identity_from_metadata(path, &look(path, false).ok()?)
+    identity_from_metadata(path, &look_at(path).metadata().ok()?)
 }
 
 /// From `meta`, which the caller looked up without following a link. `None` for inode 0.
@@ -4354,7 +4354,11 @@ pub(crate) fn fingerprint_of_file_read(path: &Path) -> Option<FileFingerprint> {
 
 /// Of the file a link points to when `follow`.
 fn fingerprint_looked(path: &Path, follow: bool) -> std::io::Result<FileFingerprint> {
-    look(path, follow).map(|m| fingerprint_from(path, &m))
+    let looked = match follow {
+        true => look_through(path),
+        false => look_at(path),
+    };
+    looked.metadata().map(|m| fingerprint_from(path, &m))
 }
 
 /// From `m`, which the caller looked up itself, such as that of a file it opened.
@@ -4384,7 +4388,7 @@ fn picked_fingerprint(path: &Path) -> Option<Picked> {
     while simulated_share_before(RawCall::LookAtPicked, path).is_err() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    let meta = look(path, false).ok()?;
+    let meta = look_at(path).metadata().ok()?;
     let fingerprint = fingerprint_from(path, &meta);
     Some(match meta.is_dir() {
         true => Picked::Folder(fingerprint),
@@ -4452,7 +4456,7 @@ pub(crate) fn same_fingerprint(a: FileFingerprint, b: FileFingerprint) -> bool {
 pub(crate) fn check_writable(path: &Path) -> std::io::Result<bool> {
     use std::os::unix::fs::MetadataExt;
     // Only a name that is surely not there is a new file. A look that failed is no answer.
-    let meta = match look(path, false) {
+    let meta = match look_at(path).metadata() {
         Ok(meta) if meta.is_file() => meta,
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
         _ => return Ok(false),
@@ -4683,7 +4687,7 @@ fn create_temp_beside(readers: Readers, tmp: &Path, path: &Path) -> std::io::Res
     // A link at `path` is replaced itself (`replace_name`), so the new file takes nothing of the
     // file it points to, which a downloaded folder may link to any file. A writer that writes
     // through a link (`replace_file`) passes the file the link points to.
-    let old = match look(path, false) {
+    let old = match look_at(path).metadata() {
         Ok(old) if old.file_type().is_symlink() => return open_new(readers.mode()),
         Ok(old) => old,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return open_new(readers.mode()),
