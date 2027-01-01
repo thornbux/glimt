@@ -3088,7 +3088,8 @@ mod tests {
     /// to the tint (WCAG AA) and the outline one of 3 to the panel.
     #[test]
     fn a_selected_row_is_a_soft_tint_with_a_strong_outline() {
-        use crate::ui::theme::{BUILT_IN, apply, built_in_theme};
+        use crate::support::choices::BUILT_IN;
+        use crate::ui::theme::{apply, built_in_theme};
         use eframe::egui::{Context, Visuals};
         let mut looks = vec![("egui dark".to_owned(), Visuals::dark())];
         looks.push(("egui light".to_owned(), Visuals::light()));

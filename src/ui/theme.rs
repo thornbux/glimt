@@ -1,6 +1,7 @@
 //! Glimt's look: Inter for text, Phosphor icons, rounder widgets with more room, and the
 //! desktop's light or dark style and accent colour, from the XDG desktop portal (GNOME, KDE).
 
+use crate::support::choices::BUILT_IN;
 use crate::support::format::ShownText;
 use crate::support::threads::{self, Busy, Unwaited};
 use crate::support::threads::{Receiving, Took};
@@ -61,23 +62,6 @@ pub mod icon {
     pub const CARET_UP: &str = "\u{e13c}"; // caret-up
     pub const CARET_RIGHT: &str = "\u{e13a}"; // caret-right
 }
-
-/// "Desktop" sets nothing.
-pub(crate) const BUILT_IN: [(&str, &str); 6] = [
-    ("Desktop", ""),
-    ("Light", include_str!("../../themes/Light.theme")),
-    ("Dark", include_str!("../../themes/Dark.theme")),
-    ("Nord", include_str!("../../themes/Nord.theme")),
-    // For low vision: white on black, and black on white.
-    (
-        "High Contrast",
-        include_str!("../../themes/High Contrast.theme"),
-    ),
-    (
-        "High Contrast Light",
-        include_str!("../../themes/High Contrast Light.theme"),
-    ),
-];
 
 /// For those who ask the desktop for high contrast.
 pub const HIGH_CONTRAST: &str = "High Contrast";

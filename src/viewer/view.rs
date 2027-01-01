@@ -6,6 +6,7 @@ use crate::files::file_io::Identity;
 use crate::images::decode::jpeg_part;
 use crate::images::decode::{Decoded, ImagePart, catch_panic_as_error, decode, histogram};
 use crate::model::list::LoadedImage;
+use crate::support::choices::LAYOUTS;
 use crate::support::file_kinds::is_video;
 use crate::support::format::{ShownText, escaped_name, fill_template};
 use crate::support::lang::tr;
@@ -25,14 +26,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Instant;
-
-/// View → Layout, as (the config value, the menu label, the panes as [columns, rows]).
-pub(crate) const LAYOUTS: [(&str, &str, [usize; 2]); 4] = [
-    ("1", "One Image", [1, 1]),
-    ("2x1", "Two Side by Side", [2, 1]),
-    ("1x2", "Two Above Each Other", [1, 2]),
-    ("2x2", "Four (2 × 2)", [2, 2]),
-];
 
 /// Of one pane in `pane_map`.
 const MAP_CELL: egui::Vec2 = egui::vec2(9.0, 7.0);

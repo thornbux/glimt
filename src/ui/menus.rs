@@ -1677,8 +1677,9 @@ mod tests {
     /// are drawn in the dim grey on the accent, where they cannot be read.
     #[test]
     fn a_menu_rows_keys_show_on_the_accent() {
+        use crate::support::choices::BUILT_IN;
         use crate::ui::file_list::contrast;
-        use crate::ui::theme::{BUILT_IN, apply, built_in_theme};
+        use crate::ui::theme::{apply, built_in_theme};
         for (name, _) in BUILT_IN {
             for desktop_dark in [true, false] {
                 let ctx = egui::Context::default();

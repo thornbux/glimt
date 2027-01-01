@@ -2,7 +2,6 @@
 //! and range), the window state, their paths, and `--lock-settings`. How the files
 //! are written is in file_io.rs, and the backup of Glimt's folders is in backup.rs.
 
-use crate::features::print;
 use crate::files::base::xdg::xdg_dir;
 use crate::files::file_io::{edit_shared, save_failed, write_later};
 use crate::model::listing::Sort;
@@ -434,7 +433,7 @@ config! {
     /// For the frames of an animation.
     animation_mb: usize = 128,
     /// For an added format's program. Java for microscope files may need more than the default.
-    added_format_memory_mb: usize = crate::images::added_formats::DEFAULT_MEMORY_MB,
+    added_format_memory_mb: usize = crate::support::choices::DEFAULT_MEMORY_MB,
     /// Above the folder list.
     path_bar: bool = true,
     /// Restore the window's size, position and maximized state at startup.
@@ -518,7 +517,7 @@ config! {
     /// The video feature's command line. When it is empty, the default application plays the video.
     video_player: String = String::new(),
     /// The print dialog's choices: the printer chosen last (print::PDF_FILE for a PDF file, empty
-    /// while none was chosen) and the paper (a value of print::PAPERS).
+    /// while none was chosen) and the paper (a value of choices::PAPERS).
     print_printer: String = String::new(),
     print_paper: String = String::from("A4"),
     /// "auto", "portrait" or "landscape". With "auto", a wide image alone on its page goes
@@ -528,7 +527,7 @@ config! {
     /// Under each printed image, as the full screen info's template (%name%, EXIF fields,
     /// %keywords% …).
     print_caption_template: String = String::from("%name%"),
-    /// 1, or a contact sheet of 2 to 20 (print::PER_PAGE).
+    /// 1, or a contact sheet of 2 to 20 (choices::PER_PAGE).
     print_per_page: usize = 1,
     /// In millimetres.
     print_margin: u32 = 10,
@@ -566,7 +565,10 @@ impl Config {
         c.cpu_use = c.cpu_use.min(CPU_LEVELS.len() - 1);
         c.slideshow_fade = c.slideshow_fade.min(FADES.len() - 1);
         c.fit_mode = c.fit_mode.min(3);
-        if !print::PER_PAGE.iter().any(|p| p.0 == c.print_per_page) {
+        if !crate::support::choices::PER_PAGE
+            .iter()
+            .any(|p| p.0 == c.print_per_page)
+        {
             c.print_per_page = 1;
         }
         c.print_margin = c.print_margin.min(50);
@@ -978,9 +980,9 @@ fn state_value<'a>(state: &'a str, key: &str) -> Option<&'a str> {
 /// table it is read by. They are written by name, so their order does not count. `Config::parse`
 /// puts a value they do not take back to its default, and the frozen names are taken from here.
 fn choices() -> [(&'static str, Vec<&'static str>); 9] {
-    use crate::features::print::{ORIENTATIONS, PAPERS};
+    use crate::support::choices::{ORIENTATIONS, PAPERS};
     use crate::support::lang::{ENGLISH, LANGUAGES};
-    let layouts = crate::viewer::view::LAYOUTS.map(|l| l.0).to_vec();
+    let layouts = crate::support::choices::LAYOUTS.map(|l| l.0).to_vec();
     [
         ("sort", crate::model::listing::SORTS.map(|s| s.1).to_vec()),
         ("layout", layouts.clone()),
@@ -992,7 +994,10 @@ fn choices() -> [(&'static str, Vec<&'static str>); 9] {
         ),
         ("print_paper", PAPERS.map(|p| p.0).to_vec()),
         ("print_orientation", ORIENTATIONS.map(|o| o.0).to_vec()),
-        ("theme", crate::ui::theme::BUILT_IN.map(|t| t.0).to_vec()),
+        (
+            "theme",
+            crate::support::choices::BUILT_IN.map(|t| t.0).to_vec(),
+        ),
         (
             "language",
             (LANGUAGES.iter().map(|l| l.0)).chain([ENGLISH]).collect(),
@@ -1046,7 +1051,7 @@ fn takes(key: &str, value: &str, values: &[&str]) -> bool {
 
 /// The entries of the list `value` that are not in `LAYOUTS`.
 fn unknown_layouts(value: &str) -> impl Iterator<Item = &str> {
-    let layouts = crate::viewer::view::LAYOUTS;
+    let layouts = crate::support::choices::LAYOUTS;
     (value.split(',')).filter(move |l| !l.is_empty() && !layouts.iter().any(|known| known.0 == *l))
 }
 

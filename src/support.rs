@@ -1,6 +1,7 @@
 //! What the rest of Glimt is built on: threads and their counts, text for the user, the interface's
 //! languages, and what the tests and the release tests use.
 
+pub(crate) mod choices;
 pub(crate) mod file_kinds;
 pub(crate) mod format;
 pub(crate) mod instance;

@@ -22,16 +22,12 @@
 
 use crate::files::external::Ended;
 use crate::images::decode::{DecodeError, DecodeFailure};
+use crate::support::choices::DEFAULT_MEMORY_MB;
 use crate::support::format::ShownText;
 use crate::support::format::escaped_name;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
-
-/// For the setting `added_format_memory_mb`, 4 GiB. The image a program writes is at most
-/// `MAX_DECODE_BYTES`, and the rest is room for an interpreter and its libraries, such as Python
-/// with NumPy, or Java.
-pub const DEFAULT_MEMORY_MB: usize = 4096;
 
 /// The most memory (address space) in MB that an added format's program, and each program it
 /// starts, may take. Without a limit, a small downloaded file whose header claims a huge picture

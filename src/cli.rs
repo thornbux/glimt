@@ -4,8 +4,8 @@
 
 use crate::features::remote;
 use crate::files::config::{self, Config, FADES};
+use crate::support::choices::LAYOUTS;
 use crate::support::format::escaped_name;
-use crate::viewer::view::LAYOUTS;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 

@@ -1767,8 +1767,9 @@ mod tests {
     /// text on a key used alone, which is the accent.
     #[test]
     fn a_keys_name_is_readable_on_the_keyboard_map() {
+        use crate::support::choices::BUILT_IN;
         use crate::ui::file_list::contrast;
-        use crate::ui::theme::{BUILT_IN, apply, built_in_theme};
+        use crate::ui::theme::{apply, built_in_theme};
         for (name, _) in BUILT_IN {
             for desktop_dark in [true, false] {
                 let ctx = egui::Context::default();

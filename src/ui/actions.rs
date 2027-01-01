@@ -10,6 +10,7 @@ use crate::images::decode::{catch_panic_as_error, color_image};
 #[cfg(feature = "marks")]
 use crate::metadata::marks;
 use crate::model::selection::Targets;
+use crate::support::choices::LAYOUTS;
 #[cfg(feature = "marks")]
 use crate::support::format::count;
 use crate::support::format::{ShownText, thousands};
@@ -18,7 +19,6 @@ use crate::support::threads::lock_even_if_poisoned;
 use crate::support::threads::{self, Busy, Took, Unwaited};
 use crate::ui::dialogs::{Pick, Prompt};
 use crate::viewer::pan::PanView;
-use crate::viewer::view::LAYOUTS;
 use crate::{
     features::remote, files::config, images::save, model::collections, new_window_program, tf,
     ui::help,

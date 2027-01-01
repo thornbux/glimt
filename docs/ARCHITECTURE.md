@@ -31,7 +31,7 @@ holds only its `mod` lines, and a new module goes into the folder of what it doe
 | `src/model/search.rs` | The search and its terms, and the EXIF index |
 | `src/viewer.rs` | **The viewer/ folder:** the image area and what is done to the image shown |
 | `src/viewer/slideshow.rs` | The slideshow |
-| `src/viewer/view.rs` | The image area: decoding, zoom, panes (`LAYOUTS`), Compare, painting, the notice's card |
+| `src/viewer/view.rs` | The image area: decoding, zoom, panes, Compare, painting, the notice's card |
 | `src/viewer/blurred_background.rs` | The blurred copy of the image behind it (`Backdrops`) |
 | `src/viewer/crop.rs` | Edit → Crop |
 | `src/viewer/image_buttons.rs` | The buttons over the image: previous, next and zoom |
@@ -112,6 +112,7 @@ holds only its `mod` lines, and a new module goes into the folder of what it doe
 | `src/support/test_hooks.rs` | The release tests' hook (feature `test-hooks`): where a widget was drawn (`noted`) |
 | `src/support/test_support.rs` | What tests start from: `app_on`, `contract_folder`, `broken`, `SimulatedShare`, whose rules answer file_io's raw calls before the disk and after it, `KilledJob`, a job killed in a child process at each moment and the next start after it, and `Seeded`, the numbers of a seed for `broken` and the property tests' cases |
 | `src/support/threads.rs` | Threads: how many for each kind of work, `Receiving`, `AnswerSender`, `catch_panic` |
+| `src/support/choices.rs` | What settings choose among, as plain data: paper (`PAPERS`), layouts (`LAYOUTS`), the built-in themes (`BUILT_IN`) |
 | `src/support/file_kinds.rs` | Which kind a file is, by its extension: image (`EXTS`), RAW, video, JPEG, HEIF |
 | `src/support/format.rs` | Text for the user: sizes, counts, times, templates |
 | `src/support/instance.rs` | The ID of this Glimt in the names of its sockets, logs and hidden files |

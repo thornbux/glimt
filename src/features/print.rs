@@ -7,6 +7,7 @@ use crate::files::file_ops::Names;
 use crate::images::decode::catch_panic_as_error;
 use crate::model::listing::ReadsFirst;
 use crate::model::selection::Targets;
+use crate::support::choices::{ORIENTATIONS, Orientation, PAPERS, PER_PAGE};
 use crate::support::format::{ShownText, count, escaped_file_name, escaped_name};
 use crate::support::lang::tr;
 use crate::support::threads::{self, Busy, Unwaited};
@@ -19,26 +20,6 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
-/// (the print_paper setting's value, the label the dialog shows, the size in points of 1/72 inch,
-/// portrait). A photo paper's value has no space and no "×", so that it can be typed in the
-/// settings file.
-pub const PAPERS: [(&str, &str, [f32; 2]); 7] = [
-    ("A4", "A4", [595.28, 841.89]),
-    ("Letter", "Letter", [612.0, 792.0]),
-    ("A3", "A3", [841.89, 1190.55]),
-    ("A5", "A5", [419.53, 595.28]),
-    ("Legal", "Legal", [612.0, 1008.0]),
-    ("10x15cm", "10 × 15 cm", [283.46, 425.2]),
-    ("13x18cm", "13 × 18 cm", [368.5, 510.24]),
-];
-
-/// The values of print_orientation. Another value turns the paper by the image, as "auto" does.
-pub const ORIENTATIONS: [(&str, Orientation); 3] = [
-    ("auto", Orientation::Auto),
-    ("portrait", Orientation::Portrait),
-    ("landscape", Orientation::Landscape),
-];
-
 /// Room for the caption below the image, at 9 points.
 const CAPTION_HEIGHT: f32 = 18.0;
 
@@ -49,17 +30,6 @@ const PAGE_TEXT_HEIGHT: f32 = 16.0;
 const PPI: f32 = 300.0;
 
 const POINTS_PER_MM: f32 = 72.0 / 25.4;
-
-/// Images per page, and their grid on a portrait page as [columns, rows].
-pub const PER_PAGE: [(usize, [usize; 2]); 7] = [
-    (1, [1, 1]),
-    (2, [1, 2]),
-    (4, [2, 2]),
-    (6, [2, 3]),
-    (9, [3, 3]),
-    (12, [3, 4]),
-    (20, [4, 5]),
-];
 
 /// Hands the PDF to the desktop's print dialog (the print portal), the one choice in the Flatpak,
 /// which has no lpstat or lp. It is the English label, kept as the print_printer setting's value,
@@ -76,21 +46,6 @@ const MAX_PREVIEWS: usize = 20;
 
 /// The long side, in pixels.
 const PREVIEW_PX: u32 = 256;
-
-/// By the image, one wide image on a page goes landscape, and a sheet stays portrait.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Orientation {
-    Auto,
-    Portrait,
-    Landscape,
-}
-
-impl Orientation {
-    /// An unknown value gives `Auto`.
-    fn from(setting: &str) -> Self {
-        (ORIENTATIONS.iter().find(|o| o.0 == setting)).map_or(Self::Auto, |o| o.1)
-    }
-}
 
 #[derive(Clone, Debug)]
 pub struct Layout {
@@ -1126,13 +1081,11 @@ fn print_fields(ui: &mut egui::Ui, dialog: &mut PrintDialog, c: &mut Config) {
         }
         ui.end_row();
         ui.show_label(tr("Paper:"));
-        let paper = (print::PAPERS.iter()).find(|p| p.0 == c.print_paper);
+        let paper = (PAPERS.iter()).find(|p| p.0 == c.print_paper);
         egui::ComboBox::from_id_salt("paper")
-            .selected(ShownText::untranslated(
-                paper.unwrap_or(&print::PAPERS[0]).1,
-            ))
+            .selected(ShownText::untranslated(paper.unwrap_or(&PAPERS[0]).1))
             .show_ui(ui, |ui| {
-                for (value, label, _) in print::PAPERS {
+                for (value, label, _) in PAPERS {
                     let label = ShownText::untranslated(label);
                     crate::ui::menus::choice(ui, &mut c.print_paper, value.to_owned(), label);
                 }
@@ -1140,9 +1093,8 @@ fn print_fields(ui: &mut egui::Ui, dialog: &mut PrintDialog, c: &mut Config) {
         ui.end_row();
         ui.show_label(tr("Orientation:"));
         let labels = [tr("Automatic"), tr("Portrait"), tr("Landscape")];
-        let turns: Vec<(&str, ShownText)> = (print::ORIENTATIONS.iter().map(|o| o.0))
-            .zip(labels)
-            .collect();
+        let turns: Vec<(&str, ShownText)> =
+            (ORIENTATIONS.iter().map(|o| o.0)).zip(labels).collect();
         let shown = (turns.iter())
             .find(|t| t.0 == c.print_orientation)
             .map_or(&turns[0].1, |t| &t.1);
@@ -1158,7 +1110,7 @@ fn print_fields(ui: &mut egui::Ui, dialog: &mut PrintDialog, c: &mut Config) {
         egui::ComboBox::from_id_salt("per page")
             .selected(ShownText::number(c.print_per_page))
             .show_ui(ui, |ui| {
-                for (n, [cols, rows]) in print::PER_PAGE {
+                for (n, [cols, rows]) in PER_PAGE {
                     let label = match n {
                         1 => ShownText::number(1),
                         n => tf!("{n} ({cols} × {rows})", n, cols, rows),
