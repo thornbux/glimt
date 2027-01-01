@@ -1050,7 +1050,9 @@ fn tiff_exif(
                     || DNG_FIELDS.contains(&tag)
                     || NOT_EXIF_OF_A_TIFF.contains(&tag));
             let len = type_size(e.field_type).saturating_mul(e.count as usize);
-            if is_pointer || is_left_out || len > left {
+            // A copy refuses one of another type, and the image crate reads it by itself.
+            let is_odd = tag == ORIENTATION && e.field_type != SHORT;
+            if is_pointer || is_left_out || is_odd || len > left {
                 continue;
             }
             let value = if value_is_in_the_entry(e.field_type, e.count) {
@@ -2128,8 +2130,14 @@ mod tests {
     #[test]
     fn survives_broken_tiff_exif() {
         let text = |tag: u16| vec![(tag, super::ASCII, 12, b"some text..\0".to_vec())];
-        let dirs = [text(0x010f), text(0x9003), text(1), text(1), Vec::new()];
+        let odd = (super::ORIENTATION, super::LONG, 1, vec![6, 0, 0, 0]);
+        let ifd0 = [text(0x010f), vec![odd]].concat();
+        let dirs = [ifd0, text(0x9003), text(1), text(1), Vec::new()];
         let seed = super::write_block(true, dirs, None).unwrap();
+        // A copy would be refused for an orientation that is no SHORT, so it is left out.
+        let read = super::tiff_exif(&mut io::Cursor::new(&seed)).unwrap();
+        let mut block = read.flatten().unwrap();
+        super::set_upright(&mut block, (4, 4)).unwrap();
         for bytes in crate::support::test_support::broken(&seed) {
             let read = super::tiff_exif(&mut io::Cursor::new(&bytes)).unwrap();
             assert!(read.flatten().is_none_or(|block| block.len() < 1 << 16));
