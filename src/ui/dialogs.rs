@@ -117,9 +117,9 @@ type PickedPath = (Option<PathBuf>, Option<FileFingerprint>);
 /// What the one-line text dialog is asking for.
 #[derive(Clone, Copy)]
 pub(crate) enum Prompt {
-    /// In the folder in `Dialogs::folder_target`.
+    /// In the folder `Subject::In`.
     NewFolder,
-    /// The folder in `Dialogs::folder_target`.
+    /// The folder `Subject::Picked`.
     RenameFolder,
     /// The shown image.
     Rename,
@@ -127,7 +127,7 @@ pub(crate) enum Prompt {
     RenameMany,
     /// With the selected files.
     NewCollection,
-    /// The collection file in `Dialogs::folder_target`.
+    /// The collection file `Subject::Picked`.
     RenameCollection,
     /// The look shown, as a theme file of this name.
     SaveTheme,
@@ -170,6 +170,71 @@ impl Asked {
     }
 }
 
+/// What a question is about, taken when it was asked, so that a script that opens another folder or
+/// changes the selection while it is open does not change what the answer acts on.
+#[derive(Default)]
+enum Subject {
+    #[default]
+    Nothing,
+    /// What the question leaves out is kept as said when it asked.
+    Files(Asked),
+    /// The folder a new one is made in.
+    In(PathBuf),
+    /// A folder or a collection file, with its device and inode or its fingerprint taken while the
+    /// question is open, so that the answer leaves alone another one put at its path meanwhile.
+    Picked(PickedFiles),
+}
+
+impl Subject {
+    fn files(&self) -> &[FileId] {
+        match self {
+            Subject::Files(asked) => &asked.files,
+            _ => &[],
+        }
+    }
+}
+
+/// A question in a modal dialog, with all it needs to be answered.
+enum Question {
+    Text(TextQuestion),
+    Delete(DeleteQuestion),
+    /// The folder and all in it.
+    TrashFolder(PickedFiles),
+    /// The collection file.
+    TrashCollection(PickedFiles),
+    Sharing(SharingDialog),
+    /// Whether Open With Default App opens these, each in its default application.
+    OpenFiles(Vec<PathBuf>),
+}
+
+struct TextQuestion {
+    prompt: Prompt,
+    /// Typed so far.
+    text: String,
+    /// An answer left as it was does nothing, because the name shown is not always the name on
+    /// disk: bytes that are not UTF-8 are shown as a replacement character, and the answer is
+    /// trimmed of the spaces a name may start or end with.
+    opened_with: String,
+    about: Subject,
+}
+
+impl TextQuestion {
+    /// Rename Many's is a pattern to apply, so it is never unchanged.
+    fn is_unchanged(&self) -> bool {
+        !matches!(self.prompt, Prompt::RenameMany) && self.text == self.opened_with
+    }
+}
+
+struct DeleteQuestion {
+    asked: Asked,
+    removal: Removal,
+    /// The type of the network or cloud mount whose files the trash refused, when the question is
+    /// to delete them for good instead.
+    trash_refused: Option<ShownText>,
+    /// In egui's input time.
+    opened_at: Option<f64>,
+}
+
 /// Its name and its file.
 type SavedTheme = (String, PathBuf);
 
@@ -185,28 +250,11 @@ enum CutShortWork {
 
 #[derive(Default)]
 pub(crate) struct Dialogs {
-    /// With the text typed so far.
-    prompt: Option<(Prompt, String)>,
-    /// An answer left as it was does nothing, because the name shown is not always the name on
-    /// disk: bytes that are not UTF-8 are shown as a replacement character, and the answer is
-    /// trimmed of the spaces a name may start or end with.
-    opened_with: String,
-    confirm_delete: Option<Removal>,
-    /// The type of the network or cloud mount whose files the trash refused, when the question is
-    /// to delete them for good instead.
-    trash_refused: Option<ShownText>,
-    /// In egui's input time.
-    delete_dialog_opened_at: Option<f64>,
-    /// The folder or collection file that a dialog acts on, kept from when it asked. A script that
-    /// opens another one while the dialog is open does not change it.
-    folder_target: Option<PathBuf>,
-    /// The folder to rename or to trash, with its device and inode taken while the dialog is open,
-    /// so that the answer leaves alone another folder put at its path meanwhile.
-    picked_folder: Option<PickedFiles>,
-    is_confirming_folder_trash: bool,
-    /// The collection file whose move to the trash is being confirmed, with its fingerprint from
-    /// when it was asked, so the answer leaves alone another file put at its name meanwhile.
-    confirm_collection: Option<PickedFiles>,
+    /// The one that is open. A question asked while another is open takes its place, which then
+    /// counts as cancelled.
+    question: Option<Question>,
+    /// What the question answered last was about, until the answer has taken it.
+    answered: Subject,
     check_sidecars: Option<crate::features::check_sidecars::CheckSidecars>,
     /// Of the folder opened last. No dialog shows them.
     new_sidecars: crate::features::new_sidecars::NewSidecars,
@@ -215,18 +263,12 @@ pub(crate) struct Dialogs {
     picked_path: Receiving<(PickedPath, Working)>,
     /// While the theme's file is written.
     saved_theme: Receiving<(SavedTheme, Working)>,
-    /// What the question leaves out is kept as said when it asked, so that a selection changed
-    /// while it is open does not change it.
-    asked: Option<Asked>,
     /// The FAT or exFAT file system that Rename Many renames on, looked up once as the dialog
     /// opens, so that its preview can warn. `None` on any other file system, and until the look-up
     /// has answered.
     fat_file_system_type: Option<String>,
     /// In the background, because the mount table is read for it.
     fat_file_system_answer: Receiving<Option<String>>,
-    copy_for_sharing: Option<SharingDialog>,
-    /// What Open With Default App asks about, none while it does not ask.
-    files_to_open: Vec<PathBuf>,
 }
 
 impl Dialogs {
@@ -252,135 +294,189 @@ impl Dialogs {
         }
     }
 
-    /// A dialog about files opens through `ask_about` instead.
-    fn ask(&mut self, prompt: Prompt, text: String) {
-        self.opened_with.clone_from(&text);
-        self.prompt = Some((prompt, text));
-    }
-
-    /// What the dialog opened with. Rename Many's is a pattern to apply, so it is never unchanged.
-    fn is_unchanged(&self, prompt: Prompt, text: &str) -> bool {
-        !matches!(prompt, Prompt::RenameMany) && text == self.opened_with
+    fn ask(&mut self, prompt: Prompt, text: String, about: Subject) {
+        self.question = Some(Question::Text(TextQuestion {
+            prompt,
+            opened_with: text.clone(),
+            text,
+            about,
+        }));
     }
 
     pub(crate) fn ask_about(&mut self, asked: Asked, prompt: Prompt, text: String) {
-        self.asked = Some(asked);
-        self.ask(prompt, text);
+        self.ask(prompt, text, Subject::Files(asked));
     }
 
     pub(crate) fn ask_theme_name(&mut self) {
-        self.ask(Prompt::SaveTheme, String::new());
+        self.ask(Prompt::SaveTheme, String::new(), Subject::Nothing);
     }
 
     pub(crate) fn ask_window_title(&mut self, title: String) {
-        self.ask(Prompt::WindowTitle, title);
+        self.ask(Prompt::WindowTitle, title, Subject::Nothing);
     }
 
     pub(crate) fn ask_window_name(&mut self, name: String) {
-        self.ask(Prompt::WindowName, name);
+        self.ask(Prompt::WindowName, name, Subject::Nothing);
     }
 
     /// Also keeps it open after a frame drew it.
     pub(crate) fn show_sharing(&mut self, dialog: SharingDialog) {
-        self.copy_for_sharing = Some(dialog);
+        self.question = Some(Question::Sharing(dialog));
     }
 
     /// Taken to be drawn.
     pub(crate) fn take_sharing(&mut self) -> Option<SharingDialog> {
-        self.copy_for_sharing.take()
+        match self.question.take() {
+            Some(Question::Sharing(dialog)) => Some(dialog),
+            other => {
+                self.question = other;
+                None
+            }
+        }
     }
 
     /// Each in its default application.
     pub(crate) fn ask_open_files(&mut self, files: Vec<PathBuf>) {
-        self.files_to_open = files;
+        self.question = Some(Question::OpenFiles(files));
     }
 
     pub(crate) fn confirm_delete(&mut self, asked: Asked, removal: Removal) {
-        self.asked = Some(asked);
-        self.confirm_delete = Some(removal);
-        self.trash_refused = None;
-        self.delete_dialog_opened_at = None;
+        self.question = Some(Question::Delete(DeleteQuestion {
+            asked,
+            removal,
+            trash_refused: None,
+            opened_at: None,
+        }));
     }
 
     /// The question just asked also says of how many groups no file is left.
     pub(crate) fn tell_none_left(&mut self, none_left: Option<ShownText>) {
-        if let Some(asked) = &mut self.asked {
-            asked.none_left = none_left;
+        if let Some(Question::Delete(delete)) = &mut self.question {
+            delete.asked.none_left = none_left;
         }
     }
 
     /// The trash refused them on a network or cloud mount of type `kind`.
     pub(crate) fn confirm_delete_instead(&mut self, asked: Asked, kind: ShownText) {
-        self.asked = Some(asked);
-        self.confirm_delete = Some(Removal::ForGood);
-        self.trash_refused = Some(kind);
-        self.delete_dialog_opened_at = None;
+        self.question = Some(Question::Delete(DeleteQuestion {
+            asked,
+            removal: Removal::ForGood,
+            trash_refused: Some(kind),
+            opened_at: None,
+        }));
     }
 
     pub(crate) fn asks_about_files(&self) -> bool {
-        self.prompt.is_some() || self.confirm_delete.is_some()
+        matches!(self.question, Some(Question::Text(_) | Question::Delete(_)))
+    }
+
+    /// Of the open question, for a test.
+    #[cfg(test)]
+    fn asked(&self) -> Option<&Asked> {
+        match self.question.as_ref()? {
+            Question::Text(TextQuestion {
+                about: Subject::Files(asked),
+                ..
+            }) => Some(asked),
+            Question::Delete(delete) => Some(&delete.asked),
+            _ => None,
+        }
     }
 
     /// As said when it was asked.
+    #[cfg(test)]
     pub(crate) fn asked_left_out(&self) -> Option<&ShownText> {
-        self.asked.as_ref()?.left_out.as_ref()
+        self.asked()?.left_out.as_ref()
     }
 
+    #[cfg(test)]
     pub(crate) fn asked_files(&self) -> &[FileId] {
-        self.asked.as_ref().map_or(&[], |asked| &asked.files)
+        self.asked().map_or(&[], |asked| &asked.files)
+    }
+
+    /// Of the question answered, or of the open one, which closes.
+    fn take_subject(&mut self) -> Subject {
+        match self.question.take() {
+            Some(Question::Text(text)) => text.about,
+            Some(Question::Delete(delete)) => Subject::Files(delete.asked),
+            Some(Question::TrashFolder(picked) | Question::TrashCollection(picked)) => {
+                Subject::Picked(picked)
+            }
+            Some(Question::Sharing(_) | Question::OpenFiles(_)) => Subject::Nothing,
+            None => std::mem::take(&mut self.answered),
+        }
     }
 
     /// For the answer to act on: where the list was, the files by their names and identities, and
     /// the files picked.
     pub(crate) fn take_asked(&mut self) -> Option<(u64, Vec<FileId>, PickedFiles)> {
-        (self.asked.take()).map(|a| (a.opened_folder_hash, a.files, a.picked))
+        match self.take_subject() {
+            Subject::Files(asked) => Some((asked.opened_folder_hash, asked.files, asked.picked)),
+            _ => None,
+        }
     }
 
     pub(crate) fn ask_rename_folder(&mut self, dir: &Path) {
         let name = dir.file_name().unwrap_or_default().to_string_lossy();
-        self.ask(Prompt::RenameFolder, name.into_owned());
-        self.folder_target = Some(dir.to_path_buf());
-        self.picked_folder = Some(PickedFiles::new(vec![dir.to_path_buf()]));
+        let picked = PickedFiles::new(vec![dir.to_path_buf()]);
+        let about = Subject::Picked(picked);
+        self.ask(Prompt::RenameFolder, name.into_owned(), about);
     }
 
     pub(crate) fn ask_new_folder(&mut self, dir: &Path) {
-        self.ask(Prompt::NewFolder, String::new());
-        self.folder_target = Some(dir.to_path_buf());
+        let about = Subject::In(dir.to_path_buf());
+        self.ask(Prompt::NewFolder, String::new(), about);
     }
 
     /// Taken with its fingerprint.
     pub(crate) fn ask_rename_collection(&mut self, file: &Path) {
         let name = file.file_stem().unwrap_or_default().to_string_lossy();
-        self.ask(Prompt::RenameCollection, name.into_owned());
-        self.folder_target = Some(file.to_path_buf());
-        self.picked_folder = Some(PickedFiles::new(vec![file.to_path_buf()]));
+        let picked = PickedFiles::new(vec![file.to_path_buf()]);
+        let about = Subject::Picked(picked);
+        self.ask(Prompt::RenameCollection, name.into_owned(), about);
     }
 
     pub(crate) fn ask_trash_collection(&mut self, file: &Path) {
-        self.confirm_collection = Some(PickedFiles::new(vec![file.to_path_buf()]));
+        let picked = PickedFiles::new(vec![file.to_path_buf()]);
+        self.question = Some(Question::TrashCollection(picked));
     }
 
     pub(crate) fn ask_trash_folder(&mut self, dir: &Path) {
-        self.folder_target = Some(dir.to_path_buf());
-        self.picked_folder = Some(PickedFiles::new(vec![dir.to_path_buf()]));
-        self.is_confirming_folder_trash = true;
+        let picked = PickedFiles::new(vec![dir.to_path_buf()]);
+        self.question = Some(Question::TrashFolder(picked));
     }
 
     fn take_folder(&mut self) -> Option<PathBuf> {
-        self.folder_target.take()
+        match self.take_subject() {
+            Subject::In(dir) => Some(dir),
+            _ => None,
+        }
     }
 
     /// With its device and inode, or a collection's fingerprint, at the question. `None` when no
     /// such question was asked.
     pub(crate) fn take_picked_folder(&mut self) -> Option<PickedFiles> {
-        self.folder_target = None;
-        self.picked_folder.take()
+        match self.take_subject() {
+            Subject::Picked(picked) => Some(picked),
+            _ => None,
+        }
     }
 
     /// Until its device and inode are taken, in a test.
     #[cfg(test)]
     pub(crate) fn wait_until_folder_taken(&mut self) {
-        if let Some(picked) = &mut self.picked_folder {
+        let picked = match (&mut self.question, &mut self.answered) {
+            (Some(Question::Text(text)), _) => match &mut text.about {
+                Subject::Picked(picked) => Some(picked),
+                _ => None,
+            },
+            (Some(Question::TrashFolder(picked) | Question::TrashCollection(picked)), _) => {
+                Some(picked)
+            }
+            (None, Subject::Picked(picked)) => Some(picked),
+            _ => None,
+        };
+        if let Some(picked) = picked {
             picked.wait_until_taken();
         }
     }
@@ -388,8 +484,7 @@ impl Dialogs {
     /// Without a dialog, for a test of the answer alone.
     #[cfg(test)]
     pub(crate) fn act_on_folder(&mut self, dir: PathBuf) {
-        self.picked_folder = Some(PickedFiles::new(vec![dir.clone()]));
-        self.folder_target = Some(dir);
+        self.answered = Subject::Picked(PickedFiles::new(vec![dir]));
     }
 }
 
@@ -691,7 +786,10 @@ impl crate::App {
     }
 
     pub(crate) fn prompt_dialog(&mut self, ctx: &egui::Context) {
-        if let Some((prompt, mut text)) = self.dialogs.prompt.take() {
+        if let Some(Question::Text(_)) = &self.dialogs.question
+            && let Some(Question::Text(mut question)) = self.dialogs.question.take()
+        {
+            let prompt = question.prompt;
             let title = match prompt {
                 Prompt::NewFolder => tr("New folder name:").to_owned(),
                 Prompt::RenameFolder => tr("New folder name:").to_owned(),
@@ -710,28 +808,27 @@ impl crate::App {
                 Prompt::Rename => tr("New file name:").to_owned(),
                 Prompt::NewCollection => tf!(
                     "Name of a new collection with {count}:",
-                    count = count(self.dialogs.asked_files().len(), "image")
+                    count = count(question.about.files().len(), "image")
                 ),
                 Prompt::RenameMany => tf!(
                     "New names for {count} (* = old name, # = number, ### = 001):",
-                    count = count(self.dialogs.asked_files().len(), "file")
+                    count = count(question.about.files().len(), "file")
                 ),
             };
             // The first new name, so the pattern can be checked before renaming.
-            let first =
-                (self.dialogs.asked_files().first()).map(|f| self.folder.dir().join(f.name()));
+            let first = (question.about.files().first()).map(|f| self.folder.dir().join(f.name()));
             self.dialogs.receive_fat_file_system_type();
             let fat = self.dialogs.fat_file_system_type.clone();
-            let mut answer = None;
+            let mut is_answered = false;
             let mut field = None;
-            let modal = egui::Modal::new(egui::Id::unique("prompt")).show(ctx, |ui| {
+            let modal = question_modal("prompt").show(ctx, |ui| {
                 crate::ui::menus::framed_buttons(ui);
                 ui.show_label(title);
-                let edit = ui.text_edit_singleline(&mut text);
+                let edit = ui.text_edit_singleline(&mut question.text);
                 let enter = entered(&edit);
                 field = Some(edit.id);
                 if let (Prompt::RenameMany, Some(first)) = (prompt, &first) {
-                    let name = pattern_name(text.trim(), first, 1);
+                    let name = pattern_name(question.text.trim(), first, 1);
                     ui.show_weak(tf!("First: {name}", name = escaped_name(&name)));
                     if let Some(warning) = fat_warning(&name, fat.as_deref()) {
                         let colour = ui.visuals().warn_fg_color;
@@ -740,17 +837,17 @@ impl crate::App {
                 }
                 ui.horizontal(|ui| {
                     if crate::ui::menus::button(ui, tr("OK (Enter)")).clicked() || enter {
-                        answer = Some(text.clone());
+                        is_answered = true;
                     }
                     if crate::ui::menus::button(ui, tr("Cancel (Esc)")).clicked() {
                         ui.close();
                     }
                 });
             });
-            if let Some(text) = answer {
-                self.take_prompt_answer(ctx, prompt, &text);
+            if is_answered {
+                self.take_prompt_answer(ctx, question);
             } else if !modal.should_close() {
-                self.dialogs.prompt = Some((prompt, text));
+                self.dialogs.question = Some(Question::Text(question));
                 focus_on_open(ctx, field);
             }
         }
@@ -792,10 +889,12 @@ impl crate::App {
         }
     }
 
-    /// An answer left as the dialog opened with does nothing, as Cancel (`Dialogs::opened_with`).
-    fn take_prompt_answer(&mut self, ctx: &egui::Context, prompt: Prompt, text: &str) {
-        if !self.dialogs.is_unchanged(prompt, text) {
-            self.act_on_prompt_answer(ctx, prompt, text.trim());
+    /// An answer left as the dialog opened with does nothing, as Cancel
+    /// (`TextQuestion::opened_with`).
+    fn take_prompt_answer(&mut self, ctx: &egui::Context, question: TextQuestion) {
+        if !question.is_unchanged() {
+            self.dialogs.answered = question.about;
+            self.act_on_prompt_answer(ctx, question.prompt, question.text.trim());
         }
     }
 
@@ -1098,48 +1197,45 @@ impl crate::App {
 
     /// The one file it asks about, or how many: not the selection now, which may have changed while
     /// the dialog was open.
-    fn delete_dialog_subject(&self) -> ShownText {
-        match self.dialogs.asked_files() {
+    fn delete_dialog_subject(&self, files: &[FileId]) -> ShownText {
+        match files {
             [file] => tf!("\"{name}\"", name = self.name_shown(file.name())),
             many => count(many.len(), "file"),
         }
     }
 
     pub(crate) fn confirm_delete_dialog(&mut self, ctx: &egui::Context) {
-        if let Some(removal) = self.dialogs.confirm_delete {
-            let what = self.delete_dialog_subject();
-            let left_out = self.dialogs.asked_left_out().cloned();
-            let none_left = self
-                .dialogs
-                .asked
-                .as_ref()
-                .and_then(|a| a.none_left.clone());
+        if let Some(Question::Delete(_)) = &self.dialogs.question
+            && let Some(Question::Delete(mut question)) = self.dialogs.question.take()
+        {
+            let removal = question.removal;
+            let what = self.delete_dialog_subject(&question.asked.files);
             let mut delete = false;
             let now = ctx.input(|i| i.time);
-            let shown = *self.dialogs.delete_dialog_opened_at.get_or_insert(now);
+            let shown = *question.opened_at.get_or_insert(now);
             let enter_answers =
-                self.dialogs.trash_refused.is_none() || now - shown >= ENTER_IGNORED_FOR;
+                question.trash_refused.is_none() || now - shown >= ENTER_IGNORED_FOR;
             let enter = enter_answers && self.answers(ctx, egui::Key::Enter);
-            let modal = egui::Modal::new(egui::Id::unique("confirm-delete")).show(ctx, |ui| {
+            let modal = question_modal("delete").show(ctx, |ui| {
                 crate::ui::menus::framed_buttons(ui);
                 if removal == Removal::Trash {
                     // Noted, so the release tests see how many files the dialog names.
                     let question = tf!("Move {what} to the trash?", what);
                     crate::support::test_hooks::noted(&ui.show_label(&question), &question);
                 } else {
-                    if let Some(kind) = &self.dialogs.trash_refused {
+                    if let Some(kind) = &question.trash_refused {
                         ui.show_label(tf!(
                             "The trash does not take files in this folder ({kind}), as on network and cloud folders.",
                             kind
                         ));
                     }
                     ui.show_label(tf!("Permanently delete {what}?", what));
-                    if let Some(none_left) = &none_left {
+                    if let Some(none_left) = &question.asked.none_left {
                         ui.show_label(none_left);
                     }
                     ui.show_weak(tr("This cannot be undone."));
                 }
-                if let Some(left_out) = &left_out {
+                if let Some(left_out) = &question.asked.left_out {
                     crate::support::test_hooks::noted(&ui.show_weak(left_out), left_out);
                 }
                 ui.horizontal(|ui| {
@@ -1154,56 +1250,52 @@ impl crate::App {
                 ctx.request_repaint_after(std::time::Duration::from_secs_f64(ENTER_IGNORED_FOR));
             }
             if delete {
-                self.dialogs.confirm_delete = None;
+                self.dialogs.answered = Subject::Files(question.asked);
                 if let Some((targets, picked)) = self.asked_targets() {
                     self.delete_now(ctx, removal, targets, picked);
                 }
-            } else if modal.should_close() {
-                self.dialogs.confirm_delete = None;
+            } else if !modal.should_close() {
+                self.dialogs.question = Some(Question::Delete(question));
             }
         }
     }
 
     pub(crate) fn confirm_folder_dialog(&mut self, ctx: &egui::Context) {
-        if self.dialogs.is_confirming_folder_trash {
-            let target = self.dialogs.folder_target.as_deref();
-            let name = target.map(escaped_file_name).unwrap_or_default();
+        if let Some(Question::TrashFolder(picked)) = &self.dialogs.question {
+            let target = picked.paths().first();
+            let name = target.map(|p| escaped_file_name(p)).unwrap_or_default();
             let mut trash = false;
             let enter = self.answers(ctx, egui::Key::Enter);
-            let modal =
-                egui::Modal::new(egui::Id::unique("is confirming folder trash")).show(ctx, |ui| {
-                    crate::ui::menus::framed_buttons(ui);
-                    ui.show_label(tf!(
-                        "Move the folder \"{name}\" and all in it to the trash?",
-                        name
-                    ));
-                    ui.horizontal(|ui| {
-                        trash = crate::ui::menus::destructive_button(
-                            ui,
-                            true,
-                            tr("Move to Trash (Enter)"),
-                        )
-                        .clicked()
+            let modal = question_modal("trash folder").show(ctx, |ui| {
+                crate::ui::menus::framed_buttons(ui);
+                ui.show_label(tf!(
+                    "Move the folder \"{name}\" and all in it to the trash?",
+                    name
+                ));
+                ui.horizontal(|ui| {
+                    trash =
+                        crate::ui::menus::destructive_button(ui, true, tr("Move to Trash (Enter)"))
+                            .clicked()
                             || enter;
-                        if crate::ui::menus::button(ui, tr("Cancel (Esc)")).clicked() {
-                            ui.close();
-                        }
-                    });
+                    if crate::ui::menus::button(ui, tr("Cancel (Esc)")).clicked() {
+                        ui.close();
+                    }
                 });
+            });
             if trash {
-                self.dialogs.is_confirming_folder_trash = false;
                 self.trash_folder(ctx);
             } else if modal.should_close() {
-                self.dialogs.is_confirming_folder_trash = false;
-                self.dialogs.folder_target = None;
+                self.dialogs.question = None;
             }
         }
     }
 
     /// The collection's images stay.
     pub(crate) fn confirm_collection_dialog(&mut self, ctx: &egui::Context) {
-        let picked = self.dialogs.confirm_collection.as_ref();
-        let Some(file) = picked.and_then(|p| p.paths().first()).cloned() else {
+        let Some(Question::TrashCollection(picked)) = &self.dialogs.question else {
+            return;
+        };
+        let Some(file) = picked.paths().first().cloned() else {
             return;
         };
         // A collection is shown by its name without ".gqv".
@@ -1214,7 +1306,7 @@ impl crate::App {
         );
         let mut trash = false;
         let enter = self.answers(ctx, egui::Key::Enter);
-        let modal = egui::Modal::new(egui::Id::unique("confirm-collection")).show(ctx, |ui| {
+        let modal = question_modal("trash collection").show(ctx, |ui| {
             crate::ui::menus::framed_buttons(ui);
             ui.show_label(&question);
             ui.horizontal(|ui| {
@@ -1227,7 +1319,7 @@ impl crate::App {
             });
         });
         let picked = match trash || modal.should_close() {
-            true => self.dialogs.confirm_collection.take(),
+            true => self.dialogs.take_picked_folder(),
             false => None,
         };
         if let Some(picked) = picked.filter(|_| trash) {
@@ -1238,17 +1330,17 @@ impl crate::App {
     /// Asks before Open With Default App opens many files, because each starts a program of its
     /// own.
     pub(crate) fn confirm_open_dialog(&mut self, ctx: &egui::Context) {
-        let n = self.dialogs.files_to_open.len();
-        if n == 0 {
+        let Some(Question::OpenFiles(files)) = &self.dialogs.question else {
             return;
-        }
+        };
+        let n = files.len();
         let question = tf!(
             "Open {files}, each in its default application?",
             files = count(n, "file")
         );
         let mut open = false;
         let enter = self.answers(ctx, egui::Key::Enter);
-        let modal = egui::Modal::new(egui::Id::unique("files-to-open")).show(ctx, |ui| {
+        let modal = question_modal("open files").show(ctx, |ui| {
             crate::ui::menus::framed_buttons(ui);
             ui.show_label(&question);
             ui.horizontal(|ui| {
@@ -1258,11 +1350,11 @@ impl crate::App {
                 }
             });
         });
-        if open || modal.should_close() {
-            let files = std::mem::take(&mut self.dialogs.files_to_open);
-            if open {
-                self.open_in("", files);
-            }
+        if (open || modal.should_close())
+            && let Some(Question::OpenFiles(files)) = self.dialogs.question.take()
+            && open
+        {
+            self.open_in("", files);
         }
     }
 
@@ -1274,16 +1366,11 @@ impl crate::App {
     /// It takes Esc before anything under it. This is the one list of them, and Preferences leaves
     /// Esc to it.
     pub(crate) fn modal_open(&self) -> bool {
-        self.dialogs.confirm_delete.is_some()
-            || self.dialogs.confirm_collection.is_some()
-            || self.dialogs.is_confirming_folder_trash
-            || self.dialogs.prompt.is_some()
+        self.dialogs.question.is_some()
             || self.folder.asks_login()
             || self.print_dialog.is_some()
             || self.lightroom.is_some()
             || self.save_as.is_some()
-            || self.dialogs.copy_for_sharing.is_some()
-            || !self.dialogs.files_to_open.is_empty()
             || !self.file_operations.cut_short().is_empty()
     }
 
@@ -1510,6 +1597,12 @@ fn save_names_left(
         }
         Err(e) => Told::FailedWrite(tf!("Could not save {name}: {e}", name, e).into()),
     })
+}
+
+/// The one modal that a `Question` is drawn in. `kind` keeps egui's memory of one question's size
+/// from the next one's.
+pub(crate) fn question_modal(kind: &str) -> egui::Modal {
+    egui::Modal::new(egui::Id::unique("question").with(kind))
 }
 
 /// While no widget has the focus. Only for a dialog that stays open: focus given in the frame it
@@ -2051,12 +2144,16 @@ mod tests {
         let (mut app, ctx) = app_on(&dir);
         app.run(&ctx, Action::SelectAll);
         app.run(&ctx, Action::OpenWith);
-        assert_eq!(app.dialogs.files_to_open.len(), 6);
+        assert!(
+            matches!(&app.dialogs.question, Some(super::Question::OpenFiles(f)) if f.len() == 6)
+        );
         assert!(app.modal_open());
         let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
             app.confirm_open_dialog(ui.ctx())
         });
-        assert_eq!(app.dialogs.files_to_open.len(), 6);
+        assert!(
+            matches!(&app.dialogs.question, Some(super::Question::OpenFiles(f)) if f.len() == 6)
+        );
         let esc = egui::Event::Key {
             key: egui::Key::Escape,
             physical_key: None,
@@ -2069,7 +2166,7 @@ mod tests {
             ..Default::default()
         };
         let _ = ctx.run_ui(input, |ui| app.confirm_open_dialog(ui.ctx()));
-        assert!(app.dialogs.files_to_open.is_empty());
+        assert!(app.dialogs.question.is_none());
     }
 
     /// Risk: the files vanish from the list.
@@ -2164,13 +2261,10 @@ mod tests {
             let _ = ctx.run_ui(input, |ui| app.confirm_delete_dialog(ui.ctx()));
         };
         enter_at(&mut app, 10.0, &[(true, false)]);
-        assert!(
-            app.dialogs.confirm_delete.is_some(),
-            "the first Enter answered"
-        );
+        assert!(app.dialogs.question.is_some(), "the first Enter answered");
         enter_at(&mut app, 10.0 + super::ENTER_IGNORED_FOR, &[(true, true)]);
         assert!(
-            app.dialogs.confirm_delete.is_some(),
+            app.dialogs.question.is_some(),
             "a held Enter's repeat answered"
         );
         // The Enter is let go and pressed again.
@@ -2180,7 +2274,7 @@ mod tests {
             &[(false, false), (true, false)],
         );
         assert!(
-            app.dialogs.confirm_delete.is_none(),
+            app.dialogs.question.is_none(),
             "a later Enter did not answer"
         );
     }
@@ -2222,10 +2316,7 @@ mod tests {
         ] {
             press(&mut app, key);
         }
-        assert!(
-            app.dialogs.confirm_delete.is_none(),
-            "Cancel did not answer"
-        );
+        assert!(app.dialogs.question.is_none(), "Cancel did not answer");
         crate::support::test_support::wait_until(&mut app, &ctx, done);
         assert!(
             dir.join("a.png").exists(),
@@ -2313,6 +2404,12 @@ mod tests {
         use std::os::unix::ffi::OsStrExt;
         let dir = temp_dir();
         let latin1 = std::ffi::OsStr::from_bytes(b"caf\xe9.png");
+        let answer_unchanged = |app: &mut crate::App| {
+            let Some(super::Question::Text(question)) = app.dialogs.question.take() else {
+                panic!("no name is asked for");
+            };
+            app.take_prompt_answer(&app.ctx.clone(), question);
+        };
         for name in [latin1, " holiday.png".as_ref()] {
             let _ = fs::remove_dir_all(&dir);
             fs::create_dir_all(dir.join("trip ")).unwrap();
@@ -2323,14 +2420,12 @@ mod tests {
             crate::support::test_support::wait_until(&mut app, &ctx, listed);
             app.run(&ctx, actions::Action::Rename);
             app.dialogs.ask_rename_folder(&dir.join("trip "));
-            let (prompt, text) = app.dialogs.prompt.take().unwrap();
-            app.take_prompt_answer(&ctx, prompt, &text);
+            answer_unchanged(&mut app);
             let done = |a: &crate::App| !a.working_besides_image();
             crate::support::test_support::wait_until(&mut app, &ctx, done);
             assert!(dir.join("trip ").is_dir(), "the folder was renamed");
             app.run(&ctx, actions::Action::Rename);
-            let (prompt, text) = app.dialogs.prompt.take().unwrap();
-            app.take_prompt_answer(&ctx, prompt, &text);
+            answer_unchanged(&mut app);
             crate::support::test_support::wait_until(&mut app, &ctx, done);
             assert!(dir.join(name).is_file(), "{name:?} was renamed");
         }
@@ -2396,7 +2491,10 @@ mod tests {
         app.config.confirm_trash = true;
         app.request_delete(&ctx, file_ops::Removal::Trash);
         app.list.select([1, 2].into());
-        assert_eq!(app.delete_dialog_subject(), "\"a.png\"");
+        assert_eq!(
+            app.delete_dialog_subject(app.dialogs.asked_files()),
+            "\"a.png\""
+        );
         assert_eq!(
             app.asked_targets().map(|(found, _)| found.to_vec()),
             Some(vec![0])
@@ -2482,7 +2580,10 @@ mod tests {
         let prompt = |app: &mut crate::App, ctx: &egui::Context| app.prompt_dialog(ctx);
         frame(&mut app, &ctx, None, prompt);
         assert_eq!(frame(&mut app, &ctx, Some(egui::Key::Escape), prompt), None);
-        assert!(app.dialogs.prompt.is_none(), "Esc did not close the prompt");
+        assert!(
+            app.dialogs.question.is_none(),
+            "Esc did not close the prompt"
+        );
         let key = Some(egui::Key::ArrowRight);
         assert_eq!(
             frame(&mut app, &ctx, key, prompt),

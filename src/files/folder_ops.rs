@@ -25,8 +25,8 @@ pub(super) enum FolderRenameEnded {
 }
 
 impl crate::App {
-    /// `folder_target`, within its parent, never over another folder. The open folder, or one
-    /// inside it, is followed to the new name.
+    /// The folder asked about, within its parent, never over another folder. The open folder, or
+    /// one inside it, is followed to the new name.
     pub(crate) fn rename_folder(&mut self, ctx: &egui::Context, name: &str) {
         let Some(picked) = self.dialogs.take_picked_folder() else {
             return;
@@ -96,8 +96,8 @@ impl crate::App {
         }
     }
 
-    /// `folder_target` and everything in it, in the background. When the open folder is it or
-    /// inside it, the window first goes to the folder above.
+    /// The folder asked about and everything in it, in the background. When the open folder is it
+    /// or inside it, the window first goes to the folder above.
     pub(crate) fn trash_folder(&mut self, ctx: &egui::Context) {
         let Some(picked) = self.dialogs.take_picked_folder() else {
             return;
