@@ -208,8 +208,8 @@
 47	a tree on a share: changes in two folders read only those two, and none is read while a delete runs
 32	a tree listed: a thin line pulses at the bottom of the file list, and is gone after
 15	a share that stops answering: the image after it is decoded, the info panel shows its own EXIF
-36	a slideshow of a tree on a slow share: the subfolders' images while the tree is read
-22	a slideshow of a tree on a slow share: the end of a round never waits for the walk
+100	a slideshow of a tree on a slow share: the subfolders' images while the tree is read
+80	a slideshow of a tree on a slow share: the end of a round never waits for the walk
 40	a slideshow of a tree on a slow share: R off during the walk goes on in name order at once, F5 keeps the round
 120	a slideshow of a tree on a share that serves one call at a time: the tree walked once, a slide every few seconds, Page Down at once
 92	a change in one subfolder of a tree on a share that serves one call at a time: that subfolder read again, not the tree

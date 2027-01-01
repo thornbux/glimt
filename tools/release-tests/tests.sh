@@ -7406,7 +7406,7 @@ section "a slideshow of a tree on a slow share: the subfolders' images while the
 # Glimt takes it for a share (mount_table::is_network takes fuse.sshfs for one) and its walk of a
 # tree waits for the images that the window waits for. It reads each folder of /slow-tree-* in
 # half a second and each read of a file there in 0.3 s, as a share far away does, so the tree of
-# a folder with three images of its own and 6 in each of 20 subfolders takes more than ten
+# a folder with three images of its own and 6 in each of 80 subfolders takes more than ten
 # seconds to read, and so does the next image. A slideshow with its subfolders, a second for
 # each image, without Repeat, shows the subfolders' images while the tree is read, a slide about
 # every second, in random order and in name order. The walk brings images faster than the
@@ -7423,10 +7423,12 @@ else
             back=/opt/lossy/slow-tree-$order-$v d=$share/slow-tree-$order-$v
             rm -rf $back; mkdir -p $back
             for t in a b c; do convert -size 300x200 xc:red $back/top-$t.png; done
-            for k in $(seq -w 1 20); do
+            convert -size 300x200 xc:lime png:$back/lime
+            for k in $(seq -w 1 80); do
                 mkdir $back/s$k
-                for t in a b c d e f; do convert -size 300x200 xc:lime $back/s$k/$t.png; done
+                for t in a b c d e f; do cp $back/lime $back/s$k/$t.png; done
             done
+            rm $back/lime
             config slideshow_subfolders=true slideshow_random=$([ $order = random ] && echo true ||
                 echo false) slideshow_repeat=false slideshow_delay=1 slideshow_fade=0 \
                 thumbnails=false
@@ -7444,12 +7446,12 @@ else
             # The end of the sampling counts as a change for the gaps, so that a slideshow that
             # stands still after its fifth slide fails too, but it is no slide.
             echo "$(date +%s%3N) end" >>$changes
-            # When the tree's walk read its last folder, s20 (on a share the sizes are not read
+            # When the tree's walk read its last folder, s80 (on a share the sizes are not read
             # after it), when the first image of a subfolder was shown, and whether the image's
             # reads were slow too, in ms.
             log=/tmp/sharefs.log
-            until_ok "grep -q '^READDIR /slow-tree-$order-$v/s20 ' $log" 60
-            read_last=$(grep -m1 "^READDIR /slow-tree-$order-$v/s20 " $log |
+            until_ok "grep -q '^READDIR /slow-tree-$order-$v/s80 ' $log" 90
+            read_last=$(grep -m1 "^READDIR /slow-tree-$order-$v/s80 " $log |
                 awk '{printf "%d", $3 * 1000}')
             slow_reads=$(grep -c "^READ /slow-tree-$order-$v/" $log)
             first_sub=$(grep -m1 "/s[0-9][0-9]/" $changes | cut -d' ' -f1)
@@ -7473,13 +7475,14 @@ else
 fi
 
 section "a slideshow of a tree on a slow share: the end of a round never waits for the walk"
-# The tree has two images of its own, seventy-nine empty subfolders and one that the tester may not
-# read, s10, on $share, slowed as in the section before, so its walk takes ten seconds with the
-# four readers of sshfs (forty with the one of 1.2.0) and brings no image. A slideshow with its subfolders, a second for each image, in name order with
-# Repeat, goes round the two images while the walk runs: no gap between two slides is longer
-# than two seconds, and the walk is still reading when the sampling ends. The folder that cannot
-# be read changes nothing. 0.95.1's first fixes held the end of every round until the walk had
-# read the tree, so the slideshow stood on the second image for the whole walk.
+# The tree has two images of its own, a hundred and nineteen empty subfolders and one that the
+# tester may not read, s010, on $share, slowed as in the section before, so its walk takes fifteen
+# seconds with the four readers of sshfs (sixty with the one of 1.2.0) and brings no image. A
+# slideshow with its subfolders, a second for each image, in name order with Repeat, goes round the
+# two images while the walk runs: no gap between two slides is longer than two seconds, and the walk
+# is still reading when the sampling ends. The folder that cannot be read changes nothing. 0.95.1's
+# first fixes held the end of every round until the walk had read the tree, so the slideshow stood
+# on the second image for the whole walk.
 faults=yes
 if ! grep -q " $share fuse.sshfs" /proc/mounts; then
     fail "no FUSE share at $share: run.sh's containers need --privileged for /dev/fuse"
@@ -7490,9 +7493,9 @@ else
         rm -rf $back; mkdir -p $back
         convert -size 300x200 xc:red $back/a.png
         convert -size 300x200 xc:blue $back/b.png
-        for k in $(seq -w 1 80); do mkdir $back/s$k; done
-        convert -size 300x200 xc:lime $back/s10/c.png
-        chmod 000 $back/s10
+        for k in $(seq -w 1 120); do mkdir $back/s$k; done
+        convert -size 300x200 xc:lime $back/s010/c.png
+        chmod 000 $back/s010
         config slideshow_subfolders=true slideshow_random=false slideshow_repeat=true \
             slideshow_delay=1 slideshow_fade=0 thumbnails=false
         echo /round-end-$v >/tmp/lossy-slow
@@ -7512,11 +7515,11 @@ else
         echo "$(date +%s%3N) end" >>$changes
         sampled=$(date +%s%3N)
         log=/tmp/sharefs.log
-        until_ok "grep -q '^READDIR /round-end-$v/s80 ' $log" 60
-        read_last=$(grep -m1 "^READDIR /round-end-$v/s80 " $log | awk '{printf "%d", $3 * 1000}')
+        until_ok "grep -q '^READDIR /round-end-$v/s120 ' $log" 90
+        read_last=$(grep -m1 "^READDIR /round-end-$v/s120 " $log | awk '{printf "%d", $3 * 1000}')
         rm -f /tmp/lossy-slow
         quit
-        chmod 755 $back/s10
+        chmod 755 $back/s010
         gap=$(awk '{ if (last) { g = $1 - last; if (g > max) max = g } last = $1 }
             END { print max + 0 }' $changes)
         slides=$(grep -vc ' end$' $changes)
@@ -7551,10 +7554,12 @@ else
             back=/opt/lossy/walk-$event-$v d=$share/walk-$event-$v
             rm -rf $back; mkdir -p $back
             for t in a b c; do convert -size 300x200 xc:red $back/top-$t.png; done
-            for k in $(seq -w 1 20); do
+            convert -size 300x200 xc:lime png:$back/lime
+            for k in $(seq -w 1 80); do
                 mkdir $back/s$k
-                for t in a b c d e f; do convert -size 300x200 xc:lime $back/s$k/$t.png; done
+                for t in a b c d e f; do cp $back/lime $back/s$k/$t.png; done
             done
+            rm $back/lime
             config slideshow_subfolders=true slideshow_repeat=false slideshow_delay=1 \
                 slideshow_fade=0 thumbnails=false \
                 slideshow_random=$([ $event = sorted ] && echo true || echo false)
