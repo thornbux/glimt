@@ -687,8 +687,13 @@ impl List {
         self.shown_before_its_listing = not_listed;
     }
 
-    /// For hidden files, which a listing reads anew.
-    pub(in crate::model) fn retain_not_shown(&mut self, keep: impl Fn(&Path) -> bool) {
+    /// As `Rows::forget_keys_not_shown`.
+    pub(in crate::model) fn forget_keys_not_shown(&mut self) {
+        self.rows.forget_keys_not_shown();
+    }
+
+    /// For files that leave the folder, or that a listing reads anew.
+    pub(crate) fn retain_not_shown(&mut self, keep: impl Fn(&Path) -> bool) {
         self.rows.retain_not_shown(|name| keep(Path::new(name)));
     }
 

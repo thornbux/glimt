@@ -1268,6 +1268,10 @@ impl crate::App {
         let (size_tx, size_rx) = mpsc::channel();
         let (list_dir, ctx2, shown) = (self.folder.dir.clone(), ctx.clone(), self.shown_types());
         self.folder.listing_shows = shown;
+        // The files may have been written since, so those of a type ticked while it runs are looked
+        // at anew.
+        self.folder.stop_sorting_ticked();
+        self.list.forget_keys_not_shown();
         let c = &self.config;
         let (by, ascending, case) = (c.sort, c.sort_ascending, c.sort_case_sensitive);
         let recursive = self.folder.recursive;
@@ -2040,6 +2044,11 @@ impl crate::App {
         if !self.list.files().is_empty() {
             return;
         }
+        // A type may have been unticked since the listing that read it started, and the files may
+        // have been written since it was saved.
+        let mut rows = rows;
+        rows.leave_out_types_not_in(self.shown_types());
+        rows.forget_keys_not_shown();
         let first = rows.files().first().cloned();
         self.replace_list(ctx, rows, first.clone(), Carry::Opened);
         // It may have been saved while other types were shown.
@@ -2458,6 +2467,8 @@ impl crate::App {
     /// order by date or size looks at them then. A collection holds only the types shown, and is
     /// read again.
     pub(crate) fn fit_list_to_types(&mut self, ctx: &egui::Context) {
+        // Nobody waits any more for those ticked before, whose files may be many to look at.
+        self.folder.stop_sorting_ticked();
         let types = self.shown_types();
         let left: Vec<usize> = (self.list.files().iter().enumerate())
             .filter(|(_, name)| !types.hold_name(Path::new(name)))
@@ -2465,6 +2476,9 @@ impl crate::App {
             .collect();
         if !left.is_empty() {
             self.take_out(ctx, &left, List::stop_showing);
+            if self.folder.listing_rx.is_some() {
+                self.list.forget_keys_not_shown();
+            }
         }
         if self.folder.collection.is_some() {
             return self.start_listing(ctx);
@@ -6347,6 +6361,64 @@ mod tests {
         wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
         assert_eq!(app.folder.listings_started, listings);
         assert_eq!(names_as_a_new_listing_gives_them(&mut app, &ctx).len(), 4);
+    }
+
+    /// Risk: a file written since it was last shown comes back in its old place by date or size, or
+    /// a share goes on being read for a type that is no longer ticked.
+    #[test]
+    fn a_type_ticked_while_the_folder_is_read_is_looked_at_anew() {
+        let dir = temp_dir();
+        save_images(&dir, 2, &["a.png", "b.png"]);
+        fs::write(dir.join("c.raf"), "raw").unwrap();
+        let (mut app, ctx) = app_on(&dir);
+        (app.config.sort, app.config.sort_ascending) = (listing::Sort::Size, true);
+        app.config.list_raw = true;
+        app.start_listing(&ctx);
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
+        for (length, unticked_first) in [(2_000, true), (3_000, false)] {
+            let grown = if unticked_first { "a.png" } else { "b.png" };
+            let show_images = |app: &mut crate::App, on| {
+                app.config.list_images = on;
+                app.types_changed(&ctx);
+            };
+            if unticked_first {
+                show_images(&mut app, false);
+            }
+            let file = fs::OpenOptions::new().append(true).open(dir.join(grown));
+            file.unwrap().set_len(length).unwrap();
+            app.start_listing(&ctx);
+            if !unticked_first {
+                show_images(&mut app, false);
+            }
+            show_images(&mut app, true);
+            wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
+            assert_eq!(app.list.files().last().unwrap(), grown);
+            names_as_a_new_listing_gives_them(&mut app, &ctx);
+        }
+        // Unticked again before its files are sorted.
+        app.config.list_raw = false;
+        app.types_changed(&ctx);
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
+        app.config.list_raw = true;
+        app.types_changed(&ctx);
+        let sorts_raw = app.folder.ticked_stop.clone();
+        app.config.list_raw = false;
+        app.types_changed(&ctx);
+        assert!(sorts_raw.load(std::sync::atomic::Ordering::Relaxed));
+    }
+
+    /// Risk: a type unticked just after a folder is opened stays shown until a large tree is read.
+    #[test]
+    fn a_saved_list_shows_only_the_types_ticked_now() {
+        let dir = temp_dir();
+        let (mut app, ctx) = app_on(&dir);
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
+        app.config.list_raw = false;
+        let names = vec![("a.png".into(), None), ("b.raf".into(), None)];
+        let order = (listing::Sort::Name, true, true);
+        let rows = super::Rows::sorted(names, order, |_, _| super::SortKey::Name);
+        app.take_saved_list(&ctx, rows);
+        assert_eq!(app.list.files(), ["a.png"]);
     }
 
     /// Risk: a type ticked while a large tree is read starts the reading over, or its files found

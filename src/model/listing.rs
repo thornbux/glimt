@@ -319,6 +319,13 @@ impl Rows {
         self.retain_not_shown(|name| !types.hold_name(Path::new(name)));
     }
 
+    /// A listing reads them, and what they were sorted by may be old.
+    pub fn forget_keys_not_shown(&mut self) {
+        if !self.not_shown.keys.is_empty() {
+            Arc::make_mut(&mut self.not_shown).keys.clear();
+        }
+    }
+
     /// Of every type, the shown ones first.
     pub fn names_of_every_type(&self) -> impl Iterator<Item = &OsString> {
         self.files.iter().chain(self.not_shown.names())

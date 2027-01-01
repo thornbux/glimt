@@ -1976,6 +1976,8 @@ impl crate::App {
         let gone: Vec<usize> = (0..self.list.files().len())
             .filter(|&i| names.contains(self.list.files()[i].as_os_str()))
             .collect();
+        // Its type may have been unticked while the folder to move to was chosen.
+        (self.list).retain_not_shown(|name| !names.contains(name.as_os_str()));
         self.remove_indices(ctx, &gone);
     }
 
@@ -2830,6 +2832,27 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::thread;
     use std::time::{Duration, Instant, SystemTime};
+
+    /// Risk: a file moved away while its type is unticked is shown again with its type, though it
+    /// is gone.
+    #[test]
+    fn a_file_moved_while_its_type_is_not_shown_does_not_come_back() {
+        let dir = temp_dir();
+        save_images(&dir, 2, &["a.png"]);
+        fs::write(dir.join("b.raf"), "raw").unwrap();
+        let (mut app, ctx) = app_on(&dir);
+        app.config.auto_refresh = false;
+        app.config.list_raw = false;
+        app.types_changed(&ctx);
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
+        app.moving_out(&ctx, &[dir.join("b.raf")], &dir.join("elsewhere"));
+        // As the move's report does.
+        app.file_operations.deleting.clear();
+        app.config.list_raw = true;
+        app.types_changed(&ctx);
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
+        assert_eq!(app.list.files(), ["a.png"]);
+    }
 
     /// Risk: of two copies fast after one another the older is looked up last and lands last, so
     /// other files than those meant are pasted.
