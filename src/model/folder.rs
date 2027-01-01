@@ -2360,15 +2360,39 @@ impl crate::App {
         self.config.show_hidden = !self.config.show_hidden;
         self.config.save();
         self.tree.read_again_and_reopen();
-        self.leave_out_names_not_shown(ctx);
+        self.leave_out_hidden_names(ctx);
         self.start_listing(ctx);
     }
 
-    /// Takes out of the list at once the images that the types shown no longer list, as the whole
-    /// list of a tree on a share takes minutes. It goes by the names alone, so the listing that
-    /// follows brings back those that the walk reaches through a link.
-    pub(crate) fn leave_out_names_not_shown(&mut self, ctx: &egui::Context) {
+    /// Fits the list to the types just ticked or unticked with no read of the folder, and returns
+    /// false when it has to be read: the list was not read whole, a listing runs, or a type that it
+    /// was read without is ticked.
+    pub(crate) fn fit_list_to_types(&mut self, ctx: &egui::Context) -> bool {
         let types = self.shown_types();
+        if self.folder.is_listing() {
+            return false;
+        }
+        match &mut self.folder.listed_as {
+            Some((listed, ListRead::Whole)) if types.are_among(listed.1) => listed.1 = types,
+            _ => return false,
+        }
+        self.leave_out_types_not_shown(ctx);
+        true
+    }
+
+    /// Takes them out of the list at once, as the whole list of a tree on a share takes minutes.
+    pub(crate) fn leave_out_types_not_shown(&mut self, ctx: &egui::Context) {
+        let types = self.shown_types();
+        self.leave_out(ctx, |name| !types.hold_name(name));
+    }
+
+    /// Takes the hidden images out of the list at once when they are not shown. It goes by the
+    /// names alone, so the listing that follows brings back those that the walk reaches through a
+    /// link.
+    pub(crate) fn leave_out_hidden_names(&mut self, ctx: &egui::Context) {
+        if self.shown_types().hidden {
+            return;
+        }
         // The names of several folders and of a collection start at "/", where a hidden folder
         // above the places shown does not count.
         let folder = self.folder.collection.is_none() && self.folder.folders.is_empty();
@@ -2378,20 +2402,14 @@ impl crate::App {
                 .into_iter()
                 .any(|step| step.as_os_str().as_encoded_bytes().starts_with(b"."))
         };
-        // By the name's ending alone. An added format counts as an image, as looking it up reads
-        // the formats' files.
-        let listed_type = |name: &Path| {
-            let raw = listing::has_ext(name, crate::images::raw::EXTS);
-            let video = crate::files::external::is_video(name);
-            (raw && types.raw) || (video && types.videos) || (!raw && !video && types.images)
-        };
+        self.leave_out(ctx, |name| {
+            listing::is_hidden(name) || (folder && in_hidden_folder(name))
+        });
+    }
+
+    fn leave_out(&mut self, ctx: &egui::Context, is_left_out: impl Fn(&Path) -> bool) {
         let removed: Vec<usize> = (self.list.files().iter().enumerate())
-            .filter(|(_, name)| {
-                let name = Path::new(name);
-                let hidden = !types.hidden
-                    && (listing::is_hidden(name) || (folder && in_hidden_folder(name)));
-                hidden || !listed_type(name)
-            })
+            .filter(|(_, name)| is_left_out(Path::new(name)))
             .map(|(i, _)| i)
             .collect();
         if !removed.is_empty() {
@@ -5989,9 +6007,38 @@ mod tests {
             "at once"
         );
         app.config.list_raw = false;
-        app.leave_out_names_not_shown(&ctx);
+        app.leave_out_types_not_shown(&ctx);
         assert_eq!(app.list.files(), names(&["a.png", "s/d.png"]));
         wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
+    }
+
+    /// The list is as a new listing makes it. Risk: an image of a hidden folder that the walk
+    /// reaches through a link leaves the list with the RAW files, and no listing brings it back.
+    #[test]
+    fn a_type_turned_off_leaves_the_list_without_a_listing() {
+        let dir = temp_dir();
+        for name in ["a.png", ".h/c.png", "s/d.png"] {
+            fs::create_dir_all(dir.join(name).parent().unwrap()).unwrap();
+            image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
+        }
+        std::os::unix::fs::symlink(".h", dir.join("link")).unwrap();
+        fs::write(dir.join("s/e.raf"), "raw").unwrap();
+        let (mut app, ctx) = app_on(&dir);
+        app.config.show_hidden = false;
+        app.config.list_raw = true;
+        app.folder.include_subfolders(true);
+        app.start_listing(&ctx);
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
+        assert_eq!(app.list.files().len(), 4, "{:?}", app.list.files());
+        app.config.list_raw = false;
+        app.types_changed(&ctx);
+        assert!(!app.folder.is_listing());
+        assert!(app.lists_the_tree_whole(), "a change is read as before");
+        let at_once = app.list.files().to_vec();
+        app.start_listing(&ctx);
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
+        assert_eq!(at_once, app.list.files());
+        assert_eq!(at_once.len(), 3);
     }
 
     /// A hundred looks wait at most `WALK_WAITS_FOR_IMAGES_AT_MOST` in all, so the walk never stops

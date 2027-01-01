@@ -806,7 +806,7 @@ impl NameHashes {
     /// of the list's names were found in it than it had, or a folder of the list below it is not
     /// among those it holds now. A folder is judged gone only by the rules the walk read its parent
     /// by (`lists_folder_named`). The hidden ones left the list before the listing began
-    /// (`App::leave_out_names_not_shown`).
+    /// (`App::leave_out_hidden_names`).
     pub fn note_folder(&self, folder: &FolderReadWhole, read: &mut ReadWhole) {
         let at = folder.folder.as_os_str().as_encoded_bytes();
         let images = &folder.so_far[folder.first..];
@@ -1006,6 +1006,22 @@ impl Types {
         images: true,
         ..Types::NONE
     };
+
+    /// A name in a list, by its ending alone. An added format counts as an image, as looking it up
+    /// reads the formats' files, and it never has the ending of a RAW file or a video.
+    pub fn hold_name(self, name: &Path) -> bool {
+        let (raw, video) = (has_ext(name, raw::EXTS), is_video(name));
+        (raw && self.raw) || (video && self.videos) || (!raw && !video && self.images)
+    }
+
+    /// Whether a list of `wider` holds every file of these types, by the names alone. Hidden files
+    /// are not told by the names, as the walk reaches some of them through a link.
+    pub fn are_among(self, wider: Types) -> bool {
+        (wider.images || !self.images)
+            && (wider.raw || !self.raw)
+            && (wider.videos || !self.videos)
+            && wider.hidden == self.hidden
+    }
 
     /// For reading only the folders.
     pub const NONE: Types = Types {

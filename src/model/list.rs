@@ -1046,7 +1046,7 @@ mod tests {
         app.search.set_query("cherry");
         app.update_search(&ctx);
         app.config.show_hidden = false;
-        app.leave_out_names_not_shown(&ctx);
+        app.leave_out_hidden_names(&ctx);
         let named = |places: &BTreeSet<usize>| -> Vec<_> {
             places
                 .iter()
