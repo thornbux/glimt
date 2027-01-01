@@ -299,8 +299,9 @@ impl Listing {
                 .map(|((_, _, tree, unread), _)| (Vec::new(), tree, unread)),
                 false => {
                     let tree = vec![(d.clone(), only_time(d))];
-                    (list_folder_counted(d, self.types, &self.counted))
-                        .map(|(_, files)| (files, tree, Vec::new()))
+                    let mut unseen = Vec::new();
+                    (list_folder_counted(d, self.types, &self.counted, &mut unseen))
+                        .map(|(_, files)| (files, tree, unseen))
                         .map_err(|e| (d.clone(), e))
                 }
             };
@@ -641,8 +642,9 @@ impl Listing {
     fn list_alone(&self) -> Result<(ListedTree, Vec<PassedOver>), Unread> {
         // The time is taken first, so a change made while the folder is read is seen too.
         let read = vec![(self.dir.clone(), only_time(&self.dir))];
-        (list_folder_counted(&self.dir, self.types, &self.counted))
-            .map(|(dirs, files)| ((dirs, files, read, Vec::new()), Vec::new()))
+        let mut unseen = Vec::new();
+        (list_folder_counted(&self.dir, self.types, &self.counted, &mut unseen))
+            .map(|(dirs, files)| ((dirs, files, read, unseen), Vec::new()))
             .map_err(|e| (self.dir.clone(), e))
     }
 
