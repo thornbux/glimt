@@ -133,8 +133,11 @@ pub(crate) fn with_readers<T: Send, R>(
         changed: Condvar::new(),
         readers,
     };
+    if readers < 2 {
+        return walk(&ahead);
+    }
     // The first work is none, so the walk runs in this thread as soon as the readers are started.
-    let works = (0..readers.max(1)).map(|reader| {
+    let works = (0..readers).map(|reader| {
         let (ahead, read) = (&ahead, &read);
         move || {
             if reader > 0 {

@@ -2263,7 +2263,8 @@ fn walk_tree_with(
                 continue;
             }
         };
-        if was_ahead.get() {
+        // One that was gone is not counted, as `list_folder_after` counts none either.
+        if was_ahead.get() && state != FolderState::default() {
             let mut folder_counted = counted.folder_opened();
             files
                 .iter()
@@ -3124,13 +3125,23 @@ mod tests {
         let stop = std::sync::atomic::AtomicBool::new(false);
         let read_on = |kind: &str| {
             crate::files::base::mounts::test_mount(&dir, Some(kind));
+            // Removed once its parent is listed, and not counted.
+            let gone = dir.join("gone");
+            fs::create_dir(&gone).unwrap();
             let (counted, progress) = super::ListingCounter::new(super::Types::IMAGES);
             let types = super::Types::EVERY;
             let (awaited, mut parts) = (Default::default(), Vec::new());
             let part = |p: &super::FolderReadWhole| parts.push((p.folder.to_owned(), p.first));
-            let (tree, passed) =
-                super::walk_tree((&dir, None), types, &stop, &awaited, &counted, |_| {}, part)
-                    .unwrap();
+            let (tree, passed) = super::walk_tree(
+                (&dir, None),
+                types,
+                &stop,
+                &awaited,
+                &counted,
+                |_| fs::remove_dir(&gone).unwrap(),
+                part,
+            )
+            .unwrap();
             crate::files::base::mounts::test_mount(&dir, None);
             let (own, files, read, left_out) = tree;
             assert!(left_out.is_empty());
