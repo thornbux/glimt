@@ -5,6 +5,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.0] - 2027-01-01
+
 ### Changed
 
 - The list always holds the files of every type, and the Types menu only chooses what it shows. A type
@@ -6075,7 +6077,8 @@ The first release. Glimt is not 1.0 yet: it is in daily use, but expect rough ed
 - Remote control from the command line: `glimt --remote` and `--remote-all`.
 - Remembers the folder, window size and position.
 
-[Unreleased]: https://github.com/thornbux/glimt/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/thornbux/glimt/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/thornbux/glimt/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/thornbux/glimt/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/thornbux/glimt/compare/v0.144.1...v1.0.0
 [0.144.1]: https://github.com/thornbux/glimt/compare/v0.144.0...v0.144.1
