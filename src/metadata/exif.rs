@@ -1,4 +1,4 @@
-//! EXIF: a minimal reader of its TIFF structure (from JPEG, PNG, WebP and most RAW files) for the
+//! EXIF: a minimal reader of its TIFF structure (from JPEG, PNG, WebP, TIFF and RAW files) for the
 //! info panel, the EXIF window and the sort by date, and the orientation, which turning a JPEG
 //! writes.
 
@@ -80,6 +80,14 @@ const PIXEL_FIELDS: [u16; 26] = [
 
 /// They describe a RAW's pixels and how to develop them.
 const DNG_FIELDS: std::ops::RangeInclusive<u16> = 0xc612..=0xcd3f;
+
+/// What `tiff_exif` leaves out beside `PIXEL_FIELDS` and `DNG_FIELDS`: the colour map, the JPEG
+/// tables, IPTC, Photoshop's blocks and layers, and the ICC profile, which others read, and the
+/// maker note, whose offsets count from the start of the file it was written in.
+const NOT_EXIF_OF_A_TIFF: [u16; 7] = [0x0140, 0x015b, 0x83bb, 0x8649, 0x8773, 0x935c, MAKER_NOTE];
+
+/// The values of a TIFF's EXIF, together. A JPEG's block holds 64 KB, its directories included.
+const MAX_TIFF_EXIF: usize = 48 << 10;
 
 /// Of one field. A description or a comment is far shorter. Without a cap, a crafted block of 1,500
 /// fields all naming the same megabyte would take gigabytes.
@@ -949,18 +957,7 @@ pub(crate) fn first_ifd_entry(
         is_little_endian,
     };
     let ifd_at = header.u32(4).ok_or_else(cut_short)?;
-    // The IFD is read as it stands in the file: its count, then the entries `Tiff::ifd` reads.
-    let mut ifd = vec![0; 2];
-    reader.seek(std::io::SeekFrom::Start(ifd_at.into()))?;
-    reader.read_exact(&mut ifd)?;
-    let count = Tiff {
-        data: &ifd,
-        is_little_endian,
-    }
-    .u16(0)
-    .ok_or_else(cut_short)?;
-    ifd.resize(2 + 12 * usize::from(count).min(MAX_IFD_ENTRIES), 0);
-    reader.read_exact(&mut ifd[2..])?;
+    let ifd = read_ifd(reader, ifd_at, is_little_endian)?;
     let entries = Tiff {
         data: &ifd,
         is_little_endian,
@@ -979,6 +976,98 @@ pub(crate) fn first_ifd_entry(
         count: entry.count,
         at,
     })
+}
+
+/// The IFD as it stands in the file: its count, then the entries `Tiff::ifd` reads.
+fn read_ifd(
+    reader: &mut (impl std::io::Read + std::io::Seek),
+    at: u32,
+    is_little_endian: bool,
+) -> std::io::Result<Vec<u8>> {
+    let mut ifd = vec![0; 2];
+    reader.seek(std::io::SeekFrom::Start(at.into()))?;
+    reader.read_exact(&mut ifd)?;
+    let count = Tiff {
+        data: &ifd,
+        is_little_endian,
+    }
+    .u16(0)
+    .unwrap_or(0);
+    ifd.resize(2 + 12 * usize::from(count).min(MAX_IFD_ENTRIES), 0);
+    reader.read_exact(&mut ifd[2..])?;
+    Ok(ifd)
+}
+
+/// The EXIF of a classic TIFF, as a block of its own. Its directories and their values are read
+/// where they lie, never the pixels. What lies past the file's end is left out, and so are values
+/// past `MAX_TIFF_EXIF`. `None` when the file is no classic TIFF, and `Some(None)` when it has no
+/// EXIF.
+fn tiff_exif(
+    reader: &mut (impl std::io::Read + std::io::Seek),
+) -> std::io::Result<Option<Option<Vec<u8>>>> {
+    let unless_cut_short = |read: std::io::Result<Vec<u8>>| match read {
+        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => Ok(None),
+        read => read.map(Some),
+    };
+    let mut head = vec![0; 8];
+    reader.rewind()?;
+    let read = reader.read_exact(&mut head).map(|()| head);
+    let Some(head) = unless_cut_short(read)? else {
+        return Ok(None);
+    };
+    let is_little_endian = match &head[..4] {
+        b"II*\0" => true,
+        b"MM\0*" => false,
+        _ => return Ok(None),
+    };
+    let header = Tiff {
+        data: &head,
+        is_little_endian,
+    };
+    let mut dirs: [NewIfd; 5] = Default::default();
+    // Where IFD0, Exif, GPS and Interop lie. Each is named by one before it.
+    let mut places = [header.u32(4), None, None, None];
+    let mut left = MAX_TIFF_EXIF;
+    for i in 0..places.len() {
+        let Some(at) = places[i] else { continue };
+        let Some(ifd) = unless_cut_short(read_ifd(reader, at, is_little_endian))? else {
+            continue;
+        };
+        let t = Tiff {
+            data: &ifd,
+            is_little_endian,
+        };
+        for (tag, e) in t.ifd(0) {
+            match (i, tag) {
+                (0, EXIF_IFD) => places[1] = t.int(e),
+                (0, GPS_IFD) => places[2] = t.int(e),
+                (1, INTEROP_IFD) => places[3] = t.int(e),
+                _ => {}
+            }
+            let is_pointer = [EXIF_IFD, GPS_IFD, INTEROP_IFD].contains(&tag);
+            let is_left_out = i < 2
+                && (PIXEL_FIELDS.contains(&tag)
+                    || DNG_FIELDS.contains(&tag)
+                    || NOT_EXIF_OF_A_TIFF.contains(&tag));
+            let len = type_size(e.field_type).saturating_mul(e.count as usize);
+            if is_pointer || is_left_out || len > left {
+                continue;
+            }
+            let value = if value_is_in_the_entry(e.field_type, e.count) {
+                ifd.get(e.value_offset..e.value_offset + len)
+                    .map(<[u8]>::to_vec)
+            } else {
+                let mut value = vec![0; len];
+                reader.seek(std::io::SeekFrom::Start(e.value_offset as u64))?;
+                unless_cut_short(reader.read_exact(&mut value).map(|()| value))?
+            };
+            if let Some(value) = value {
+                left -= len;
+                dirs[i].push((tag, e.field_type, e.count, value));
+            }
+        }
+    }
+    Ok(Some(write_block(is_little_endian, dirs, None)))
 }
 
 /// A copy of IFD0 with the field is put at the end of the block and the header pointed at it.
@@ -1116,6 +1205,12 @@ fn read_exif_block_up_to_the_cap<'a>(
     // cannot read is read again below, which tells why.
     if crate::model::listing::has_ext(path, &["png"])
         && let Ok(exif) = png_exif(file)
+    {
+        return Ok(exif);
+    }
+    // Also of one whose pixels no decoder here reads, and without opening it twice.
+    if crate::model::listing::has_ext(path, crate::model::listing::TIFF_LIKE)
+        && let Some(exif) = tiff_exif(&mut file.open_reader()?)?
     {
         return Ok(exif);
     }
@@ -1672,8 +1767,9 @@ pub fn mp_entries(mpf: &[u8]) -> Option<Vec<[u32; 3]>> {
 }
 
 /// Through `dec`, the image crate's decoder of `file`. A PNG keeps EXIF in an eXIf chunk, which the
-/// decoder reads, or in a text chunk (`png_exif`). This is the one reader of an EXIF block the
-/// image crate decodes, so the panel, the date sort and a copy or turned file all see the same.
+/// decoder reads, or in a text chunk (`png_exif`). A TIFF's is read by `tiff_exif`. This is the one
+/// reader of an EXIF block the image crate decodes, so the panel, the date sort and a copy or
+/// turned file all see the same.
 /// `Ok(None)` when there is none, and an error when it could not be read.
 pub fn block_from_decoder<'a>(
     file: impl ImageBytes<'a>,
@@ -1686,6 +1782,9 @@ pub fn block_from_decoder<'a>(
             Err(e) if e.kind() == std::io::ErrorKind::InvalidData => Ok(None),
             read => read,
         },
+        None if crate::model::listing::has_ext(file.path(), crate::model::listing::TIFF_LIKE) => {
+            Ok(tiff_exif(&mut file.open_reader()?)?.flatten())
+        }
         exif => Ok(exif),
     }
 }
@@ -2023,6 +2122,67 @@ mod tests {
         assert_eq!(found(1), super::FirstIfdEntry::Missing);
         let not_tiff = super::first_ifd_entry(&mut io::Cursor::new(b"II+\0"), 700);
         assert_eq!(not_tiff.unwrap(), super::FirstIfdEntry::NotClassicTiff);
+    }
+
+    /// Without a panic, an error or a block larger than a JPEG's segment holds.
+    #[test]
+    fn survives_broken_tiff_exif() {
+        let text = |tag: u16| vec![(tag, super::ASCII, 12, b"some text..\0".to_vec())];
+        let dirs = [text(0x010f), text(0x9003), text(1), text(1), Vec::new()];
+        let seed = super::write_block(true, dirs, None).unwrap();
+        for bytes in crate::support::test_support::broken(&seed) {
+            let read = super::tiff_exif(&mut io::Cursor::new(&bytes)).unwrap();
+            assert!(read.flatten().is_none_or(|block| block.len() < 1 << 16));
+        }
+    }
+
+    /// Risk: a scan or an export from Lightroom shows no camera and no date, is not sorted by it,
+    /// and a copy has neither. Or the copy takes the fields of the TIFF's own pixels.
+    #[test]
+    fn a_tiff_shows_its_exif_and_a_copy_keeps_it() {
+        let text = |tag: u16, s: &str| (tag, super::ASCII, s.len() as u32, s.as_bytes().to_vec());
+        for is_little_endian in [true, false] {
+            let short = |v: u16| match is_little_endian {
+                true => v.to_le_bytes().to_vec(),
+                false => v.to_be_bytes().to_vec(),
+            };
+            let dirs = [
+                vec![
+                    (0x0100, super::SHORT, 1, short(640)),
+                    text(0x010f, "Nikon Scan\0"),
+                    (super::ORIENTATION, super::SHORT, 1, short(6)),
+                    (0x8773, super::UNDEFINED, 9, b"a profile".to_vec()),
+                ],
+                vec![
+                    text(0x9003, "2026:12:24 18:30:00\0"),
+                    (0xa001, super::SHORT, 1, short(0xffff)),
+                    (
+                        super::MAKER_NOTE,
+                        super::UNDEFINED,
+                        9,
+                        b"the maker".to_vec(),
+                    ),
+                ],
+                vec![text(0x0001, "N\0")],
+                vec![text(0x0001, "R03\0")],
+                Vec::new(),
+            ];
+            let tiff = super::write_block(is_little_endian, dirs, None).unwrap();
+            let dir = temp_dir();
+            let file = dir.join("scan.tif");
+            fs::write(&file, &tiff).unwrap();
+            let rows = super::parse(&super::read_exif_block(&file).unwrap().unwrap());
+            let has = |text: &str| rows.iter().any(|(_, value)| value.contains(text));
+            assert!(has("Nikon Scan") && has("2026"), "{rows:?}");
+            let copy = super::derived(file.as_path(), crate::images::save::Derived::Copy);
+            let copy = copy.unwrap().unwrap();
+            let (t, ifd0, exif, gps) = super::ifds(&copy).unwrap();
+            let date = super::find(&exif, 0x9003).and_then(|e| t.text(e));
+            assert_eq!(date.as_deref(), Some("2026:12:24 18:30:00"));
+            assert!(super::find(&gps, 1).is_some() && super::is_adobe_rgb(&copy));
+            assert!(super::find(&ifd0, 0x0100).is_none() && super::find(&ifd0, 0x8773).is_none());
+            assert!(super::find(&exif, super::MAKER_NOTE).is_none());
+        }
     }
 
     /// One whose preview is not in its first MB, as the sort by date and the "exif:" search read
