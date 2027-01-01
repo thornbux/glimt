@@ -12,12 +12,12 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- A tree on a share that does not answer holds two threads, where 1.3.0 held eight (four on sshfs), and a
-  system that refuses another thread no longer leaves it listed for good.
-- A file or folder that cannot be looked at, as on a share that drops for a moment, is told, and an image
-  already shown stays in the list. It was left out without a word until F5.
+- A tree on a share that does not answer when it is opened holds two threads, where 1.3.0 held eight (four
+  on sshfs), and a system that refuses another thread no longer leaves it listed for good.
 - Copy for Sharing says so when the XMP to keep is too long for a JPEG. It left it out of the copy untold.
-- An image of an added format whose thumbnail met the memory limit gets one once the limit is raised.
+- An image of an added format whose thumbnail meets the memory limit gets one once the limit is raised and
+  the folder is opened again. One marked as having none by an earlier version stays so until the file or
+  the version of Glimt changes.
 
 ## [1.3.0] - 2027-01-01
 
