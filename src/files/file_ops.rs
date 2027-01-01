@@ -141,6 +141,48 @@ pub(crate) enum FilesMoved {
 /// another file may have its name, but tells nothing of one that is gone.
 pub(crate) type Moved = (PathBuf, PathBuf, Option<FileFingerprint>);
 
+/// Whether the files came on the clipboard, and how many of them were gone. `None` when something
+/// else was copied before they were looked up.
+pub(crate) type FilesCopied = Option<(Result<(), arboard::Error>, usize)>;
+
+/// The clipboard for a list of files, which threads set after they have looked the files up.
+#[derive(Clone, Default)]
+pub(crate) struct FilesClipboard {
+    /// Made the first time. On X11 the files are served from it, so it is kept.
+    open: Arc<Mutex<Option<arboard::Clipboard>>>,
+    /// The number of the copy asked for last, of files or of anything else.
+    newest: Arc<AtomicUsize>,
+}
+
+/// One copy of files. Only the newest copy reaches the clipboard, also when an older one is looked
+/// up last.
+pub(crate) struct FilesCopy {
+    clipboard: FilesClipboard,
+    number: usize,
+}
+
+impl FilesClipboard {
+    fn start_copy(&self) -> FilesCopy {
+        FilesCopy {
+            clipboard: self.clone(),
+            number: self.newest.fetch_add(1, Ordering::AcqRel) + 1,
+        }
+    }
+}
+
+impl FilesCopy {
+    /// `None` when something was copied after this copy was asked for. An older copy that is being
+    /// set is waited for, so this one comes after it.
+    pub(crate) fn unless_outdated<R>(
+        &self,
+        set: impl FnOnce(&mut Option<arboard::Clipboard>) -> R,
+    ) -> Option<R> {
+        let mut open = lock_even_if_poisoned(&self.clipboard.open);
+        let is_newest = self.clipboard.newest.load(Ordering::Acquire) == self.number;
+        is_newest.then(|| set(&mut open))
+    }
+}
+
 /// What waits for a look at a folder before its job (its real path, its file system), which
 /// `App::wait_for_look_up_before_the_job` waits for in the background. It runs in the window's
 /// thread once the look has answered or been given up.
@@ -409,7 +451,8 @@ pub(crate) struct FileOperations {
     /// back.
     untrashable: Option<(ShownText, Vec<PickedAs>, Option<ListingNumber>)>,
     /// Our own, for file lists, kept so it can serve them (X11).
-    clipboard: Option<arboard::Clipboard>,
+    files_clipboard: FilesClipboard,
+    files_copied_rx: Receiving<(FilesCopied, Working)>,
     /// For the clipboard. egui takes an image only during a frame.
     clip_rx: Receiving<(Option<egui::ColorImage>, Working)>,
     /// For what waits for a look at a folder, once the look has answered or been given up
@@ -484,7 +527,8 @@ impl FileOperations {
             names_left: None,
             cut_short_rx: Receiving::of(cut_short_rx),
             untrashable: None,
-            clipboard: None,
+            files_clipboard: FilesClipboard::default(),
+            files_copied_rx: Receiving::none(),
             clip_rx: Receiving::none(),
             real_folder_tx,
             real_folder_found: Receiving::of(real_folder_found),
@@ -846,7 +890,32 @@ impl FileOperations {
         &mut self,
         rx: mpsc::Receiver<(Option<egui::ColorImage>, Working)>,
     ) {
+        self.copies_something_else();
         self.clip_rx = Receiving::of(rx);
+    }
+
+    /// Something other than files goes to the clipboard, so files still being looked up must not
+    /// replace it.
+    pub(crate) fn copies_something_else(&self) {
+        drop(self.files_clipboard.start_copy());
+    }
+
+    /// For the thread that looks the files up and answers through `rx`. An image still being
+    /// decoded for the clipboard was asked for before, so it is dropped.
+    pub(crate) fn copy_files_from(
+        &mut self,
+        rx: mpsc::Receiver<(FilesCopied, Working)>,
+    ) -> FilesCopy {
+        self.clip_rx = Receiving::none();
+        self.files_copied_rx = Receiving::of(rx);
+        self.files_clipboard.start_copy()
+    }
+
+    pub(crate) fn take_files_copied(&mut self) -> FilesCopied {
+        match self.files_copied_rx.take() {
+            Took::Answer((copied, _pointer)) => copied,
+            Took::Gone | Took::Nothing => None,
+        }
     }
 
     /// For the clipboard, with the busy pointer that the window drops once the image is on it.
@@ -856,15 +925,6 @@ impl FileOperations {
             Took::Answer((Some(image), pointer)) => Some((image, pointer)),
             Took::Answer((None, _)) | Took::Gone | Took::Nothing => None,
         }
-    }
-
-    /// Made the first time. On X11 the clipboard is served from it, so it is kept.
-    pub(crate) fn clipboard(&mut self) -> Result<&mut arboard::Clipboard, arboard::Error> {
-        let clipboard = match self.clipboard.take() {
-            Some(clipboard) => clipboard,
-            None => arboard::Clipboard::new()?,
-        };
-        Ok(self.clipboard.insert(clipboard))
     }
 }
 
@@ -2437,6 +2497,7 @@ impl crate::App {
         let paths: Vec<String> = (targets.iter())
             .map(|&i| copied_path(&self.path(i), quote))
             .collect();
+        self.file_operations.copies_something_else();
         ctx.copy_text(paths.join(" "));
     }
 
@@ -2735,6 +2796,42 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::thread;
     use std::time::{Duration, Instant, SystemTime};
+
+    /// Risk: of two copies fast after one another the older is looked up last and lands last, so
+    /// other files than those meant are pasted.
+    #[test]
+    fn an_older_copy_of_files_never_replaces_what_was_copied_after_it() {
+        use crate::ui::actions::Action;
+        let clipboard = super::FilesClipboard::default();
+        let set = |copy: &super::FilesCopy| copy.unless_outdated(|_| ()).is_some();
+        let older = clipboard.start_copy();
+        let newer = clipboard.start_copy();
+        assert!(set(&newer) && !set(&older));
+
+        // Copy Path and Copy Image end the wait too.
+        let dir = temp_dir();
+        save_images(&dir, 2, &["a.png"]);
+        let (mut app, ctx) = app_on(&dir);
+        for action in [Action::CopyPath, Action::CopyImage] {
+            let files = app.file_operations.files_clipboard.start_copy();
+            app.run(&ctx, action);
+            assert!(!set(&files), "{action:?}");
+        }
+    }
+
+    /// Risk: the files that are left out are not told of.
+    #[test]
+    fn copy_files_tells_of_the_files_that_are_gone() {
+        use crate::ui::actions::Action;
+        let dir = temp_dir();
+        save_images(&dir, 2, &["a.png"]);
+        let (mut app, ctx) = app_on(&dir);
+        app.config.auto_refresh = false;
+        fs::remove_file(dir.join("a.png")).unwrap();
+        app.run(&ctx, Action::CopyFilesToClipboard);
+        wait_until(&mut app, &ctx, |app| app.notice.text().is_some());
+        assert_eq!(app.notice.text(), Some("1 is no longer there."));
+    }
 
     /// An entry of a collection just opened may be a folder, which must get no sidecar, while the
     /// file gets its edit. Risk: "Documents.xmp" is written for a folder, or a comment already

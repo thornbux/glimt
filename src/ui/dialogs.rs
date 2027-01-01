@@ -1088,6 +1088,7 @@ impl crate::App {
                 .map(|(list, _)| list.to_owned())
         };
         if let Some(list) = list().filter(|_| copy) {
+            self.file_operations.copies_something_else();
             ctx.copy_text(list);
             if let Some(kept) = self.file_operations.names_left_kept() {
                 kept.store(true, std::sync::atomic::Ordering::Relaxed);
