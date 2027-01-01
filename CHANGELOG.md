@@ -5,6 +5,20 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Zooming with the keys and buttons, 1:1 and the fit modes glides to the new size, as the wheel does. It
+  does not when the desktop is set to reduce animation.
+
+### Fixed
+
+- A tree on a share that does not answer holds two threads, where 1.3.0 held eight (four on sshfs), and a
+  system that refuses another thread no longer leaves it listed for good.
+- A file or folder that cannot be looked at, as on a share that drops for a moment, is told, and an image
+  already shown stays in the list. It was left out without a word until F5.
+- Copy for Sharing says so when the XMP to keep is too long for a JPEG. It left it out of the copy untold.
+- An image of an added format whose thumbnail met the memory limit gets one once the limit is raised.
+
 ## [1.3.0] - 2027-01-01
 
 ### Changed
