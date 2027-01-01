@@ -5,6 +5,11 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Preferences and the manual say that the daily check for updates shows glimt.pario.no your IP
+  address and, since 1.1.0, the name Glimt. They said only the address.
+
 ## [1.1.0] - 2027-01-01
 
 ### Added
