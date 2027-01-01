@@ -3590,8 +3590,8 @@ msgid "Dismiss"
 msgstr "Avvis"
 
 #: src/ui/preferences.rs
-msgid "Check for a new version of Glimt once a day (glimt.pario.no sees only your IP address)"
-msgstr "Se etter en ny versjon av Glimt én gang om dagen (glimt.pario.no ser bare IP-adressen din)"
+msgid "Check for a new version of Glimt once a day (glimt.pario.no sees your IP address and the name Glimt)"
+msgstr "Se etter en ny versjon av Glimt én gang om dagen (glimt.pario.no ser IP-adressen din og navnet Glimt)"
 
 #: src/files/file_io.rs
 msgid "{e}; the copy may be left at {name}"

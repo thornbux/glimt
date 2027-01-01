@@ -4469,8 +4469,8 @@ msgstr "Hunsa"
 
 #: src/ui/preferences.rs
 #, fuzzy
-msgid "Check for a new version of Glimt once a day (glimt.pario.no sees only your IP address)"
-msgstr "Leita að nýrri útgáfu af Glimt einu sinni á dag (glimt.pario.no sér aðeins IP-töluna þína)"
+msgid "Check for a new version of Glimt once a day (glimt.pario.no sees your IP address and the name Glimt)"
+msgstr "Leita að nýrri útgáfu af Glimt einu sinni á dag (glimt.pario.no sér IP-töluna þína og nafnið Glimt)"
 
 #: src/files/file_io.rs
 #, fuzzy

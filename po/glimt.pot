@@ -3600,7 +3600,7 @@ msgid "Dismiss"
 msgstr ""
 
 #: src/ui/preferences.rs
-msgid "Check for a new version of Glimt once a day (glimt.pario.no sees only your IP address)"
+msgid "Check for a new version of Glimt once a day (glimt.pario.no sees your IP address and the name Glimt)"
 msgstr ""
 
 #: src/files/file_io.rs

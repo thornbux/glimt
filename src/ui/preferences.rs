@@ -181,7 +181,7 @@ const VIDEO: &[&str] = &[
 
 const START: &[&str] = &[
     "Start and system",
-    "Check for a new version of Glimt once a day (glimt.pario.no sees only your IP address)",
+    "Check for a new version of Glimt once a day (glimt.pario.no sees your IP address and the name Glimt)",
     "Custom window title (empty: \"image name - Glimt\"):",
     "Fields: %name%, %path%, %folder%, %app% and %id%. A | starts a part, left out when its fields are empty.",
     "Keep a list of recent folders (File → Open Recent)",
@@ -988,7 +988,7 @@ impl crate::App {
         let inhibit = tr("Keep the screen saver off in full screen");
         changed |= checkbox(ui, &mut c.inhibit_screensaver, inhibit).changed();
         let updates = tr(
-            "Check for a new version of Glimt once a day (glimt.pario.no sees only your IP address)",
+            "Check for a new version of Glimt once a day (glimt.pario.no sees your IP address and the name Glimt)",
         );
         changed |= checkbox(ui, &mut c.check_for_updates, updates).changed();
         ui.show_label(tr("Custom window title (empty: \"image name - Glimt\"):"));

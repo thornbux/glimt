@@ -4482,8 +4482,8 @@ msgstr "Avvis"
 
 #: src/ui/preferences.rs
 #, fuzzy
-msgid "Check for a new version of Glimt once a day (glimt.pario.no sees only your IP address)"
-msgstr "Sjå etter ein ny versjon av Glimt éin gong om dagen (glimt.pario.no ser berre IP-adressa di)"
+msgid "Check for a new version of Glimt once a day (glimt.pario.no sees your IP address and the name Glimt)"
+msgstr "Sjå etter ein ny versjon av Glimt éin gong om dagen (glimt.pario.no ser IP-adressa di og namnet Glimt)"
 
 #: src/files/file_io.rs
 #, fuzzy

@@ -4469,8 +4469,8 @@ msgstr "Ausblenden"
 
 #: src/ui/preferences.rs
 #, fuzzy
-msgid "Check for a new version of Glimt once a day (glimt.pario.no sees only your IP address)"
-msgstr "Einmal am Tag nach einer neuen Version von Glimt suchen (glimt.pario.no sieht nur Ihre IP-Adresse)"
+msgid "Check for a new version of Glimt once a day (glimt.pario.no sees your IP address and the name Glimt)"
+msgstr "Einmal am Tag nach einer neuen Version von Glimt suchen (glimt.pario.no sieht Ihre IP-Adresse und den Namen Glimt)"
 
 #: src/files/file_io.rs
 #, fuzzy

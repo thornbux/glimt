@@ -352,7 +352,8 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
         "Finding and sorting",
         "Type three or more letters in the search field above the file list (/ puts the cursor \
          there, and shows the field if it was hidden): the list shows the matching names, best \
-         first, ignoring case and gaps (like fzf).\n\n\
+         first, ignoring case and gaps (like fzf). With Include Subfolders the names of the \
+         subfolders count too; re:word[^/]*$ finds the word in the file names only.\n\n\
          Start with exif: to search the EXIF, keywords and comments instead, for example \
          exif:canon 2024:05 for photos from a Canon camera taken in May 2024; every word must \
          match. Start with re: for a regular expression instead, ignoring case: \
@@ -584,8 +585,8 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
         "Updates",
         "Help → Check for Updates… asks glimt.pario.no whether a newer Glimt is out, and says \
          what it found. Preferences → Start and system can check once a day, a few seconds after \
-         the start; that is off until you turn it on. The site sees only your IP address, and \
-         Glimt downloads nothing.\n\n\
+         the start; that is off until you turn it on. The site sees your IP address \
+         and the name Glimt, without its version, and Glimt downloads nothing.\n\n\
          A newer version shows in the status bar, when the bar is shown and has room for it: a \
          click opens the download page, and Dismiss hides it until a still newer version is out.",
     ),
