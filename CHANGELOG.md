@@ -5,6 +5,11 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- The EXIF of a TIFF is read: the info panel shows the camera and the date taken, the sort by date and
+  the `exif:` search find them, and a copy keeps them. That of a BigTIFF is still not read.
+
 ### Changed
 
 - The update check gives the website the name Glimt, without a version. Before, it gave the name
