@@ -3052,7 +3052,7 @@ mod tests {
         let (mut app, ctx) = app_starting_on(&dir, config);
         let moves = vec![(dir.join("a.txt"), dir.join("b.txt"))];
         let plan = job_log::JobLogPath::in_a_test(&dir.join("plan"));
-        let plan = super::journal::CutShort::in_a_test(&plan, &moves, Some(1));
+        let plan = super::journal::CutShort::in_a_test(&plan, &moves, 1);
         app.file_operations
             .ask_again_about_cut_short(vec![plan], String::new());
         let found = |a: &crate::App| a.file_operations.cut_short_rx.is_none();

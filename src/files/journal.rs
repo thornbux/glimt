@@ -223,14 +223,14 @@ pub enum EntriesFollowed {
 type PlanKnown = (Vec<Option<FileFingerprint>>, HashMap<PathBuf, FolderNoted>);
 
 /// A plan left by a Rename Many that was cut short: its file, the renames, and how many of them
-/// were done, which is `None` for a plan of Glimt 0.34 or older, because those did not count them.
+/// were done.
 /// Only the start's reader makes one, so the repair (`repair_cut_short`, `leave_names`) takes its
 /// steps from the plan it opens, never from its caller.
 #[derive(Debug)]
 pub struct CutShort {
     plan: JobLogPath,
     moves: Moves,
-    done: Option<usize>,
+    done: usize,
 }
 
 impl CutShort {
@@ -244,12 +244,12 @@ impl CutShort {
     }
 
     #[cfg(test)]
-    pub fn done(&self) -> Option<usize> {
+    pub fn done(&self) -> usize {
         self.done
     }
 
     #[cfg(test)]
-    pub fn in_a_test(plan: &JobLogPath, moves: &[(PathBuf, PathBuf)], done: Option<usize>) -> Self {
+    pub fn in_a_test(plan: &JobLogPath, moves: &[(PathBuf, PathBuf)], done: usize) -> Self {
         CutShort {
             plan: plan.clone(),
             moves: moves.to_vec(),
@@ -2017,11 +2017,7 @@ pub fn cut_short_plans_in(dir: &JobsFolder) -> Vec<CutShort> {
             if left_after(&records).is_some() {
                 return None;
             }
-            (!moves.is_empty()).then_some(CutShort {
-                plan,
-                moves,
-                done: Some(done),
-            })
+            (!moves.is_empty()).then_some(CutShort { plan, moves, done })
         })
         .collect()
 }
@@ -2034,7 +2030,7 @@ pub fn cut_short_plans(dir: &Path) -> Vec<CutShort> {
 
 /// In a test's job logs, each as (its file, its renames, how many were done).
 #[cfg(test)]
-fn cut_short_parts(dir: &Path) -> Vec<(JobLogPath, Moves, Option<usize>)> {
+fn cut_short_parts(dir: &Path) -> Vec<(JobLogPath, Moves, usize)> {
     (cut_short_plans(dir).into_iter())
         .map(|cut_short| (cut_short.plan, cut_short.moves, cut_short.done))
         .collect()
@@ -2307,7 +2303,7 @@ pub fn repair_cut_short(
         Ok(false) => return None,
         Err(e) => return tell(e),
     }
-    let done = done.map(|d| done_by_names(moves, d));
+    let done = done_by_names(moves, done);
     // After "Later", another file may have taken the name of a step's photo. Nothing is renamed
     // then, so that a photo and its sidecar are not split, and the plan is asked about again. A
     // sidecar is not looked at, as it follows its photo by name (`known_fingerprints`).
@@ -2334,13 +2330,13 @@ pub fn repair_cut_short(
             return Some(Repaired::left_alone());
         }
     }
-    let taken = match (undo_them, done) {
-        (_, _) if known.is_empty() => Vec::new(),
-        (true, done) => (0..done.unwrap_or(moves.len()).min(moves.len()))
+    let taken = match undo_them {
+        _ if known.is_empty() => Vec::new(),
+        true => (0..done.min(moves.len()))
             .rev()
             .map(|k| (moves[k].1.as_path(), known[k]))
             .collect(),
-        (false, done) => (done.unwrap_or(0).min(moves.len())..moves.len())
+        false => (done.min(moves.len())..moves.len())
             .map(|k| (moves[k].0.as_path(), known[k]))
             .collect(),
     };
@@ -2354,18 +2350,15 @@ pub fn repair_cut_short(
     // that may have been done, only leaves the step uncounted: the file stays at `a`, under one or
     // two names, so its error is not needed.
     if undo_them
-        && let Some((a, b)) = done.and_then(|d| moves.get(d))
+        && let Some((a, b)) = moves.get(done)
         && let Some(same) = same_file_by_opening(a, b)
         && let Ok(()) = same.remove_second_name()
     {
         first = 1;
     }
-    let (renamed, left) = match (undo_them, done) {
-        (true, Some(done)) => undo_photo_by_photo(moves, done),
-        (false, Some(done)) => finish(moves, done),
-        // When the steps were not counted, every step is undone or finished, by the names alone.
-        (true, None) => undo_photo_by_photo(moves, moves.len()),
-        (false, None) => finish(moves, 0),
+    let (renamed, left) = match undo_them {
+        true => undo_photo_by_photo(moves, done),
+        false => finish(moves, done),
     };
     // Before the plan goes, which tells which names are the photo's.
     if left == 0 {
@@ -2445,7 +2438,7 @@ fn kept_until_followed(
 pub fn repaired(
     plan: &JobLogPath,
     moves: &[(PathBuf, PathBuf)],
-    done: Option<usize>,
+    done: usize,
     undo_them: bool,
 ) -> Option<(usize, usize)> {
     let cut_short = CutShort::in_a_test(plan, moves, done);
@@ -2470,7 +2463,7 @@ pub fn names_left(cut_short: &CutShort, undo_them: bool) -> String {
         Err(e) => (Vec::new(), format!("{}: {e}\n", escaped_name(plan))),
     };
     let mut text = unread;
-    let done = done_by_names(moves, done.unwrap_or(0)).min(moves.len());
+    let done = done_by_names(moves, done).min(moves.len());
     for (first, now, last, known) in files_of(moves, done, &known) {
         let meant = if undo_them { first } else { last };
         if now == meant || is_surely_gone(now) {
@@ -2523,7 +2516,7 @@ pub fn leave_names(
     let read = read_plan_known(plan, moves.len());
     let sure = Sure::of(&read);
     let (known, folders) = read.map_err(NotLeft::AskedAgain)?;
-    let left = done_by_names(moves, done.unwrap_or(0)).min(moves.len());
+    let left = done_by_names(moves, done).min(moves.len());
     let files = files_of(moves, left, &known);
     // Nothing is left as it is while a folder of the plan cannot be told, and the plan is asked
     // about again.
@@ -2900,7 +2893,7 @@ mod tests {
         cut.count_step_done();
         fs::copy(cut.path(), &plan).unwrap();
         drop(cut);
-        assert_eq!(super::repaired(&plan, &moves, Some(1), true), Some((3, 0)));
+        assert_eq!(super::repaired(&plan, &moves, 1, true), Some((3, 0)));
         assert_eq!((text("a.jpg"), text("b.jpg")), ("a".into(), "b".into()));
         assert!(!p(".tmp-0").exists() && !p(".tmp-1").exists() && !plan.exists());
         fs::remove_file(p("a.jpg")).unwrap();
@@ -2921,10 +2914,7 @@ mod tests {
                 true => ("a", "b", 3),
                 false => ("b", "a", 2),
             };
-            assert_eq!(
-                super::repaired(&plan, &moves, Some(1), undo),
-                Some((steps, 0))
-            );
+            assert_eq!(super::repaired(&plan, &moves, 1, undo), Some((steps, 0)));
             assert_eq!((text("a.jpg"), text("b.jpg")), (a.into(), b.into()));
             assert!(!p(".tmp-0").exists() && !p(".tmp-1").exists() && !plan.exists());
             fs::remove_file(p("a.jpg")).unwrap();
@@ -2948,10 +2938,7 @@ mod tests {
             fs::copy(cut.path(), &plan).unwrap();
             drop(cut);
             let steps = if undo { 4 } else { 1 };
-            assert_eq!(
-                super::repaired(&plan, &chain, Some(1), undo),
-                Some((steps, 0))
-            );
+            assert_eq!(super::repaired(&plan, &chain, 1, undo), Some((steps, 0)));
             for n in ["a", "b", "c", "d"] {
                 let (keep, gone) = match undo {
                     true => (n.to_string(), n.to_uppercase()),
@@ -2975,7 +2962,7 @@ mod tests {
                 true => ("a", "b"),
                 false => ("b", "a"),
             };
-            assert_eq!(super::repaired(&plan, &moves, Some(1), undo), Some((2, 0)));
+            assert_eq!(super::repaired(&plan, &moves, 1, undo), Some((2, 0)));
             assert_eq!((text("a.jpg"), text("b.jpg")), (a.into(), b.into()));
             assert!(!p(".tmp-0").exists() && !p(".tmp-1").exists() && !plan.exists());
             fs::remove_file(p("a.jpg")).unwrap();
@@ -3020,7 +3007,7 @@ mod tests {
         cut.count_step_done();
         fs::copy(cut.path(), &plan).unwrap();
         drop(cut);
-        assert_eq!(super::repaired(&plan, &moves, Some(2), false), Some((0, 0)));
+        assert_eq!(super::repaired(&plan, &moves, 2, false), Some((0, 0)));
         let text = |n| fs::read_to_string(p(n)).unwrap();
         assert_eq!((text("a.jpg"), text("b.jpg")), ("b".into(), "a".into()));
         assert!(!plan.exists());
@@ -3098,7 +3085,7 @@ mod tests {
             .into_iter()
             .find(|f| f.0.ends_with("crashed"))
             .unwrap();
-        assert_eq!((&read, done), (&moves, Some(2)));
+        assert_eq!((&read, done), (&moves, 2));
         let text = |n| fs::read_to_string(p(n)).unwrap();
         // Cut short between the link and the unlink of the third step, b.jpg and .tmp-0 are one
         // file. When finished, the old name goes, and nothing is left to ask about again.
@@ -3108,7 +3095,7 @@ mod tests {
             super::repaired(
                 &super::JobLogPath::in_a_test(&plans.join("linked")),
                 &read,
-                Some(2),
+                2,
                 false
             ),
             Some((2, 0))
@@ -3124,7 +3111,7 @@ mod tests {
             super::repaired(
                 &super::JobLogPath::in_a_test(&plans.join("linked")),
                 &read,
-                Some(2),
+                2,
                 true
             ),
             Some((3, 0))
@@ -3156,7 +3143,7 @@ mod tests {
             super::repaired(
                 &super::JobLogPath::in_a_test(&plans.join("crashed")),
                 &moves,
-                Some(2),
+                2,
                 false
             ),
             Some((2, 0))
@@ -3176,7 +3163,7 @@ mod tests {
             super::repaired(
                 &super::JobLogPath::in_a_test(&plans.join("crashed")),
                 &moves,
-                Some(3),
+                3,
                 false
             ),
             Some((1, 0))
@@ -3188,7 +3175,7 @@ mod tests {
             super::repaired(
                 &super::JobLogPath::in_a_test(&plans.join("crashed")),
                 &moves,
-                Some(3),
+                3,
                 true
             ),
             Some((3, 0))
@@ -3646,7 +3633,7 @@ mod tests {
         plan.keep_on_disk();
         let share = SimulatedShare::over(&dir);
         share.syncs_fail(libc::EIO);
-        assert_eq!(super::repaired(&path, &moves, Some(1), false), Some((0, 0)));
+        assert_eq!(super::repaired(&path, &moves, 1, false), Some((0, 0)));
         drop(share);
         assert!(!path.exists() && told_once());
     }
@@ -3666,7 +3653,7 @@ mod tests {
         drop(share);
         assert!(counted.is_err());
         plan.keep_on_disk();
-        assert_eq!(super::cut_short_parts(&dir)[0].2, Some(0));
+        assert_eq!(super::cut_short_parts(&dir)[0].2, 0);
     }
 
     /// On a full state disk. The caller then undoes the swap. Risk: a kill just after the swap
@@ -3750,7 +3737,7 @@ mod tests {
         plan.count_step_done();
         plan.keep_on_disk();
         let left = super::cut_short_parts(&dir);
-        assert_eq!((left.len(), left[0].2), (1, Some(1)));
+        assert_eq!((left.len(), left[0].2), (1, 1));
     }
 
     /// It counts as left, not as gone, so the plan is kept. Here the error is "not a folder"; on a
@@ -3790,7 +3777,7 @@ mod tests {
         drop(cut);
         let share = SimulatedShare::over(&dir);
         share.opens_fail(&p("a.jpg"), libc::ENOENT);
-        super::repaired(&plan, &moves, Some(0), true);
+        super::repaired(&plan, &moves, 0, true);
         drop(share);
         assert!(p("b.jpg").exists());
     }
@@ -3922,7 +3909,7 @@ mod tests {
         plan.count_step_done();
         let path = plan.path().clone();
         plan.keep_on_disk();
-        let cut_short = super::CutShort::in_a_test(&path, &moves, Some(1));
+        let cut_short = super::CutShort::in_a_test(&path, &moves, 1);
         // Left as they are, and killed before the window followed them.
         let marks_now = super::MarksAtOldNames::from([(p("a.jpg"), (0, 2))]);
         let (_, kept) = super::leave_names(&cut_short, &marks_now).unwrap();
@@ -3949,7 +3936,7 @@ mod tests {
         let path = plan.path().clone();
         plan.keep_on_disk();
         take_out();
-        let cut_short = super::CutShort::in_a_test(&path, &moves, Some(1));
+        let cut_short = super::CutShort::in_a_test(&path, &moves, 1);
         let left = super::leave_names(&cut_short, &marks_now);
         assert!(
             matches!(left, Err(super::NotLeft::AskedAgain(_))),
@@ -3991,7 +3978,7 @@ mod tests {
         plan.count_step_done();
         let path = plan.path().clone();
         plan.keep_on_disk();
-        let cut_short = super::CutShort::in_a_test(&path, &moves, Some(1));
+        let cut_short = super::CutShort::in_a_test(&path, &moves, 1);
         let marks_now = super::MarksAtOldNames::from([(p("a.jpg"), (0, 2))]);
         // The window's Leave.
         pull_out_during_the_looks();
@@ -4069,7 +4056,7 @@ mod tests {
             let path = plan.path().clone();
             plan.keep_on_disk();
             let marks_now = super::MarksAtOldNames::from([(p("a.jpg"), (1, 3))]);
-            let cut_short = super::CutShort::in_a_test(&path, moves, Some(done));
+            let cut_short = super::CutShort::in_a_test(&path, moves, done);
             let (followed, kept) = super::leave_names(&cut_short, &marks_now).unwrap();
             assert_eq!(followed, pairs);
             let kept = kept.unwrap();
@@ -4113,7 +4100,7 @@ mod tests {
             plan.count_step_done();
             let path = plan.path().clone();
             plan.keep_on_disk();
-            let cut_short = super::CutShort::in_a_test(&path, &moves, Some(1));
+            let cut_short = super::CutShort::in_a_test(&path, &moves, 1);
             let repaired = super::repair_cut_short(&cut_short, true, &marks.at_old_names).unwrap();
             assert_eq!((repaired.renamed, repaired.left), (1, 0));
             let kept = repaired.finished.unwrap();
@@ -4151,10 +4138,7 @@ mod tests {
         plan.count_step_done();
         let path = plan.path().clone();
         plan.keep_on_disk();
-        assert_eq!(
-            super::repaired(&path, &renamed, Some(1), true),
-            Some((0, 1))
-        );
+        assert_eq!(super::repaired(&path, &renamed, 1, true), Some((0, 1)));
         assert_eq!(text("c.jpg").as_deref(), Some("a"));
         assert_eq!(text("c.jpg.xmp").as_deref(), Some("keywords"));
         assert_eq!(text("a.jpg.xmp").as_deref(), Some("another's"));
@@ -4194,7 +4178,7 @@ mod tests {
             fs::write(p(sidecar_at), "keywords").unwrap();
             let plan = cut_short(&renamed, 1);
             assert_eq!(
-                super::repaired(&plan, &renamed, Some(1), undo).map(|(_, left)| left),
+                super::repaired(&plan, &renamed, 1, undo).map(|(_, left)| left),
                 Some(0)
             );
             assert_eq!(
@@ -4211,9 +4195,7 @@ mod tests {
         fs::write(p("c.jpg"), "a").unwrap();
         fs::write(p("a.jpg.xmp"), "keywords").unwrap();
         let plan = cut_short(&renamed, 1);
-        assert!(
-            super::left_as_they_are(&super::CutShort::in_a_test(&plan, &renamed, Some(1))).is_ok()
-        );
+        assert!(super::left_as_they_are(&super::CutShort::in_a_test(&plan, &renamed, 1)).is_ok());
         assert!(!plan.exists());
         assert_eq!(text("c.jpg.xmp").as_deref(), Some("keywords"));
         assert_eq!(text("a.jpg.xmp"), None);
@@ -4233,7 +4215,7 @@ mod tests {
         fs::write(p(&format!("{}.xmp", hidden(0))), "a's").unwrap();
         let plan = cut_short(&swap, 0);
         assert_eq!(
-            super::repaired(&plan, &swap, Some(0), true).map(|(_, left)| left),
+            super::repaired(&plan, &swap, 0, true).map(|(_, left)| left),
             Some(0)
         );
         assert_eq!(text("a.jpg.xmp").as_deref(), Some("a's"));
@@ -4317,7 +4299,7 @@ mod tests {
                         let [(path, read, done)] = &super::cut_short_parts(&plans)[..] else {
                             panic!("one plan");
                         };
-                        assert_eq!((read, *done), (&moves, Some(cut)));
+                        assert_eq!((read, *done), (&moves, cut));
                         let (_, left) = super::repaired(path, read, *done, undo).unwrap();
                         let case = format!("{from:?} -> {to:?}, cut {cut}, half {half}");
                         assert_eq!(left, 0, "{case}");
@@ -5466,7 +5448,7 @@ mod tests {
         let path = plan.path().clone();
         drop(plan);
         let moves = [(a.clone(), b.clone())];
-        assert_eq!(super::repaired(&path, &moves, Some(1), true), Some((1, 0)));
+        assert_eq!(super::repaired(&path, &moves, 1, true), Some((1, 0)));
         assert!(a.exists() && !b.exists());
     }
 

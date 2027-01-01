@@ -2622,11 +2622,7 @@ mod tests {
         // The plan is gone: another window took it.
         let moves = vec![(dir.join("a.jpg"), dir.join("b.jpg"))];
         let plan = crate::files::job_log::JobLogPath::in_a_test(&dir.join("plan-gone"));
-        let plans = vec![crate::files::journal::CutShort::in_a_test(
-            &plan,
-            &moves,
-            Some(1),
-        )];
+        let plans = vec![crate::files::journal::CutShort::in_a_test(&plan, &moves, 1)];
         let told = super::leave_names_as_they_are(
             (plans, String::new()),
             &Default::default(),
@@ -2654,7 +2650,7 @@ mod tests {
         let started = journal::start_journal(&plans, &moves).unwrap();
         let plan = started.path().clone();
         started.keep_on_disk();
-        let held = vec![journal::CutShort::in_a_test(&plan, &moves, Some(0))];
+        let held = vec![journal::CutShort::in_a_test(&plan, &moves, 0)];
         let other = fs::File::open(&plan).unwrap();
         other.lock().unwrap();
         let told = super::leave_names_as_they_are(
@@ -2701,7 +2697,7 @@ mod tests {
         journal::ON_ANOTHER_DEVICE.with_borrow_mut(|folders| folders.push(stick.clone()));
         let told = super::leave_names_as_they_are(
             (
-                vec![journal::CutShort::in_a_test(&path, &moves, Some(1))],
+                vec![journal::CutShort::in_a_test(&path, &moves, 1)],
                 "the list".into(),
             ),
             &Default::default(),
@@ -2763,9 +2759,9 @@ mod tests {
         let told = super::leave_names_as_they_are(
             (
                 vec![
-                    journal::CutShort::in_a_test(&path, &moves, Some(1)),
-                    journal::CutShort::in_a_test(&held, &held_moves, Some(0)),
-                    journal::CutShort::in_a_test(&held_2, &held_moves_2, Some(0)),
+                    journal::CutShort::in_a_test(&path, &moves, 1),
+                    journal::CutShort::in_a_test(&held, &held_moves, 0),
+                    journal::CutShort::in_a_test(&held_2, &held_moves_2, 0),
                 ],
                 "the list".into(),
             ),
