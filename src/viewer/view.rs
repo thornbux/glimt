@@ -275,8 +275,9 @@ pub(crate) struct Zoom {
     /// The scale painted last, for the status bar.
     last_scale: f32,
     glide: Option<Glide>,
-    /// By the last frame.
-    drawn: Drawn,
+    /// By the last frame. `None` before the first frame of an image, and while its size is not
+    /// known, so that no step is drawn from where another image was.
+    drawn: Option<Drawn>,
     /// Notches not yet turned into an image step (wheel_zoom off).
     wheel_notches: f32,
 }
@@ -289,10 +290,7 @@ impl Default for Zoom {
             max_pan: egui::Vec2::ZERO,
             last_scale: 1.0,
             glide: None,
-            drawn: Drawn {
-                scale: 1.0,
-                offset: egui::Vec2::ZERO,
-            },
+            drawn: None,
             wheel_notches: 0.0,
         }
     }
@@ -302,15 +300,26 @@ impl Zoom {
     /// Has the next frames draw the image on its way from where it is now to where the step just
     /// taken leads.
     pub(crate) fn glide(&mut self) {
-        self.glide = Some(Glide {
-            start: None,
-            from: self.drawn,
-        });
+        self.glide = self.drawn.map(|from| Glide { start: None, from });
     }
 
     /// Draws the image where it is to be at once, as for another image, the wheel and a drag.
     pub(crate) fn end_glide(&mut self) {
         self.glide = None;
+    }
+
+    /// Of another image, or one whose size is not known.
+    pub(crate) fn forget_drawn(&mut self) {
+        (self.glide, self.drawn) = (None, None);
+    }
+
+    /// Where an image is drawn now that would be `at` once the step has led there.
+    fn on_its_way(&self, at: egui::Rect) -> egui::Rect {
+        let target = self.target();
+        match self.drawn {
+            Some(drawn) if drawn != target => drawn.of(at, target),
+            _ => at,
+        }
     }
 
     fn target(&self) -> Drawn {
@@ -323,7 +332,7 @@ impl Zoom {
     /// Works out what the frame at `now` draws. Returns whether another frame is needed.
     fn draw_at(&mut self, now: f64) -> bool {
         let target = self.target();
-        self.drawn = target;
+        self.drawn = Some(target);
         let Some(glide) = &mut self.glide else {
             return false;
         };
@@ -335,10 +344,17 @@ impl Zoom {
         // Eased out, and the size by the same factor in the same time.
         let left = (1.0 - t).powi(3);
         let from = glide.from;
-        self.drawn = Drawn {
-            scale: target.scale * (from.scale / target.scale).powf(left),
-            offset: target.offset + (from.offset - target.offset) * left,
+        let scale = target.scale * (from.scale / target.scale).powf(left);
+        // The offset goes with the size, as the room to move the image does. Ahead of it or behind,
+        // it would show the background beside an image larger than the view.
+        let left = match from.scale == target.scale {
+            true => left,
+            false => (scale - target.scale) / (from.scale - target.scale),
         };
+        self.drawn = Some(Drawn {
+            scale,
+            offset: target.offset + (from.offset - target.offset) * left,
+        });
         true
     }
 
@@ -877,18 +893,42 @@ impl crate::App {
         Some((t * t * (3.0 - 2.0 * t), tex.clone(), *orig))
     }
 
+    /// The shown file as it was drawn last, with its image's size.
+    fn last_drawn_of_shown(&self) -> Option<ShownTexture> {
+        let name = self.list.files().get(self.list.shown())?;
+        let identity = self.list.identity(self.list.shown());
+        (self.decoding.last_drawn.as_ref())
+            .filter(|(_, _, (n, i))| n.as_os_str() == name && *i == identity)
+            .map(|(t, orig, _)| (t.clone(), *orig))
+    }
+
+    /// Also while it is decoded again. `None` before its first decode.
+    fn size_of_shown(&self) -> Option<[usize; 2]> {
+        (self.list.loaded_images().get(&self.list.shown()))
+            .map(|s| s.original_size)
+            .or_else(|| Some(self.last_drawn_of_shown()?.1))
+    }
+
+    /// Where the shown image of `size` is drawn now, at `scale` points per image pixel once a step
+    /// of the zoom has led there.
+    fn rect_of_shown(&self, area: egui::Rect, size: [usize; 2], scale: f32) -> egui::Rect {
+        let size = egui::vec2(size[0] as f32, size[1] as f32) * scale;
+        (self.zoom).on_its_way(egui::Rect::from_center_size(
+            area.center() + self.zoom.offset,
+            size,
+        ))
+    }
+
     /// What to show while the shown image is decoded, and whether it is its thumbnail. The same
     /// file drawn last, at another size or page, is sharper than the thumbnail. The image before
     /// keeps browsing from flashing black, but not for a video, whose frame takes ffmpeg a while:
     /// another photo would stand under its play button.
     pub(crate) fn placeholder(&self) -> Option<(egui::TextureHandle, [usize; 2], bool)> {
+        if let Some((t, orig)) = self.last_drawn_of_shown() {
+            return Some((t, orig, false));
+        }
         let name = self.list.files().get(self.list.shown())?;
         let identity = self.list.identity(self.list.shown());
-        if let Some((t, orig, _)) = (self.decoding.last_drawn.as_ref())
-            .filter(|(_, _, (n, i))| n.as_os_str() == name && *i == identity)
-        {
-            return Some((t.clone(), *orig, false));
-        }
         if let Some(t) = (self.thumbs).thumbnail_of(name, identity) {
             return Some((t.clone(), t.resolution(), true));
         }
@@ -1063,12 +1103,12 @@ impl crate::App {
         let look = (self.config.enlarge_small_images, self.config.fit_mode);
         let zoom = zoom.map(|z| (z, self.zoom.offset));
         let (at, scale) = placed(rect, loaded.original_size, ppp, look, zoom);
-        let at = self.zoom.drawn.of(at, self.zoom.target());
+        let at = self.zoom.on_its_way(at);
         let uv = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
         let p = ui.painter().with_clip_rect(rect);
         let shown = match &fade {
             Some((t, old, orig)) => {
-                let from = placed(rect, *orig, ppp, look, zoom).0;
+                let from = self.zoom.on_its_way(placed(rect, *orig, ppp, look, zoom).0);
                 p.image(old.id(), from, uv, alpha(1.0 - t.powi(4)));
                 *t
             }
@@ -1371,14 +1411,11 @@ impl crate::App {
                     1.0
                 };
                 let mode = self.config.fit_mode;
-                let fit = self
-                    .list
-                    .loaded_images()
-                    .get(&self.list.shown())
-                    .map_or(1.0, |s| {
-                        let [w, h] = self.turned_size(s.original_size);
-                        fit_scale(area.size() * ppp, [w as f32, h as f32], mode).min(max_fit)
-                    });
+                let size = self.size_of_shown();
+                let fit = size.map_or(1.0, |size| {
+                    let [w, h] = self.turned_size(size);
+                    fit_scale(area.size() * ppp, [w as f32, h as f32], mode).min(max_fit)
+                });
                 let long = self.decode_size(area, ppp, max_fit);
                 if response.hovered()
                     && !self.dialog_open()
@@ -1398,7 +1435,9 @@ impl crate::App {
                 if is_still {
                     self.zoom.end_glide();
                 }
-                if self.zoom.draw_at(ctx.input(|i| i.time)) {
+                if size.is_none() {
+                    self.zoom.forget_drawn();
+                } else if self.zoom.draw_at(ctx.input(|i| i.time)) {
                     ctx.request_repaint();
                 }
                 self.decode_again_if_needed(area, ppp, scale, long);
@@ -1675,13 +1714,7 @@ impl crate::App {
             .map(|s| s.texture.id());
         let fade = now.and_then(|id| self.fading(ctx, 0, id));
         if let Some(loaded) = self.list.loaded_images().get(&self.list.shown()) {
-            let size = egui::vec2(
-                loaded.original_size[0] as f32,
-                loaded.original_size[1] as f32,
-            ) * scale
-                / ppp;
-            let rect = egui::Rect::from_center_size(area.center() + self.zoom.offset, size);
-            let rect = self.zoom.drawn.of(rect, self.zoom.target());
+            let rect = self.rect_of_shown(area, loaded.original_size, scale / ppp);
             let tex = self.texture(loaded, ctx);
             // Zoom makes it overflow its pane.
             let clip = ui.clip_rect();
@@ -1690,7 +1723,7 @@ impl crate::App {
                 Some((t, old, orig)) => {
                     let look = (self.config.enlarge_small_images, mode);
                     let zoom = self.zoom.level.map(|z| (z, self.zoom.offset));
-                    let at = placed(area, *orig, ppp, look, zoom).0;
+                    let at = self.zoom.on_its_way(placed(area, *orig, ppp, look, zoom).0);
                     let uv1 = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
                     ui.painter()
                         .image(old.id(), at, uv1, alpha(1.0 - t.powi(4)));
@@ -1728,6 +1761,15 @@ impl crate::App {
                 zoomed: self.zoom.level.is_some(),
                 pointer,
             });
+        } else if let Some((tex, orig)) = self.last_drawn_of_shown()
+            && !self.list.decode_errors().contains_key(&self.list.shown())
+        {
+            // Decoded again, as for a larger size: it stays where the new one comes.
+            let rect = self.rect_of_shown(area, orig, scale / ppp);
+            let clip = ui.clip_rect();
+            ui.set_clip_rect(area.intersect(clip));
+            paint_turned(ui, &tex, rect, self.viewing.turn, alpha(1.0));
+            ui.set_clip_rect(clip);
         } else if let Some((tex, orig, thumb)) = self.placeholder()
             && !self.list.decode_errors().contains_key(&self.list.shown())
         {
@@ -2549,10 +2591,13 @@ mod tests {
             (times.iter())
                 .map(|&now| {
                     let goes_on = zoom.draw_at(now);
-                    (zoom.drawn.scale, goes_on)
+                    (zoom.drawn.unwrap().scale, goes_on)
                 })
                 .collect()
         };
+        // Another image, or one not drawn yet, is at its size at once.
+        zoom.glide();
+        assert_eq!(frames(&mut zoom, &[9.0]), [(1.0, false)]);
         zoom.last_scale = 4.0;
         zoom.glide();
         // The clock starts with the first frame, however late it comes.
@@ -2574,12 +2619,83 @@ mod tests {
         assert_eq!(frames(&mut zoom, &[11.0]), [(2.0, false)]);
     }
 
+    /// Fitted from 1:1 at the image's edge. Risk: a third of the view is empty on the way.
+    #[test]
+    fn a_step_of_the_zoom_shows_nothing_beside_a_large_image() {
+        let (wide, view) = (6000.0, 1280.0);
+        let room = |scale: f32| (wide * scale - view) / 2.0;
+        let mut zoom = super::Zoom::default();
+        zoom.offset.x = room(1.0);
+        zoom.draw_at(1.0);
+        zoom.fit();
+        zoom.last_scale = view / wide;
+        zoom.glide();
+        for now in [1.0, 1.016, 1.033, 1.05, 1.1, 1.14] {
+            assert!(zoom.draw_at(now));
+            let drawn = zoom.drawn.unwrap();
+            assert!(
+                drawn.offset.x <= room(drawn.scale) + 0.1,
+                "{now}: {drawn:?}"
+            );
+        }
+    }
+
+    /// The fitted width needs a larger decode, for which the image is forgotten for some frames.
+    /// Risk: it jumps, and the images in the other panes shrink and grow.
+    #[test]
+    fn a_step_of_the_zoom_goes_on_while_the_image_is_decoded_again() {
+        let dir = temp_dir();
+        for name in ["a.png", "b.png"] {
+            image::RgbImage::new(400, 1200)
+                .save(dir.join(name))
+                .unwrap();
+        }
+        let (mut app, ctx) = app_on(&dir);
+        app.desktop_settings
+            .answer_motion(crate::ui::theme::Motion::Full);
+        app.is_comparing = true;
+        wait_until(&mut app, &ctx, |a| !a.working());
+        let draw = |app: &mut crate::App, time: f64| {
+            let input = egui::RawInput {
+                time: Some(time),
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(800.0, 300.0),
+                )),
+                ..Default::default()
+            };
+            let out = ctx.run_ui(input, |ui| app.image_area(&ctx, ui, false, true));
+            let widths = (out.shapes.iter()).filter_map(|s| match &s.shape {
+                egui::Shape::Mesh(m) => Some(m.calc_bounds().width()),
+                egui::Shape::Rect(r) if r.brush.is_some() => Some(r.rect.width()),
+                _ => None,
+            });
+            widths.collect::<Vec<f32>>()
+        };
+        draw(&mut app, 0.5);
+        wait_until(&mut app, &ctx, |a| !a.working());
+        let before = draw(&mut app, 1.0);
+        assert_eq!(before.len(), 2, "{before:?}");
+        app.set_fit_mode(crate::ui::actions::Action::FitWidth);
+        let mut last = before;
+        for now in [1.1, 1.13, 1.16, 1.2, 1.3] {
+            app.list.forget_loaded_image(app.list.shown());
+            let widths = draw(&mut app, now);
+            assert_eq!(widths.len(), 2, "{now}: {widths:?}");
+            assert!((widths[0] - widths[1]).abs() < 2.0, "{now}: {widths:?}");
+            assert!(widths[0] >= last[0], "{now}: {widths:?} after {last:?}");
+            last = widths;
+        }
+        assert!(last[0] > 390.0, "{last:?}");
+    }
+
     /// Risk: the keys add up from a size on its way, or browsing waits for the image before.
     #[test]
     fn a_step_of_the_zoom_counts_at_once_and_ends_with_the_image() {
         let dir = temp_dir();
         save_images(&dir, 40, &["a.png", "b.png"]);
         let (mut app, ctx) = app_on(&dir);
+        app.zoom.draw_at(1.0);
         app.zoom.one_to_one();
         app.zoom_by(2.0);
         app.zoom_by(2.0);
