@@ -12,6 +12,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- A type turned off in the Types menu leaves the list at once, and comes back at once when it is
+  turned on again, without the folder being read again. A type that was off when the folder was read,
+  or is turned on after the folder changed, still needs a read.
 - The update check gives the website the name Glimt, without a version. Before, it gave the name
   and version of curl.
 
