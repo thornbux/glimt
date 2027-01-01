@@ -72,7 +72,8 @@ struct FieldChanges {
 }
 
 /// A text is written whole, so one sent again after a failed write could take the place of a newer
-/// one that another window or a tool wrote meanwhile. It is then written only over `was`.
+/// one that another window or a tool wrote meanwhile. It is then written only while the file has
+/// `was`, the text itself, or none.
 #[derive(Clone, Default, Debug, PartialEq)]
 struct TextChange {
     text: String,
@@ -1082,9 +1083,12 @@ impl crate::App {
                 move |p, _| {
                     let (changes, outdated) = changes.clone().without_outdated(p);
                     let comment = changes.comment.map(|t| t.text);
-                    (xmp::write_changed(p, changes.keywords, comment).map(|_| outcome.saved()))
-                        .and_then(|()| unless_outdated(outdated))
-                        .map_err(|e| tf!("Could not save the keywords: {e}", e))
+                    xmp::write_changed(p, changes.keywords, comment)
+                        .map(|_| outcome.saved())
+                        .map_err(|e| tf!("Could not save the keywords: {e}", e))?;
+                    // Only the comment can be outdated, and the keywords are saved.
+                    unless_outdated(outdated)
+                        .map_err(|e| crate::untranslated!("{field}: {e}", field = tr("Comment"), e))
                 },
                 |_, _| None,
             );

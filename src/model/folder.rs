@@ -2385,10 +2385,10 @@ impl crate::App {
     }
 
     /// Fits the list to the types just ticked or unticked with no read of the folder, and returns
-    /// false when it has to be read: the list was not read whole, a listing runs, or a type is
-    /// ticked that the list was read without, or after the list or the folder changed in another
-    /// way.
-    /// What else a listing does is done here too: the size is summed, and the list is saved.
+    /// false when it has to be read: the list was not read whole, a listing or a sort runs, the
+    /// folder has changes that are not read yet, or a type is ticked that the list was read
+    /// without, or after the list or its order changed. What else a listing does is done here too:
+    /// the size is summed, and the list is saved when file lists are remembered.
     pub(crate) fn fit_list_to_types(&mut self, ctx: &egui::Context) -> bool {
         let types = self.shown_types();
         // The changes of a folder that is not read by itself are not in the rows kept.

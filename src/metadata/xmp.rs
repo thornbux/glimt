@@ -467,7 +467,8 @@ pub fn read_all(path: &Path) -> (KeywordsAndComment, Vec<String>, AltText) {
 }
 
 /// The comment, the alt text and the extended description as `read_all` gives them. `None` when a
-/// sidecar is there that cannot be read, which a write then refuses too.
+/// sidecar is there that cannot be read. One that is not UTF-8 gives the image's own texts, as in
+/// the panel. A write refuses both.
 pub fn texts_unless_unreadable(path: &Path) -> Option<[String; 3]> {
     own_sidecar(path).ok()?;
     let (meta, _, alt_text) = read_all(path);
@@ -478,6 +479,10 @@ pub fn texts_unless_unreadable(path: &Path) -> Option<[String; 3]> {
 /// panel read the file is not written over by an edit of the alt text. Fields the image holds
 /// itself and that were cleared are written empty, as the comment is.
 pub fn write_alt_text(path: &Path, change: &AltTextChange) -> Result<(), ShownText> {
+    // A new sidecar would only repeat the image's own text, and hide a later one.
+    if change.text.is_none() && change.extended_description.is_none() {
+        return Ok(());
+    }
     // Before the lock, because the read may wait for the decodes' budget, and every other write of
     // a sidecar under this lock would wait with it.
     let inside = read_embedded(path)?;
