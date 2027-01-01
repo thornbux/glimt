@@ -2047,7 +2047,9 @@ impl crate::App {
         // A type may have been unticked since the listing that read it started, and the files may
         // have been written since it was saved.
         let mut rows = rows;
-        rows.leave_out_types_not_in(self.shown_types());
+        if self.shown_types() != self.folder.listing_shows {
+            rows.leave_out_types_not_in(self.shown_types());
+        }
         rows.forget_keys_not_shown();
         let first = rows.files().first().cloned();
         self.replace_list(ctx, rows, first.clone(), Carry::Opened);
@@ -2467,7 +2469,8 @@ impl crate::App {
     /// order by date or size looks at them then. A collection holds only the types shown, and is
     /// read again.
     pub(crate) fn fit_list_to_types(&mut self, ctx: &egui::Context) {
-        // Nobody waits any more for those ticked before, whose files may be many to look at.
+        // Those ticked before may be unticked now, and their files many to look at. Those still
+        // ticked are sorted again with the others.
         self.folder.stop_sorting_ticked();
         let types = self.shown_types();
         let left: Vec<usize> = (self.list.files().iter().enumerate())

@@ -212,7 +212,7 @@ pub struct Rows {
 
 /// The files of a listing whose types are not shown, in no order. They are no rows, so nothing acts
 /// on them, and none is looked at until its type is ticked. One whose type was shown before keeps
-/// what it was sorted by.
+/// what it was sorted by until a listing starts.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct NotShown {
     names: Vec<ListedName>,
