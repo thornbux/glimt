@@ -9,10 +9,11 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 - The list always holds the files of every type, and the Types menu only chooses what it shows. A type
   turned on comes without the folder being read again, also in a folder opened without it and while a
-  large folder is read. By date, size or EXIF date, its files are looked at first. A collection is
-  still read again.
-- Glimt reads each folder anew the first time it is opened after this update, as the saved file lists
-  now hold every type.
+  large folder is read. By date, size or EXIF date, its files are looked at first, unless they were
+  shown since the folder was last read. With automatic refresh off, they are the files as last read. A
+  collection is still read again.
+- With Remember file lists for faster loading on, a folder does not show its saved list the first time
+  it is opened after this update, as the saved lists now hold every type.
 
 ### Fixed
 
