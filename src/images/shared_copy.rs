@@ -2147,9 +2147,13 @@ fn assembled(
                 }
                 out.extend(jpeg_segment(0xe1, &[b"Exif\0\0", &exif[..]].concat()));
             }
-            // shortcut: a packet too long for one segment is left out, which Extended XMP would
-            // hold; write that if users keep such long packets.
-            if let Some(xmp) = xmp.filter(|x| 2 + XMP_NAME.len() + x.len() <= 0xffff) {
+            if let Some(xmp) = xmp {
+                // shortcut: Extended XMP would hold a longer packet; write that if users keep such.
+                if 2 + XMP_NAME.len() + xmp.len() > 0xffff {
+                    return Err(ShownText::untranslated(
+                        "the XMP block kept is too large for a JPEG",
+                    ));
+                }
                 out.extend(jpeg_segment(0xe1, &[XMP_NAME, &xmp[..]].concat()));
             }
             // The index is written once the main image's size is known, in a segment of the same
@@ -2402,6 +2406,17 @@ mod tests {
     use std::fs;
     use std::io;
     use std::path::Path;
+
+    /// As a long sidecar's. Risk: the copy is made without the tags that the user ticked, untold.
+    #[test]
+    fn a_kept_xmp_too_long_for_a_jpeg_is_an_error() {
+        let jpeg = [0xff, 0xd8, 0xff, 0xd9];
+        let walked = super::walk_jpeg(&jpeg).unwrap();
+        let most = 0xffff - 2 - super::XMP_NAME.len();
+        let copy = |n: usize| super::assembled(&walked, &|_| true, None, Some(vec![b' '; n]), None);
+        assert!(copy(most).unwrap().len() > most);
+        assert!(copy(most + 1).is_err());
+    }
 
     #[test]
     fn survives_broken_sharing_file() {
