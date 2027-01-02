@@ -2967,18 +2967,52 @@ pub fn list_folder(dir: &Path, types: Types) -> std::io::Result<(Vec<PathBuf>, V
 /// As `list_folder`, with the images counted as they are found, and what could not be looked at
 /// added to `left_out`. An error once `stop` is set.
 pub(crate) fn list_folder_counted(
-    (dir, saved): (&Path, Option<&SavedFolders>),
+    dir: &Path,
     types: Types,
     (counted, stop): (&ListingCounter, &std::sync::atomic::AtomicBool),
     left_out: &mut Vec<Unread>,
 ) -> std::io::Result<(Vec<PathBuf>, Vec<ListedName>)> {
-    let so_far = &mut |_: &[ListedName], _| goes_on(stop);
-    let saved = saved.and_then(|saved| saved.with_times_of(dir));
-    let no_walk = &Default::default();
-    let (listed, unseen) = list_unless_saved(dir, types, so_far, no_walk, Some(counted), saved);
-    let listed = listed?;
+    let mut unseen = Vec::new();
+    let found = &mut |found: EntryFound| keep_some(&mut unseen, found);
+    let listed = list_folder_after(dir, types, &mut |_, _| goes_on(stop), found, Some(counted))?;
     keep_unseen(dir, unseen, left_out);
     Ok(listed)
+}
+
+/// As `list_folder_counted`, for a folder on a share. `part` is told what is found so far, as
+/// `walk_tree` tells it of a tree, and between two answers of the share the reading waits for the
+/// images that the window waits for. The images come in the order they were told.
+pub(crate) fn list_share_folder(
+    (dir, saved): (&Path, Option<&SavedFolders>),
+    types: Types,
+    (counted, stop): (
+        &ListingCounter,
+        &std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ),
+    awaited: &ImagesAwaited,
+    left_out: &mut Vec<Unread>,
+    part: impl FnMut(&TreeSoFar),
+) -> std::io::Result<(Vec<PathBuf>, Vec<ListedName>)> {
+    let top = Path::new("");
+    let (mut found, mut early) = (ImagesFound::new(part), EarlyNames::new());
+    let mut gate = ReadsFirst::new(stop.clone(), awaited.clone(), true).between_answers();
+    gate.before_a_look(dir);
+    let saved = saved.and_then(|saved| saved.with_times_of(dir));
+    let so_far = &mut |images: &[ListedName], is_all: bool| {
+        goes_on(stop)?;
+        gate.before_a_look(dir);
+        if let Some(names) = early.next(images, is_all) {
+            found.early(top, names);
+        }
+        Ok(())
+    };
+    let no_walk = &Default::default();
+    let (listed, unseen) = list_unless_saved(dir, types, so_far, no_walk, Some(counted), saved);
+    gate.answer_came();
+    let (dirs, files) = listed?;
+    let unseen = keep_unseen(dir, unseen, left_out);
+    found.whole(files, (top, &dirs, false), unseen.as_deref(), types);
+    Ok((dirs, found.images))
 }
 
 /// As `list_folder`, with `so_far` called before the look at each entry and after the last. A share
@@ -3980,6 +4014,39 @@ mod tests {
         }
     }
 
+    /// Risk: a large folder opened alone stays empty until all of it is read, minutes on a slow
+    /// share, or the image chosen meanwhile waits behind the reading.
+    #[test]
+    fn a_slow_folder_alone_shows_its_images_as_they_come() {
+        let dir = temp_dir();
+        for i in 0..400 {
+            fs::write(dir.join(format!("{i}.jpg")), "x").unwrap();
+        }
+        crate::support::test_support::make_folder_slow(&dir);
+        crate::files::base::mounts::test_mount(&dir, Some("cifs"));
+        let (counted, _) = super::ListingCounter::new(super::Types::IMAGES);
+        let (mut told, mut came) = (0, Vec::new());
+        let (dirs, files) = super::list_share_folder(
+            (&dir, None),
+            super::Types::EVERY,
+            (&counted, &Default::default()),
+            &Default::default(),
+            &mut Vec::new(),
+            |p| {
+                told += 1;
+                came.extend_from_slice(&p.images[p.first..]);
+            },
+        )
+        .unwrap();
+        crate::files::base::mounts::test_mount(&dir, None);
+        assert!(dirs.is_empty() && told >= 3, "{told}");
+        assert_eq!(
+            (files.len(), &files),
+            (400, &came),
+            "each told once, in order"
+        );
+    }
+
     /// The link is read at once, and the folder it leads to slowly by its own name. Risk: each
     /// image of it is in the list twice, and an operation on them gets each file twice.
     #[test]
@@ -4040,7 +4107,7 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(50));
                 stop.store(true, std::sync::atomic::Ordering::Relaxed);
             });
-            super::list_folder_counted((&dir, None), types, (&counted, stop), &mut Vec::new())
+            super::list_folder_counted(&dir, types, (&counted, stop), &mut Vec::new())
         });
         assert!(listed.is_err());
     }
@@ -4105,7 +4172,7 @@ mod tests {
         let (counted, _) = super::ListingCounter::new(super::Types::EVERY);
         let mut left_out = Vec::new();
         super::list_folder_counted(
-            (&dir, None),
+            &dir,
             super::Types::EVERY,
             (&counted, &Default::default()),
             &mut left_out,
@@ -4253,7 +4320,7 @@ mod tests {
         let not_a_folder = dir.join("a/0.jpg");
         assert!(
             super::list_folder_counted(
-                (&not_a_folder, None),
+                &not_a_folder,
                 types,
                 (&counted, &Default::default()),
                 &mut Vec::new()
@@ -4266,7 +4333,7 @@ mod tests {
         let list = |folder: &std::path::Path, types| match folder == failing {
             true => Err(io::Error::from(io::ErrorKind::PermissionDenied)),
             false => super::list_folder_counted(
-                (folder, None),
+                folder,
                 types,
                 (&counted, &Default::default()),
                 &mut Vec::new(),
@@ -4292,7 +4359,7 @@ mod tests {
         // The listing before, told to stop, still counts into its own counts alone.
         let (_newer_counter, newer) = super::ListingCounter::new(super::Types::IMAGES);
         super::list_folder_counted(
-            (&dir.join("a"), None),
+            &dir.join("a"),
             types,
             (&counted, &Default::default()),
             &mut Vec::new(),

@@ -306,6 +306,8 @@ pub(super) struct Listing {
     /// The images that the walk of a tree on a share waits for.
     pub(super) awaited: crate::model::listing::ImagesAwaited,
     pub(super) parts: PartsFrom,
+    /// As `Folder::listing_sends_parts`.
+    pub(super) sends_parts: bool,
     pub(super) counted: ListingCounter,
     /// In microseconds.
     pub(super) part_taken_in: Arc<AtomicU64>,
@@ -357,14 +359,9 @@ impl Listing {
                 false => {
                     let tree = vec![(d.clone(), only_time(d))];
                     let mut unseen = Vec::new();
-                    (list_folder_counted(
-                        (d, None),
-                        self.types,
-                        (&self.counted, &self.stop),
-                        &mut unseen,
-                    ))
-                    .map(|(_, files)| (files, tree, unseen))
-                    .map_err(|e| (d.clone(), e))
+                    (list_folder_counted(d, self.types, (&self.counted, &self.stop), &mut unseen))
+                        .map(|(_, files)| (files, tree, unseen))
+                        .map_err(|e| (d.clone(), e))
                 }
             };
             match listed {
@@ -459,7 +456,7 @@ impl Listing {
             return;
         };
         rows.leave_out_types_not_in(self.shown);
-        if self.recursive {
+        if self.sends_parts {
             self.parts.listed_before = NameHashes::of(rows.names_of_every_type());
         }
         if self.saved_tx.send(rows).is_ok() {
@@ -731,19 +728,33 @@ impl Listing {
         }
     }
 
-    /// Lists the open folder without those below it, as `walk_tree` answers.
-    fn list_alone(&self) -> Result<(ListedTree, Vec<PassedOver>), Unread> {
+    /// Lists the open folder without those below it, as `walk_tree` answers. `part` is told what is
+    /// found so far on a share.
+    fn list_alone(
+        &self,
+        part: impl FnMut(&TreeSoFar),
+    ) -> Result<(ListedTree, Vec<PassedOver>), Unread> {
         // The time is taken first, so a change made while the folder is read is seen too.
         let read = vec![(self.dir.clone(), only_time(&self.dir))];
         let mut left_out = Vec::new();
-        (list_folder_counted(
-            (&self.dir, self.saved_folders().as_ref()),
-            self.types,
-            (&self.counted, &self.stop),
-            &mut left_out,
-        ))
-        .map(|(dirs, files)| ((dirs, files, read, left_out), Vec::new()))
-        .map_err(|e| (self.dir.clone(), e))
+        let counted = (&self.counted, &self.stop);
+        let listed = match listing::is_on_a_share(&self.dir, false) {
+            true => listing::list_share_folder(
+                (&self.dir, self.saved_folders().as_ref()),
+                self.types,
+                counted,
+                &self.awaited,
+                &mut left_out,
+                part,
+            ),
+            false => {
+                let counted = (counted.0, &**counted.1);
+                list_folder_counted(&self.dir, self.types, counted, &mut left_out)
+            }
+        };
+        listed
+            .map(|(dirs, files)| ((dirs, files, read, left_out), Vec::new()))
+            .map_err(|e| (self.dir.clone(), e))
     }
 
     /// Lists a folder, or its tree, whose images it sends as they are read. `before` is the list in
@@ -794,7 +805,11 @@ impl Listing {
                 },
                 |found| self.send_part(found, &mut sent, &part_tx),
             ),
-            false => self.list_alone(),
+            false => self.list_alone(|found| {
+                if self.sends_parts {
+                    self.send_part(found, &mut sent, &part_tx);
+                }
+            }),
         };
         if self.stop.load(Ordering::Relaxed) {
             return;

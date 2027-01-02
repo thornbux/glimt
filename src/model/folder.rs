@@ -115,7 +115,8 @@ pub(crate) struct Folder {
     /// The next listing is of a folder just opened or of its tree just asked for, which keeps no
     /// order of the list before it (`listing::kept_order`).
     lists_tree_in_parts: bool,
-    /// Every listing of a tree does (`source_rules::every_listing_of_a_tree_sends_parts`).
+    /// The listing of a folder just opened does too. Every listing of a tree does
+    /// (`source_rules::every_listing_of_a_tree_sends_parts`).
     listing_sends_parts: bool,
     /// What the list shown was read and sorted as, and whether it was read whole.
     listed_as: Option<(ListedAs, ListRead)>,
@@ -1325,8 +1326,9 @@ impl crate::App {
         // to the list, and the names gone from the folders it read, so a list read again does not
         // shrink and grow. After another order is chosen, the first part brings the list's own rows
         // in it (`PartsFrom`), so the list grows in the new order from the start.
-        self.folder.lists_tree_in_parts = false;
-        self.folder.listing_sends_parts = recursive && collection.is_none();
+        // So does one of a large folder on a share that was just opened.
+        let just_opened = std::mem::take(&mut self.folder.lists_tree_in_parts);
+        self.folder.listing_sends_parts = (recursive || just_opened) && collection.is_none();
         let parts = self.parts_from((by, ascending, case), stop.clone());
         self.folder.first_part_shown = None;
         self.folder.list_is_a_part = false;
@@ -1350,6 +1352,7 @@ impl crate::App {
             stop,
             awaited: self.decoding.images_awaited().clone(),
             parts,
+            sends_parts: self.folder.listing_sends_parts,
             counted,
             part_taken_in: self.folder.part_taken_in.clone(),
             tx,
@@ -3607,6 +3610,27 @@ mod tests {
             let at = app.list.files().iter().position(|f| f == "c.png").unwrap();
             assert_eq!(app.list.identity_in_the_list(at), known);
         }
+    }
+
+    /// Risk: the window stays empty until a large folder opened alone on a slow share is read, and
+    /// then holds an image twice.
+    #[test]
+    fn a_large_folder_on_a_slow_share_shows_while_it_is_read() {
+        let (start, dir) = (temp_dir(), temp_dir());
+        save_images(&start, 2, &["first.png"]);
+        let names: Vec<OsString> = (0..300).map(|i| format!("{i:03}.png").into()).collect();
+        for name in &names {
+            fs::write(dir.join(name), "x").unwrap();
+        }
+        crate::support::test_support::make_folder_slow(&dir);
+        crate::files::base::mounts::test_mount(&dir, Some("cifs"));
+        let (mut app, ctx) = app_on(&start);
+        open_now(&mut app, &ctx, dir.to_path_buf());
+        wait_until(&mut app, &ctx, |a| !a.list.files().is_empty());
+        assert!(app.folder.is_listing() && app.list.files().len() < 300);
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
+        assert_eq!(app.list.files(), names);
+        crate::files::base::mounts::test_mount(&dir, None);
     }
 
     /// A folder of a share that is as it was is taken from what was saved of it, here a name that
