@@ -1824,6 +1824,13 @@ impl crate::App {
         };
         match rows {
             Some(rows) => {
+                // Also of the file given at open that was shown before it. A new order of the same
+                // rows tells nothing of it.
+                let dir = self.folder.dir.clone();
+                self.list.note_listed_whole(|name| {
+                    let path = dir.join(name);
+                    (left_out.iter()).any(|(part, _)| path.starts_with(part))
+                });
                 let rows = self.by_types_shown_now(rows);
                 self.take_listing(ctx, rows, true, (&ReadWhole::default(), None));
             }
@@ -2033,6 +2040,9 @@ impl crate::App {
         let order = (c.sort, c.sort_ascending, c.sort_case_sensitive);
         assert!(!order.0.looks_at_files(), "a test's list in {order:?}");
         let rows = Rows::sorted(files, order, |_, _| SortKey::Name);
+        if whole {
+            self.list.note_listed_whole(|_| false);
+        }
         self.take_listing(ctx, rows, whole, (&ReadWhole::default(), None));
     }
 
@@ -2071,10 +2081,6 @@ impl crate::App {
         whole: bool,
         (read, list_sorted_anew): (&ReadWhole, Option<Rows>),
     ) {
-        // Also to the file given at open that was shown before it.
-        if whole {
-            self.list.note_listed_whole();
-        }
         let shown_before = self.list.shown();
         // For a part merged into the list, which carries what is held by place with no look at a
         // name.
@@ -5527,6 +5533,26 @@ mod tests {
         // The sort's thread saves after its answer and cannot be waited for, so what the save is
         // decided from is checked.
         assert_eq!(read(&app), Some(ListRead::PartsLeftOut));
+    }
+
+    /// Risk: a file whose folder could not be listed is taken for one on a disk without identities,
+    /// and an edit of it is saved without the check for another file at its name.
+    #[test]
+    fn a_new_order_after_a_failed_listing_lists_nothing() {
+        use crate::model::list::IdentityInTheList::NotListedYet;
+        let dir = temp_dir();
+        save_images(&dir, 2, &["a.png", "b.png"]);
+        let (mut app, ctx) = app_on(&dir);
+        app.config.auto_refresh = false;
+        app.list.set_files(vec!["a.png".into(), "b.png".into()]);
+        app.list.note_shown_before_its_listing("a.png".into());
+        app.config.sort_ascending = false;
+        app.sort_changed(&ctx);
+        wait_until(&mut app, &ctx, |a| {
+            a.folder.resorted_rx.is_none() && !a.folder.is_listing()
+        });
+        assert_eq!(app.list.files(), ["b.png", "a.png"]);
+        assert_eq!(app.list.identity_in_the_list(1), NotListedYet);
     }
 
     /// Risk: the tree is noted as read whole, and the next change of order saves it without the

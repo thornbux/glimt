@@ -342,9 +342,10 @@ impl List {
         self.shown_before_its_listing = Some(name);
     }
 
-    /// A row without an identity now has none on its disk.
-    pub(in crate::model) fn note_listed_whole(&mut self) {
-        self.shown_before_its_listing = None;
+    /// A row without an identity now has none on its disk, but for a file that the listing left out
+    /// as it could not read the part that holds it.
+    pub(in crate::model) fn note_listed_whole(&mut self, is_left_out: impl Fn(&OsString) -> bool) {
+        self.shown_before_its_listing = (self.shown_before_its_listing.take()).filter(is_left_out);
     }
 
     pub(crate) fn shown(&self) -> usize {
@@ -1167,7 +1168,9 @@ mod tests {
         let merged = List::replacing(&list, rows(&["b", "fat"]), 0, Carry::ByName);
         assert_eq!(kinds(&merged), [NotListedYet, NoneOnThisDisk]);
         let mut listed = List::replacing(&merged, rows(&["b", "fat"]), 0, Carry::ByName);
-        listed.note_listed_whole();
+        listed.note_listed_whole(|name| name == "b");
+        assert_eq!(kinds(&listed), [NotListedYet, NoneOnThisDisk]);
+        listed.note_listed_whole(|name| name == "fat");
         assert_eq!(kinds(&listed), [NoneOnThisDisk, NoneOnThisDisk]);
         let opened = List::replacing(&merged, rows(&["b"]), 0, Carry::Opened);
         assert_eq!(kinds(&opened), [NoneOnThisDisk]);
