@@ -12,6 +12,13 @@ and versions follow [Semantic Versioning](https://semver.org/).
   read again the next time, also when Glimt was closed midway. F5 reads every folder. A folder put in place
   of another one with exactly the same modification time is seen only by F5, and a folder with a link in it
   is always read.
+- A large folder on a network share, opened without its subfolders, shows its images while it is read.
+  Before, only a folder opened with its subfolders did.
+
+### Changed
+
+- While a slideshow is paused, the reading of a tree on a slow share gives way to the images you go to, as
+  it does without a slideshow.
 
 ## [1.8.1] - 2027-01-02
 
