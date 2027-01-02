@@ -5,8 +5,10 @@ use crate::files::base::paths::real_dir;
 use crate::files::file_io::Identity;
 use crate::metadata::exif;
 use crate::model::read_ahead;
+use crate::model::saved_folders::SavedFolders;
 use crate::support::file_kinds::{
-    EXTS, JXL_EXTS, RAW_EXTS, SVG_EXTS, has_ext, is_heif, is_hidden, is_video,
+    AVIF_EXTS, EXTS, HEIC_EXTS, JXL_EXTS, RAW_EXTS, SVG_EXTS, VIDEO_EXTS, has_ext, is_hidden,
+    is_video,
 };
 use crate::support::notice::Failure;
 use crate::support::threads::lock_even_if_poisoned;
@@ -98,6 +100,15 @@ static PROGRAM_STARTED_AT: std::sync::Mutex<Option<std::time::Instant>> =
 /// A share mounted or unmounted since is mistaken for at most this long, which only lets a look go
 /// without the wait at the gate, or wait there.
 const SHARES_ASKED_FOR: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// The images that Glimt reads itself.
+const IMAGE_EXTS: [&[&str]; 5] = [EXTS, HEIC_EXTS, AVIF_EXTS, JXL_EXTS, SVG_EXTS];
+
+/// How long a folder must have stayed as it is before what it holds is saved (`SavedFolders`), so
+/// that no change since its read can have the times it had then. sshfs tells whole seconds, FAT
+/// every other one, and a server's clock may be off by some seconds. In tests it is nothing.
+const SETTLED_AFTER: std::time::Duration =
+    std::time::Duration::from_secs(if cfg!(test) { 0 } else { 60 });
 
 /// The longest time that a file system gives one and the same change time: some keep whole seconds,
 /// as ext3 does. In tests it is nothing, as their folders are made right before they are read.
@@ -1182,10 +1193,51 @@ impl FolderState {
         self.modified != was.modified || put_back
     }
 
+    /// What tells the folder as it was from what it is in a later session, when it had settled at
+    /// `looked_at`, before its read. Its device and inode are left out: a share gets another device
+    /// each time it is mounted, and may keep no inodes.
+    fn settled_times(&self, looked_at: std::time::SystemTime) -> Option<FolderTimes> {
+        let modified = (self.modified?.duration_since(std::time::UNIX_EPOCH)).ok()?;
+        let modified = (
+            i64::try_from(modified.as_secs()).ok()?,
+            modified.subsec_nanos(),
+        );
+        let modified = (modified.0, i64::from(modified.1));
+        let times = [Some(modified), self.changed];
+        (times
+            .into_iter()
+            .flatten()
+            .all(|t| is_past(t, looked_at, SETTLED_AFTER)))
+        .then_some(FolderTimes(times))
+    }
+
     /// Whether nothing in the folder was surely made, renamed or removed since. A folder that could
     /// not be told by its inode is never.
     fn is_still(&self, was: &FolderState) -> bool {
         self.who.is_some() && self == was
+    }
+}
+
+/// When a folder was modified and, where that is known, changed.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FolderTimes([Option<(i64, i64)>; 2]);
+
+impl FolderTimes {
+    /// `None` when the folder cannot be looked at or has not settled.
+    pub(crate) fn settled_now(folder: &Path) -> Option<FolderTimes> {
+        let looked_at = std::time::SystemTime::now();
+        FolderState::of(folder, crate::files::file_io::look_through).settled_times(looked_at)
+    }
+
+    pub(crate) fn as_bytes(&self) -> Vec<u8> {
+        let (known, unknown) = (|(s, n)| [1, s, n], [0; 3]);
+        let numbers = self.0.iter().flat_map(|t| t.map_or(unknown, known));
+        numbers.flat_map(i64::to_le_bytes).collect()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn of_test(seconds: i64) -> FolderTimes {
+        FolderTimes([Some((seconds, 0)), None])
     }
 }
 
@@ -2198,7 +2250,15 @@ fn is_listed_type(path: &Path, types: Types) -> bool {
 }
 
 fn built_in_image(path: &Path) -> bool {
-    has_ext(path, EXTS) || is_heif(path) || has_ext(path, JXL_EXTS) || has_ext(path, SVG_EXTS)
+    IMAGE_EXTS.iter().any(|exts| has_ext(path, exts))
+}
+
+/// Of every file that a listing holds, those of the added formats with their dot.
+pub(crate) fn listed_endings() -> Vec<&'static str> {
+    let built_in = IMAGE_EXTS.into_iter().chain([RAW_EXTS, VIDEO_EXTS]);
+    (built_in.flatten().copied())
+        .chain(crate::images::added_formats::endings())
+        .collect()
 }
 
 /// An added format is not asked.
@@ -2517,7 +2577,7 @@ pub fn list_tree(
     part: impl FnMut(&TreeSoFar),
 ) -> Result<ListedTree, Unread> {
     let (counted, _) = ListingCounter::new(types);
-    walk_tree((dir, None), types, stop, awaited, &counted, top, part).map(
+    walk_tree((dir, None, None), types, stop, awaited, &counted, top, part).map(
         |((own, mut out, read, left_out), _)| {
             // In name order, as list_folder gives a single folder; sort_by_names builds on that.
             out.sort_unstable();
@@ -2532,11 +2592,12 @@ pub fn list_tree(
 /// set, and on a share waits between folders while the window waits for an image. With `starts` it
 /// reads only those folders, and the folders in them that are not what `known` says they were
 /// (`walk_by_from`). An error when `dir` itself could not be read. Returns with the tree what the
-/// walk passed over. On a share that may serve several readers, the folders that come next are read
-/// ahead (`read_ahead::readers_on`), and one that is read goes before one that is still being read.
-/// Which name a folder with two gets may then differ from one walk to the next.
+/// walk passed over. A folder that is still what was `saved` of it is not read (`SavedFolders`). On
+/// a share that may serve several readers, the folders that come next are read ahead
+/// (`read_ahead::readers_on`), and one that is read goes before one that is still being read. Which
+/// name a folder with two gets may then differ from one walk to the next.
 pub fn walk_tree(
-    (dir, some): (&Path, Option<SomeOfATree>),
+    (dir, some, saved): (&Path, Option<SomeOfATree>, Option<&SavedFolders>),
     types: Types,
     stop: &std::sync::Arc<std::sync::atomic::AtomicBool>,
     awaited: &ImagesAwaited,
@@ -2570,7 +2631,9 @@ pub fn walk_tree(
         let is_folder = || matches!(crate::files::file_io::is_link(folder), Ok(false));
         let what = (!stop.load(Relaxed) && is_folder()).then(|| {
             let identity = crate::files::base::identity::disk_identity(folder);
+            let looked_at = std::time::SystemTime::now();
             let state = FolderState::of(folder, crate::files::file_io::look_through);
+            let saved = saved.zip(state.settled_times(looked_at));
             let mut early = gives_early.then(EarlyNames::new);
             let so_far = &mut |images: &[ListedName], is_all: bool| {
                 goes_on(stop)?;
@@ -2580,7 +2643,7 @@ pub fn walk_tree(
                 }
                 Ok(())
             };
-            let (listed, unseen) = list_for_walk(folder, types, so_far, &has_link, None);
+            let (listed, unseen) = list_unless_saved(folder, types, so_far, &has_link, None, saved);
             FolderReadAhead {
                 identity,
                 state,
@@ -2597,13 +2660,13 @@ pub fn walk_tree(
     };
     read_ahead::with_readers(readers, read, |ahead| {
         let told = (awaited, counted, &has_link, gives_early);
-        walk_tree_with((dir, some), types, stop, told, top, part, ahead)
+        walk_tree_with((dir, some, saved), types, stop, told, top, part, ahead)
     })
 }
 
 /// As `walk_tree`, in one thread, with the folders that `ahead` has read.
 fn walk_tree_with(
-    (dir, some): (&Path, Option<SomeOfATree>),
+    (dir, some, saved): (&Path, Option<SomeOfATree>, Option<&SavedFolders>),
     types: Types,
     stop: &std::sync::Arc<std::sync::atomic::AtomicBool>,
     (awaited, counted, has_link, gives_early): (
@@ -2645,7 +2708,9 @@ fn walk_tree_with(
             }
             Ok(())
         };
-        let (listed, not_seen) = list_for_walk(folder, types, so_far, has_link, Some(counted));
+        let saved = saved.and_then(|saved| saved.with_times_of(folder));
+        let (listed, not_seen) =
+            list_unless_saved(folder, types, so_far, has_link, Some(counted), saved);
         gate.borrow_mut().answer_came();
         unseen.replace(not_seen);
         listed
@@ -2804,6 +2869,35 @@ fn list_for_walk(
     (listed, unseen)
 }
 
+/// As `list_for_walk`, or what was `saved` of the folder when it still has the times it had then. A
+/// folder read whole is saved. One with a link in it never is, as what the link leads to may change
+/// with no change in the folder.
+fn list_unless_saved(
+    folder: &Path,
+    types: Types,
+    so_far: &mut SoFar,
+    has_link: &std::sync::atomic::AtomicBool,
+    counted: Option<&ListingCounter>,
+    saved: Option<(&SavedFolders, FolderTimes)>,
+) -> (FolderListed, Vec<UnseenEntry>) {
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+    if let Some((dirs, images)) = saved.and_then(|(saved, times)| saved.recall(folder, times)) {
+        if let Some(mut folder) = counted.map(ListingCounter::folder_opened) {
+            images.iter().for_each(|(name, _)| folder.image_found(name));
+            folder.done();
+        }
+        return (Ok((dirs, images)), Vec::new());
+    }
+    let holds_link = AtomicBool::new(false);
+    let (listed, unseen) = list_for_walk(folder, types, so_far, &holds_link, counted);
+    if holds_link.load(Relaxed) {
+        has_link.store(true, Relaxed);
+    } else if let (Ok((dirs, images)), Some((saved, times))) = (&listed, saved) {
+        saved.keep(folder, times, (dirs, images));
+    }
+    (listed, unseen)
+}
+
 /// The form Glimt keeps and compares files by: its folder's real path with its own name. The file's
 /// own link is not followed, because the list shows a link under its own name.
 pub fn real_path(path: &Path) -> PathBuf {
@@ -2873,14 +2967,16 @@ pub fn list_folder(dir: &Path, types: Types) -> std::io::Result<(Vec<PathBuf>, V
 /// As `list_folder`, with the images counted as they are found, and what could not be looked at
 /// added to `left_out`. An error once `stop` is set.
 pub(crate) fn list_folder_counted(
-    dir: &Path,
+    (dir, saved): (&Path, Option<&SavedFolders>),
     types: Types,
     (counted, stop): (&ListingCounter, &std::sync::atomic::AtomicBool),
     left_out: &mut Vec<Unread>,
 ) -> std::io::Result<(Vec<PathBuf>, Vec<ListedName>)> {
-    let mut unseen = Vec::new();
-    let found = &mut |found: EntryFound| keep_some(&mut unseen, found);
-    let listed = list_folder_after(dir, types, &mut |_, _| goes_on(stop), found, Some(counted))?;
+    let so_far = &mut |_: &[ListedName], _| goes_on(stop);
+    let saved = saved.and_then(|saved| saved.with_times_of(dir));
+    let no_walk = &Default::default();
+    let (listed, unseen) = list_unless_saved(dir, types, so_far, no_walk, Some(counted), saved);
+    let listed = listed?;
     keep_unseen(dir, unseen, left_out);
     Ok(listed)
 }
@@ -3793,7 +3889,7 @@ mod tests {
             let part =
                 |p: &super::TreeSoFar| parts.extend(p.folder.as_ref().map(|f| f.folder.to_owned()));
             let (tree, passed) = super::walk_tree(
-                (&dir, None),
+                (&dir, None, None),
                 types,
                 &stop,
                 &awaited,
@@ -3853,7 +3949,7 @@ mod tests {
                 came.extend(p.images[p.first..].iter().map(|f| f.0.clone()));
             };
             let tree = super::walk_tree(
-                (&dir, None),
+                (&dir, None, None),
                 super::Types::EVERY,
                 &Default::default(),
                 &Default::default(),
@@ -3901,7 +3997,7 @@ mod tests {
                 told += p.images.len() - p.first;
             };
             let types = super::Types::EVERY;
-            let whole = (dir.as_path(), None);
+            let whole = (dir.as_path(), None, None);
             let (stop, awaited) = Default::default();
             let tree = super::walk_tree(whole, types, &stop, &awaited, &counted, |_| {}, part);
             crate::files::base::mounts::test_mount(&dir, None);
@@ -3927,7 +4023,7 @@ mod tests {
         let whole = (&dir, None);
         let types = super::Types::EVERY;
         let _ = super::walk_tree(
-            (whole.0, whole.1),
+            (whole.0, whole.1, None),
             types,
             &stop,
             &Default::default(),
@@ -3944,7 +4040,7 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(50));
                 stop.store(true, std::sync::atomic::Ordering::Relaxed);
             });
-            super::list_folder_counted(&dir, types, (&counted, stop), &mut Vec::new())
+            super::list_folder_counted((&dir, None), types, (&counted, stop), &mut Vec::new())
         });
         assert!(listed.is_err());
     }
@@ -4009,7 +4105,7 @@ mod tests {
         let (counted, _) = super::ListingCounter::new(super::Types::EVERY);
         let mut left_out = Vec::new();
         super::list_folder_counted(
-            &dir,
+            (&dir, None),
             super::Types::EVERY,
             (&counted, &Default::default()),
             &mut left_out,
@@ -4157,7 +4253,7 @@ mod tests {
         let not_a_folder = dir.join("a/0.jpg");
         assert!(
             super::list_folder_counted(
-                &not_a_folder,
+                (&not_a_folder, None),
                 types,
                 (&counted, &Default::default()),
                 &mut Vec::new()
@@ -4170,7 +4266,7 @@ mod tests {
         let list = |folder: &std::path::Path, types| match folder == failing {
             true => Err(io::Error::from(io::ErrorKind::PermissionDenied)),
             false => super::list_folder_counted(
-                folder,
+                (folder, None),
                 types,
                 (&counted, &Default::default()),
                 &mut Vec::new(),
@@ -4196,7 +4292,7 @@ mod tests {
         // The listing before, told to stop, still counts into its own counts alone.
         let (_newer_counter, newer) = super::ListingCounter::new(super::Types::IMAGES);
         super::list_folder_counted(
-            &dir.join("a"),
+            (&dir.join("a"), None),
             types,
             (&counted, &Default::default()),
             &mut Vec::new(),

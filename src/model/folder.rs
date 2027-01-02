@@ -155,6 +155,9 @@ pub(crate) struct Folder {
     last_listed: ListingNumber,
     /// Something other than the watcher asked for the folder (`relist_later`), so it is read whole.
     relist_whole: bool,
+    /// Refresh was asked for, and no whole listing has come since, so what is saved of the folders
+    /// is not used.
+    reads_anew: bool,
     /// Whether the tree was read whole before the listing that runs. The parts clear `listed_as`,
     /// so it is taken when the listing starts.
     tree_read_before: ListRead,
@@ -250,6 +253,7 @@ impl Folder {
             listings_started: 0,
             last_listed: 0,
             relist_whole: false,
+            reads_anew: false,
             tree_read_before: ListRead::PartsLeftOut,
             left_out: Vec::new(),
             tree_names: TreeNames::default(),
@@ -1016,6 +1020,7 @@ impl crate::App {
             self.list.note_shown_before_its_listing(name);
         }
         self.folder.lists_tree_in_parts = true;
+        self.folder.reads_anew = false;
         self.start_listing(ctx);
         self.start_watching(ctx);
         self.update_window_title(ctx);
@@ -1340,6 +1345,7 @@ impl crate::App {
             case,
             recursive,
             reads,
+            reads_anew: self.folder.reads_anew,
             known,
             stop,
             awaited: self.decoding.images_awaited().clone(),
@@ -1838,6 +1844,9 @@ impl crate::App {
     ) {
         self.folder.last_listed = self.folder.listings_started;
         self.status_bar.folder_size().listing_is_done();
+        if tree_read == ListRead::Whole {
+            self.folder.reads_anew = false;
+        }
         let read = match (&rows, left_out.is_empty(), tree_read) {
             (Some(_), true, ListRead::Whole) => ListRead::Whole,
             _ => ListRead::PartsLeftOut,
@@ -2651,6 +2660,7 @@ impl crate::App {
     pub(crate) fn refresh(&mut self, ctx: &egui::Context) {
         // The list is sorted anew, also in an EXIF date order whose names stayed.
         self.folder.listed_as = None;
+        self.folder.reads_anew = true;
         // A part that still cannot be read is told again.
         self.folder.told_left_out.clear();
         self.tree.read_again();
@@ -3597,6 +3607,67 @@ mod tests {
             let at = app.list.files().iter().position(|f| f == "c.png").unwrap();
             assert_eq!(app.list.identity_in_the_list(at), known);
         }
+    }
+
+    /// A folder of a share that is as it was is taken from what was saved of it, here a name that
+    /// it does not hold. Risks: a change is not seen, F5 does not read the folder, or a listing
+    /// that was stopped midway saved nothing.
+    #[test]
+    fn a_folder_of_a_share_that_is_as_it_was_is_not_read_again() {
+        use crate::model::listing::{FolderTimes, Types};
+        let _lists = saved_lists_held();
+        let made = temp_dir();
+        let dir = crate::files::base::paths::real_dir(&made);
+        for folder in ["same", "changed"] {
+            fs::create_dir(dir.join(folder)).unwrap();
+            save_images(&dir.join(folder), 2, &["a.png"]);
+        }
+        let (mut app, ctx) = app_on(&dir);
+        crate::files::base::mounts::test_mount(&dir, Some("cifs"));
+        app.set_remember_file_lists(true);
+        app.folder.subfolders_this_session = true;
+        let listed = |app: &mut crate::App| {
+            wait_until(app, &ctx, |a| !a.folder.is_listing());
+            file_io::wait_for_queued_writes();
+        };
+        let saved = crate::model::saved_folders::SavedFolders::for_listing(
+            &dir,
+            Types::every(app.config.show_hidden),
+            app.save_ticket(),
+            false,
+        );
+        let times = |folder: &Path| FolderTimes::settled_now(folder).unwrap();
+        for folder in ["same", "changed"] {
+            let folder = dir.join(folder);
+            saved.keep(
+                &folder,
+                times(&folder),
+                (&[], &[("saved.png".into(), None)]),
+            );
+        }
+        file_io::wait_for_queued_writes();
+        save_images(&dir.join("changed"), 2, &["b.png"]);
+        open_now(&mut app, &ctx, dir.clone());
+        listed(&mut app);
+        let now = ["changed/a.png", "changed/b.png", "same/saved.png"];
+        assert_eq!(app.list.files(), now);
+        let (_, images) =
+            (saved.recall(&dir.join("changed"), times(&dir.join("changed")))).unwrap();
+        assert_eq!(images.len(), 2, "read and saved");
+        app.run(&ctx, actions::Action::Refresh);
+        listed(&mut app);
+        let now = ["changed/a.png", "changed/b.png", "same/a.png"];
+        assert_eq!(app.list.files(), now, "F5 reads all");
+        assert!(!app.folder.reads_anew);
+        // Turned off, nothing of the folders stays.
+        app.set_remember_file_lists(false);
+        file_io::wait_for_queued_writes();
+        assert!(
+            saved
+                .recall(&dir.join("same"), times(&dir.join("same")))
+                .is_none()
+        );
+        crate::files::base::mounts::test_mount(&dir, None);
     }
 
     /// The risks: an action on a file that is no longer there, a saved list shown in place of the

@@ -27,6 +27,7 @@ holds only its `mod` lines, and a new module goes into the folder of what it doe
 | `src/model/selection.rs` | Moving through the list, and the selection |
 | `src/model/listing.rs` | Reading a folder or tree, sorting (`Sort`) |
 | `src/model/saved_list.rs` | The saved file lists: a folder's list kept in `$XDG_CACHE_HOME/glimt/lists`, shown at once when it opens again |
+| `src/model/saved_folders.rs` | What each folder of a share held, kept beside the saved file lists, so that one that has not changed is not read again |
 | `src/model/collections.rs` | Collections: Geeqie `.gqv` files of images from any folders |
 | `src/model/search.rs` | The search and its terms, and the EXIF index |
 | `src/viewer.rs` | **The viewer/ folder:** the image area and what is done to the image shown |

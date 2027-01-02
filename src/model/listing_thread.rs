@@ -9,6 +9,7 @@ use crate::model::listing::{
     NameHashes, PassedOver, ReadAlone, ReadWhole, Rows, SortKey, TreeSoFar, Types, Unread,
     is_listed, list_folder_counted, walk_tree,
 };
+use crate::model::saved_folders::SavedFolders;
 use crate::model::saved_list;
 use crate::model::saved_list::{ListKey, SaveTicket, SavedListUse};
 use crate::support::threads;
@@ -296,6 +297,8 @@ pub(super) struct Listing {
     pub(super) case: bool,
     pub(super) recursive: bool,
     pub(super) reads: ListingReads,
+    /// Each folder, also one that is still what was saved of it (`SavedFolders`).
+    pub(super) reads_anew: bool,
     /// For when only some of the tree's folders are read again.
     pub(super) known: TreeKnown,
     /// Set when another listing starts.
@@ -341,7 +344,7 @@ impl Listing {
             let listed = match self.recursive {
                 true => {
                     walk_tree(
-                        (d, None),
+                        (d, None, None),
                         self.types,
                         &self.stop,
                         &self.awaited,
@@ -354,9 +357,14 @@ impl Listing {
                 false => {
                     let tree = vec![(d.clone(), only_time(d))];
                     let mut unseen = Vec::new();
-                    (list_folder_counted(d, self.types, (&self.counted, &self.stop), &mut unseen))
-                        .map(|(_, files)| (files, tree, unseen))
-                        .map_err(|e| (d.clone(), e))
+                    (list_folder_counted(
+                        (d, None),
+                        self.types,
+                        (&self.counted, &self.stop),
+                        &mut unseen,
+                    ))
+                    .map(|(_, files)| (files, tree, unseen))
+                    .map_err(|e| (d.clone(), e))
                 }
             };
             match listed {
@@ -434,6 +442,14 @@ impl Listing {
         let order = (self.by, self.ascending, self.case);
         let dir = crate::files::base::paths::real_dir(&self.dir);
         Some(ListKey::of(&dir, self.recursive, self.types.hidden, order))
+    }
+
+    /// `None` when the listing saves no list, and for a place not on a share, whose folders are
+    /// read as fast as their times are asked for.
+    fn saved_folders(&self) -> Option<SavedFolders> {
+        let ticket = self.saved.ticket()?;
+        listing::is_on_a_share(&self.dir, self.recursive)
+            .then(|| SavedFolders::for_listing(&self.dir, self.types, ticket, self.reads_anew))
     }
 
     /// Sends the window the saved list of `key`, when there is one. The parts of a tree then bring
@@ -721,7 +737,7 @@ impl Listing {
         let read = vec![(self.dir.clone(), only_time(&self.dir))];
         let mut left_out = Vec::new();
         (list_folder_counted(
-            &self.dir,
+            (&self.dir, self.saved_folders().as_ref()),
             self.types,
             (&self.counted, &self.stop),
             &mut left_out,
@@ -766,7 +782,7 @@ impl Listing {
         // kept by.
         let listed = match self.recursive {
             true => walk_tree(
-                (&self.dir, some),
+                (&self.dir, some, self.saved_folders().as_ref()),
                 self.types,
                 &self.stop,
                 &self.awaited,

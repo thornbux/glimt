@@ -41,11 +41,14 @@ pub const RAW_EXTS: &[&str] = &[
     "arq", "gpr", "raw",
 ];
 
-#[cfg(feature = "video")]
-pub const VIDEO_EXTS: &[&str] = &[
-    "mp4", "m4v", "mkv", "webm", "avi", "mov", "mpg", "mpeg", "wmv", "flv", "3gp", "ts", "mts",
-    "m2ts",
-];
+pub const VIDEO_EXTS: &[&str] = if cfg!(feature = "video") {
+    &[
+        "mp4", "m4v", "mkv", "webm", "avi", "mov", "mpg", "mpeg", "wmv", "flv", "3gp", "ts", "mts",
+        "m2ts",
+    ]
+} else {
+    &[]
+};
 
 /// By its name: the one test, wherever Glimt treats JPEG in a way of its own.
 pub fn is_jpeg(path: &Path) -> bool {
@@ -69,12 +72,6 @@ pub fn is_heif(path: &Path) -> bool {
     has_ext(path, HEIC_EXTS) || has_ext(path, AVIF_EXTS)
 }
 
-#[cfg(feature = "video")]
 pub fn is_video(path: &Path) -> bool {
     has_ext(path, VIDEO_EXTS)
-}
-
-#[cfg(not(feature = "video"))]
-pub fn is_video(_: &Path) -> bool {
-    false
 }

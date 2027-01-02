@@ -233,6 +233,11 @@ pub fn has_old_header(text: &str) -> bool {
     header.map(str::trim) == Some("[Glimt Decoder]")
 }
 
+/// With their dot, as the desktop files give them.
+pub(crate) fn endings() -> impl Iterator<Item = &'static str> {
+    (installed_formats().iter()).flat_map(|f| f.exts.iter().map(String::as_str))
+}
+
 /// By its extension, unless Glimt reads that format itself.
 pub fn for_path(path: &Path) -> Option<&'static AddedFormat> {
     // No added formats, as for most: no work for each file of a folder of 500,000.

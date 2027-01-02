@@ -152,7 +152,7 @@ impl SaveTicket {
 
     /// No clearing of the saved lists came after this ticket was made, and no save of its window
     /// failed.
-    fn is_current(&self) -> bool {
+    pub(super) fn is_current(&self) -> bool {
         TIMES_CLEARED.load(Ordering::SeqCst) == self.times_cleared && !self.stopped.is_stopped()
     }
 
@@ -186,7 +186,7 @@ impl SavedListUse {
 }
 
 /// The unpacked bytes that are not read yet.
-struct Fields<'a>(&'a [u8]);
+pub(super) struct Fields<'a>(pub(super) &'a [u8]);
 
 impl<'a> Fields<'a> {
     /// `None` when fewer are left.
@@ -196,16 +196,16 @@ impl<'a> Fields<'a> {
         Some(taken)
     }
 
-    fn u8(&mut self) -> Option<u8> {
+    pub(super) fn u8(&mut self) -> Option<u8> {
         Some(self.take(1)?[0])
     }
 
-    fn u64(&mut self) -> Option<u64> {
+    pub(super) fn u64(&mut self) -> Option<u64> {
         Some(u64::from_le_bytes(self.take(8)?.try_into().ok()?))
     }
 
     /// After their length as a 32-bit number.
-    fn bytes(&mut self) -> Option<&'a [u8]> {
+    pub(super) fn bytes(&mut self) -> Option<&'a [u8]> {
         let n = u32::from_le_bytes(self.take(4)?.try_into().ok()?);
         self.take(usize::try_from(n).ok()?)
     }
@@ -279,13 +279,7 @@ pub(crate) fn read(key: &ListKey) -> Option<Rows> {
 /// `None` when the file is of another version or key, damaged, or its rows are not in the key's
 /// order.
 fn parse(bytes: &[u8], key: &ListKey) -> Option<Rows> {
-    let rest = bytes.strip_prefix(MAGIC.as_slice())?;
-    let (version, packed) = rest.split_first_chunk::<4>()?;
-    if u32::from_le_bytes(*version) != VERSION {
-        return None;
-    }
-    let plain =
-        miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(packed, MOST_UNPACKED).ok()?;
+    let plain = unpack(bytes)?;
     let mut fields = Fields(&plain);
     if fields.bytes()? != key.text.as_slice() {
         return None;
@@ -361,8 +355,18 @@ fn unpacked_up_to(most: usize, key: &ListKey, rows: &Rows) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// What `packed` packed, or `None` when it is damaged or of another version.
+pub(super) fn unpack(bytes: &[u8]) -> Option<Vec<u8>> {
+    let rest = bytes.strip_prefix(MAGIC.as_slice())?;
+    let (version, packed) = rest.split_first_chunk::<4>()?;
+    if u32::from_le_bytes(*version) != VERSION {
+        return None;
+    }
+    miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(packed, MOST_UNPACKED).ok()
+}
+
 /// The magic, the version and the bytes packed with zlib.
-fn packed(plain: &[u8]) -> Vec<u8> {
+pub(super) fn packed(plain: &[u8]) -> Vec<u8> {
     let mut file = MAGIC.to_vec();
     file.extend(VERSION.to_le_bytes());
     file.extend(miniz_oxide::deflate::compress_to_vec_zlib(plain, 1));
@@ -418,6 +422,11 @@ fn save_at(path: &Path, file: &[u8], ticket: &SaveTicket) {
         return;
     }
     lock_even_if_poisoned(&WRITTEN_BY).insert(path.to_path_buf(), ticket.number);
+    write_or_tell(path, file, ticket);
+}
+
+/// A failed write stops the window's saves.
+pub(super) fn write_or_tell(path: &Path, file: &[u8], ticket: &SaveTicket) {
     if let Err(e) = write_saved(path, file) {
         ticket.stopped.stop();
         crate::files::file_io::save_failed(crate::tf!(
@@ -440,7 +449,7 @@ fn write_saved(path: &Path, file: &[u8]) -> std::io::Result<()> {
 }
 
 /// After their length as a 32-bit number.
-fn put_bytes(out: &mut Vec<u8>, bytes: &[u8]) {
+pub(super) fn put_bytes(out: &mut Vec<u8>, bytes: &[u8]) {
     out.extend((bytes.len() as u32).to_le_bytes());
     out.extend(bytes);
 }

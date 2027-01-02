@@ -3611,7 +3611,9 @@ pub fn replace_file(path: &Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()>
 }
 
 /// `replace_file` for a file of Glimt's own that only the user may read: a saved file list. Its new
-/// version is made 0600 before a byte is written, also when no file was there.
+/// version is made 0600 before a byte is written, also when no file was there. It is not synced, as
+/// a list cut short by a power cut is read from its folder again, and the folders of a tree come by
+/// the thousand.
 pub fn replace_private_file(path: &Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
     replace(path, bytes, (None, Readers::OnlyTheUser), || {
         Ok(nothing_to_undo)
@@ -3772,7 +3774,7 @@ fn replace<Undo: FnOnce(RenameFailed) -> std::io::Result<()>>(
     // over. That is a limit decided in docs/adr/0010.
     there()?;
     let has_other_names = existing.is_some() && check_writable(path)?;
-    write_beside(readers, &tmp_path(path), path, write, |tmp| {
+    let give_name = |tmp: Checked<'_>| {
         let tmp = tmp.path;
         there()?;
         let undo = before()?;
@@ -3786,7 +3788,14 @@ fn replace<Undo: FnOnce(RenameFailed) -> std::io::Result<()>>(
             .and_then(|()| renamed_in_a_test(path, std::fs::rename(tmp, path)))
             .map_err(|e| explain_rename_error(e, path));
         renamed.or_else(|e| taken_back(e, true, (tmp, path), undo))
-    })?;
+    };
+    let tmp = &tmp_path(path);
+    match readers {
+        Readers::AsUsual => write_beside(readers, tmp, path, write, give_name)?,
+        Readers::OnlyTheUser => {
+            write_beside_without_sync_for(readers, tmp, path, write, give_name)?;
+        }
+    }
     tell_other_names(path, has_other_names);
     Ok(())
 }
