@@ -697,6 +697,9 @@ impl crate::App {
             .map(|i| self.path(i))
             .collect();
         self.decoding.images_awaited.set(awaited);
+        let ahead = pending.keys().filter(|(i, _)| *i < self.list.files().len());
+        let ahead = ahead.map(|&(i, _)| self.path(i)).collect();
+        self.decoding.images_awaited.set_read_ahead(ahead);
     }
 
     /// Whether `d` was decoded from the file that the list shows at `idx`. Another file may have

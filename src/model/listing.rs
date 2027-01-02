@@ -1387,6 +1387,8 @@ struct AnswersAsked {
     /// The readers waiting to ask, numbered in the order they came, so that the folders are read
     /// in the order of the walk.
     waiting: std::collections::BTreeSet<u64>,
+    /// Being decoded ahead of the one shown.
+    images_ahead: Vec<AwaitedSince>,
 }
 
 impl AnswersAsked {
@@ -1424,6 +1426,9 @@ impl Drop for AnswerAsked {
     }
 }
 
+/// An image and when the wait for it began.
+type AwaitedSince = (PathBuf, std::time::Instant);
+
 /// The images that the window waits for and that are not decoded yet: the shown one, the other
 /// panes, and the next one that the slideshow or an arrow key shows. The window says which whenever
 /// they change (`App::publish_awaited_images`), so an image read ahead counts as soon as it becomes
@@ -1431,7 +1436,7 @@ impl Drop for AnswerAsked {
 /// `IMAGE_AWAITED_FOR` from the time held with it.
 #[derive(Clone, Default)]
 pub(crate) struct ImagesAwaited(
-    std::sync::Arc<std::sync::Mutex<Vec<(PathBuf, std::time::Instant)>>>,
+    std::sync::Arc<std::sync::Mutex<Vec<AwaitedSince>>>,
     /// What the window's listings have asked shares for, so that its readers pause together.
     std::sync::Arc<std::sync::Mutex<AnswersAsked>>,
 );
@@ -1439,17 +1444,14 @@ pub(crate) struct ImagesAwaited(
 impl ImagesAwaited {
     /// The images `paths` and no others. An image waited for before keeps the time it began.
     pub(crate) fn set(&self, paths: Vec<PathBuf>) {
-        let mut awaited = lock_even_if_poisoned(&self.0);
-        if paths.is_empty() && awaited.is_empty() {
-            return;
-        }
-        let now = std::time::Instant::now();
-        let since = |path: &PathBuf| (awaited.iter()).find(|(p, _)| p == path).map(|(_, t)| *t);
-        let new: Vec<(PathBuf, std::time::Instant)> = (paths.into_iter())
-            .map(|path| (since(&path).unwrap_or(now), path))
-            .map(|(began, path)| (path, began))
-            .collect();
-        *awaited = new;
+        set_awaited(&mut lock_even_if_poisoned(&self.0), paths);
+    }
+
+    /// The images being decoded ahead of the one shown, and no others. Only the readers of a walk
+    /// wait for them (`ReadsFirst::between_answers`): with each in time, the next image shows at
+    /// once although folders are read.
+    pub(crate) fn set_read_ahead(&self, paths: Vec<PathBuf>) {
+        set_awaited(&mut lock_even_if_poisoned(&self.1).images_ahead, paths);
     }
 
     #[cfg(test)]
@@ -1465,8 +1467,7 @@ impl ImagesAwaited {
     fn holds_the_walk_at(&self, now: std::time::Instant, except: Option<&Path>) -> bool {
         let awaited = lock_even_if_poisoned(&self.0);
         (except.is_none_or(|own| !awaited.iter().any(|(path, _)| path == own)))
-            && (awaited.iter())
-                .any(|(_, since)| now.saturating_duration_since(*since) < IMAGE_AWAITED_FOR)
+            && is_any_awaited_at(&awaited, now)
     }
 
     fn awaits(&self, path: &Path) -> bool {
@@ -1538,10 +1539,10 @@ impl ReadsFirst {
         ReadsFirst { stop, ..self }
     }
 
-    /// For a walk that reads folders, also several at once. While an image is awaited, its readers
-    /// ask the share for one answer at a time, and only once the share was quiet for a while.
-    /// Each on its own would pause while another one keeps the share busy, and the image would get
-    /// no pause at all.
+    /// For a walk that reads folders, also several at once. While an image is awaited, or one is
+    /// decoded ahead, its readers ask the share for one answer at a time, and only once the share
+    /// was quiet for a while. Each on its own would pause while another one keeps the share busy,
+    /// and the image would get no pause at all.
     fn between_answers(self) -> Self {
         ReadsFirst {
             asks_for_names: true,
@@ -1560,10 +1561,11 @@ impl ReadsFirst {
         let began = std::time::Instant::now();
         loop {
             let now = std::time::Instant::now();
-            let waits = now.duration_since(began) < 2 * IMAGE_AWAITED_FOR
-                && self.awaited.holds_the_walk_at(now, None)
-                && !self.stop.load(std::sync::atomic::Ordering::Relaxed);
+            let is_shown_awaited = self.awaited.holds_the_walk_at(now, None);
             let mut answers = lock_even_if_poisoned(&self.awaited.1);
+            let waits = now.duration_since(began) < 2 * IMAGE_AWAITED_FOR
+                && (is_shown_awaited || is_any_awaited_at(&answers.images_ahead, now))
+                && !self.stop.load(std::sync::atomic::Ordering::Relaxed);
             let is_first = answers.waiting.first() == Some(&number);
             if !waits || (is_first && answers.share_was_quiet_at(now)) {
                 answers.waiting.remove(&number);
@@ -2330,6 +2332,23 @@ fn is_starting(started: Option<std::time::Instant>, now: std::time::Instant) -> 
 pub(crate) fn a_program_is_starting() -> bool {
     let started = *crate::support::threads::lock_even_if_poisoned(&PROGRAM_STARTED_AT);
     is_starting(started, std::time::Instant::now())
+}
+
+fn set_awaited(awaited: &mut Vec<AwaitedSince>, paths: Vec<PathBuf>) {
+    if paths.is_empty() && awaited.is_empty() {
+        return;
+    }
+    let now = std::time::Instant::now();
+    let since = |path: &PathBuf| (awaited.iter()).find(|(p, _)| p == path).map(|(_, t)| *t);
+    *awaited = (paths.into_iter())
+        .map(|path| (since(&path).unwrap_or(now), path))
+        .map(|(began, path)| (path, began))
+        .collect();
+}
+
+/// For no longer than `IMAGE_AWAITED_FOR` each.
+fn is_any_awaited_at(awaited: &[AwaitedSince], now: std::time::Instant) -> bool {
+    (awaited.iter()).any(|(_, since)| now.saturating_duration_since(*since) < IMAGE_AWAITED_FOR)
 }
 
 /// Waits while a program started on a file may still be reading its start, or while the window
@@ -3263,6 +3282,13 @@ mod tests {
         });
         // The pause of a second was over at 1.1 s, and the answer of the other came at 1.5 s.
         assert!(went_on >= Duration::from_millis(2400), "{went_on:?}");
+        // So do they for an image decoded ahead, which holds no other work.
+        awaited.set_read_ahead(vec!["after.jpg".into()]);
+        assert!(!awaited.holds_the_walk_at(Instant::now(), None));
+        one.answer_came();
+        let began = Instant::now();
+        other.before_a_look(path);
+        assert!(began.elapsed() >= Duration::from_millis(900));
     }
 
     /// Risk: a slideshow of four panes with a delay of a second holds the walk for as long as it
