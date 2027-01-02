@@ -5217,7 +5217,10 @@ mod tests {
         crate::files::base::mounts::test_mount(&dir, None);
         let names_of =
             |part: &[super::ListedName]| part.iter().map(|f| f.0.clone()).collect::<Vec<_>>();
-        let parts_names: Vec<Vec<std::ffi::OsString>> = parts.iter().map(|p| names_of(p)).collect();
+        // The two folders are read at the same time, and either may come first.
+        let mut parts_names: Vec<Vec<std::ffi::OsString>> =
+            parts.iter().map(|p| names_of(p)).collect();
+        parts_names.sort();
         for part in parts {
             app.take_listed_files(&ctx, part, false);
         }
