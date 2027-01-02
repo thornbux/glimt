@@ -754,7 +754,8 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
          thumbnails. On a network share mounted with cifs (SMB), NFS or sshfs what each folder holds is kept there too, \
          as soon as it is read, and a folder whose modification time is the same is not read again, \
          so a large tree is read once, also when Glimt was closed before it had read all of it; \
-         Refresh (F5) reads every folder. The lists name the files of each folder, so turn the setting off before \
+         Refresh (F5) reads every folder; use it when a share does not show a new file, as some \
+         do not change a folder's time. The lists name the files of each folder, so turn the setting off before \
          looking at private folders. Clear saved lists removes them all, and so does turning \
          the setting off.\n\n\
          View also shows or hides the toolbar, the status bar and the folder path, and \

@@ -41,16 +41,11 @@ impl SavedFolders {
     ) -> SavedFolders {
         use crate::files::base::mounts::{mounted_type_or_test, mounts_below_or_test};
         let real_dir = crate::files::base::paths::real_dir(dir);
-        let of_place = mounted_type_or_test(&real_dir).is_some_and(|kind| tells_its_changes(&kind));
-        let mut mounts = vec![(real_dir.clone(), of_place)];
-        mounts.extend(
-            mounts_below_or_test(&real_dir)
-                .into_iter()
-                .map(|(at, what)| {
-                    let what = what.to_string_lossy();
-                    (at, what.split(' ').next().is_some_and(tells_its_changes))
-                }),
-        );
+        let is_saved = |at: &Path| mounted_type_or_test(at).is_some_and(|k| tells_its_changes(&k));
+        let mut mounts = vec![(real_dir.clone(), is_saved(&real_dir))];
+        // Asked of each place, as a share mounted on demand has two mounts at one.
+        let below = mounts_below_or_test(&real_dir).into_iter();
+        mounts.extend(below.map(|(at, _)| (at.clone(), is_saved(&at))));
         SavedFolders {
             dir: dir.to_path_buf(),
             real_dir,
