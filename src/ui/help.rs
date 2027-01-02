@@ -759,7 +759,10 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
          field and each file's size and date in the list. While a folder is read, a thin line \
          pulses at the bottom of the file list; Preferences turns it off, and it is left out when \
          the desktop asks for less motion (animations off). A click opens a menu; with one open, \
-         pointing at another opens that, and it closes a moment after the pointer leaves. Full \
+         pointing at another opens that, and it closes a moment after the pointer leaves. \
+         Preferences can put all menus behind one button, in one row with the toolbar, and can \
+         let Glimt draw the title bar itself in the row of the menus: drag the window by the \
+         title or resize it at its edges, and double-click the title to maximize it. Full \
          screen, also the projector's, keeps the screen saver off, unless Preferences say \
          otherwise.",
     ),

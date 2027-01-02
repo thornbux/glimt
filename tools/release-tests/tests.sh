@@ -4056,6 +4056,27 @@ home=$(remote current 2>/dev/null | tr -d '\0')
 quit
 expect "Up shows the parent's image, Home the home folder's" "$up $home" "$d/b.png $HOME/h.png"
 
+section "one row at the top: every menu behind one button, and Glimt's own title bar closes the window"
+d=/tmp/header-bar
+mkdir -p $d
+convert -size 300x200 xc:red $d/a.png
+# The desktop's frame as Glimt asks for it: the third number is 0 for none.
+frame() { xprop -id $WIN _MOTIF_WM_HINTS | sed 's/.*= //' | cut -d, -f3 | tr -d ' '; }
+config compact_menu=true own_title_bar=true
+start $d/a.png
+expect "no title bar asked of the desktop" "$(frame)" 0x0
+expect_empty "no File in the bar before the button is clicked" "$(where File)"
+menu Menu File
+until_drawn "Open File…" && pass "File under the button" || fail "File under the button"
+key Escape; key Escape
+key ctrl+h; until_ok '[ "$(frame)" = 0x1 ]' 5
+expect "the desktop's title bar while the file list is hidden" "$(frame)" 0x1
+key ctrl+h; until_ok '[ "$(frame)" = 0x0 ]' 5
+expect "and not when it is shown again" "$(frame)" 0x0
+click_text 1 "Close Window"
+until_ok "! kill -0 $GPID" 10 && pass "its own button closes the window" || fail "its own button closes the window"
+quit
+
 section "Mirror, Flip and Rotate 180 as shown: the quarters of the image change places"
 d=/tmp/turns-shown
 mkdir -p $d
