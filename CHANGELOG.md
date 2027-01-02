@@ -5,6 +5,13 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Preferences → Look: all menus behind one button, in one row with the toolbar. Off by default.
+- Preferences → Look: a title bar that Glimt draws itself, in the row of the menus, with the buttons that
+  close, maximize and minimize the window, in place of the desktop's. Off by default. Where the menus are
+  hidden, with the file list hidden for example, the desktop's title bar comes back.
+
 ## [1.5.0] - 2027-01-02
 
 ### Changed
