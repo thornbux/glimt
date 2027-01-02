@@ -7424,8 +7424,9 @@ fi
 
 section "a tree on a slow share opened again: only the folders that changed are read, also when Glimt closed midway"
 # $share's lossyfs reads each folder of /again-* in half a second and logs it (READDIR, as
-# /tmp/lossy-slow names them). With Remember file lists on, a tree of 60 folders, an hour old, is
-# opened, and Glimt closes when 25 of them are read. Opened again, it reads the others, and of the
+# /tmp/lossy-slow names them). With Remember file lists on, a tree of 60 folders is opened, and
+# Glimt closes when 25 of them are read. The folders are left for a minute first, as what changed
+# in the last minute is not kept. Opened again, it reads the others, and of the
 # first only those that were on their way at the close, at most one for each of its eight readers.
 # Then one folder gets an image, and the third time only that one is read. 1.8.1 reads all each
 # time. F5 reads all of them, as it always did.
@@ -7434,13 +7435,17 @@ if ! grep -q " $share fuse.sshfs" /proc/mounts; then
     fail "no FUSE share at $share: run.sh's containers need --privileged for /dev/fuse"
 else
     for v in new old; do
-        as_version $v
-        t=/again-$v back=/opt/lossy/again-$v d=$share/again-$v log=/tmp/sharefs.log
+        back=/opt/lossy/again-$v
         rm -rf $back; mkdir -p $back
         convert -size 64x64 xc:red png:$back/red
         for k in $(seq -w 1 60); do mkdir $back/s$k; cp $back/red $back/s$k/a.png; done
         rm $back/red; chown -R tester: $back 2>/dev/null
-        touch -d '1 hour ago' $back/s* $back
+    done
+    made=$(date +%s)
+    until_ok '[ $(($(date +%s) - made)) -gt 61 ]' 90
+    for v in new old; do
+        as_version $v
+        t=/again-$v back=/opt/lossy/again-$v d=$share/again-$v log=/tmp/sharefs.log
         echo $t/s >/tmp/lossy-slow
         config include_subfolders=true remember_file_lists=true thumbnails=false
         # The folders read since line $1 of the log, each once.
