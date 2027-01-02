@@ -5,6 +5,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.5.0] - 2027-01-02
+
 ### Changed
 
 - With Include Subfolders on a cifs (SMB), NFS or sshfs share, Glimt finds out how many folders to read at
@@ -6113,7 +6115,8 @@ The first release. Glimt is not 1.0 yet: it is in daily use, but expect rough ed
 - Remote control from the command line: `glimt --remote` and `--remote-all`.
 - Remembers the folder, window size and position.
 
-[Unreleased]: https://github.com/thornbux/glimt/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/thornbux/glimt/compare/v1.5.0...HEAD
+[1.5.0]: https://github.com/thornbux/glimt/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/thornbux/glimt/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/thornbux/glimt/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/thornbux/glimt/compare/v1.1.0...v1.2.0
