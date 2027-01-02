@@ -1008,6 +1008,15 @@ mod tests {
         assert!(awaited.contains(&app.path(newest)), "awaited: {awaited:?}");
         // The readers of a tree wait for each decode only while the user browses.
         assert!(!app.decoding.images_awaited().are_any_read_ahead());
+        app.slideshow.toggle_pause();
+        app.list.keep_loaded_images(|_, _| false);
+        app.refill_preload();
+        assert!(
+            app.decoding.images_awaited().are_any_read_ahead(),
+            "paused, the user steps by hand"
+        );
+        app.slideshow.toggle_pause();
+        app.refill_preload();
         // Its decode is not taken yet, so the tick waits for it.
         app.slideshow.shown_at = Some(Instant::now() - Duration::from_secs(9999));
         app.slideshow_tick(&ctx);

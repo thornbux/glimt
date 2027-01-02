@@ -699,7 +699,7 @@ impl crate::App {
         self.decoding.images_awaited.set(awaited);
         // A slideshow decodes one image after the other, so the tree whose images it shows would
         // never be read.
-        let is_browsing = !self.slideshow.is_running();
+        let is_browsing = !self.slideshow.is_running() || self.slideshow.is_paused();
         let ahead = (pending.keys()).filter(|(i, _)| is_browsing && *i < self.list.files().len());
         let ahead = ahead.map(|&(i, _)| self.path(i)).collect();
         self.decoding.images_awaited.set_read_ahead(ahead);
