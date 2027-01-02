@@ -1096,9 +1096,12 @@ impl crate::App {
         });
     }
 
+    pub(crate) fn tool_size(&self) -> f32 {
+        [14.0, 20.0, 28.0][self.config.toolbar_icons.min(2)]
+    }
+
     pub(crate) fn set_tool_size(&self, ui: &mut egui::Ui) {
-        let size = [14.0, 20.0, 28.0][self.config.toolbar_icons.min(2)];
-        ui.style_mut().override_font_id = Some(egui::FontId::proportional(size));
+        ui.style_mut().override_font_id = Some(egui::FontId::proportional(self.tool_size()));
     }
 
     pub(crate) fn tool_buttons(&mut self, ui: &mut egui::Ui, chosen: &mut Option<Action>) {

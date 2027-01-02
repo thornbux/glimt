@@ -15,12 +15,13 @@ const LEAST_TITLE: f32 = 40.0;
 /// Glimt's own title bar, from one frame to the next.
 #[derive(Default)]
 pub(crate) struct OwnTitle {
-    /// Whether it was drawn in the last frame, as the desktop was told. `None` before the first.
+    /// Whether Glimt draws the title, as the desktop was last told. Also true in full screen,
+    /// where neither draws one. `None` before the first frame.
     was_drawn: Option<bool>,
     /// The whole row, where the title bar lies.
     bar: Option<egui::Rect>,
-    /// The title was pressed here and the desktop took the pointer to move the window, so the
-    /// release never comes.
+    /// A point in the title, from when the desktop took the pointer to move the window until the
+    /// next frame lets the title go: the real release never comes.
     given_away: Option<egui::Pos2>,
 }
 
@@ -30,6 +31,10 @@ impl crate::App {
         let compact = self.config.compact_menu;
         let bar = egui::Panel::top("menu").show(ui, |ui| {
             egui::MenuBar::new().ui(ui, |ui| {
+                if compact && self.config.toolbar {
+                    // From the start, so that what comes before the icons is in the row's middle.
+                    ui.set_min_height(self.tool_size());
+                }
                 if !self.config.own_title_bar {
                     self.menus_in_bar(ui, chosen);
                     return;
@@ -243,21 +248,25 @@ mod tests {
         save_images(&dir, 4, &["a.png"]);
         let (mut app, ctx) = app_on(&dir);
         app.config.compact_menu = true;
-        let mut draw = |events| {
-            texts_drawn(&ctx, events, |ui| {
-                app.menu_bar(ui, &mut None);
-            })
-        };
-        draw(vec![]);
-        let bar = draw(vec![]);
-        assert!(!bar.iter().any(|(t, _)| t == "File"), "{bar:?}");
-        let button = middle_of(&bar, MENU);
-        let tool = middle_of(&bar, "1:1");
-        assert!((button.y - tool.y).abs() < 4.0, "{button} {tool}");
-        draw(click_at(button));
-        let open = draw(vec![]);
-        for menu in ["File", "Go", "Select", "Edit", "View", "Window", "Help"] {
-            middle_of(&open, menu);
+        for icons in [0, 2] {
+            app.config.toolbar_icons = icons;
+            let mut draw = |events| {
+                texts_drawn(&ctx, events, |ui| {
+                    app.menu_bar(ui, &mut None);
+                })
+            };
+            draw(vec![]);
+            let bar = draw(vec![]);
+            assert!(!bar.iter().any(|(t, _)| t == "File"), "{bar:?}");
+            let button = middle_of(&bar, MENU);
+            let tool = middle_of(&bar, "1:1");
+            assert!((button.y - tool.y).abs() < 4.0, "{button} {tool}");
+            draw(click_at(button));
+            let open = draw(vec![]);
+            for menu in ["File", "Go", "Select", "Edit", "View", "Window", "Help"] {
+                middle_of(&open, menu);
+            }
+            draw(click_at(button));
         }
     }
 
