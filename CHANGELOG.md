@@ -5,6 +5,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.8.0] - 2027-01-02
+
 ### Fixed
 
 - With Include Subfolders on a slow share, the images of a large folder show and are counted as their names
@@ -6147,7 +6149,8 @@ The first release. Glimt is not 1.0 yet: it is in daily use, but expect rough ed
 - Remote control from the command line: `glimt --remote` and `--remote-all`.
 - Remembers the folder, window size and position.
 
-[Unreleased]: https://github.com/thornbux/glimt/compare/v1.7.0...HEAD
+[Unreleased]: https://github.com/thornbux/glimt/compare/v1.8.0...HEAD
+[1.8.0]: https://github.com/thornbux/glimt/compare/v1.7.0...v1.8.0
 [1.7.0]: https://github.com/thornbux/glimt/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/thornbux/glimt/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/thornbux/glimt/compare/v1.4.0...v1.5.0
