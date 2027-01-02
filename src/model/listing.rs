@@ -2156,7 +2156,9 @@ pub fn walk_tree(
     };
     let has_link = std::sync::atomic::AtomicBool::new(false);
     let read = |folder: &Path| {
-        let gives_way = || awaited.holds_the_walk_at(std::time::Instant::now(), None);
+        let gives_way = || {
+            a_program_is_starting() || awaited.holds_the_walk_at(std::time::Instant::now(), None)
+        };
         let gave_way = gives_way();
         wait_for_reads_that_go_first(stop, awaited, None, WALK_WAITS_FOR_IMAGES_AT_MOST);
         let mut gate = ReadsFirst::new(Default::default(), awaited.clone(), true);

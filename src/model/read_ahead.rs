@@ -3,6 +3,7 @@
 
 use crate::support::threads::{at_once, lock_even_if_poisoned};
 use std::collections::{HashMap, HashSet};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -15,11 +16,13 @@ const AT_FIRST: usize = 2;
 const WORTH_IT: f64 = 1.25;
 /// The shortest time that a number of readers is measured.
 const MEASURED_FOR: Duration = Duration::from_millis(300);
+/// The fewest folders that are measured, for each that is read at once.
+const MEASURED_FOLDERS: usize = 4;
 /// How long after more readers gave nothing they are tried again, twice as long each time.
 const TRIED_AGAIN_AFTER: Duration = Duration::from_secs(10);
-/// The names that a folder's own cost counts as, so that empty folders count too.
-const A_FOLDER_COUNTS_AS: usize = 20;
-
+/// The longest of these, for a share that was slow for a while. But they are always so long that
+/// the tries take at most a fifth of the time.
+const TRIED_AGAIN_AT_LAST: Duration = Duration::from_secs(120);
 /// What a reader read of a folder.
 pub(crate) struct Read<T> {
     /// `None` when the walk must read the folder itself.
@@ -50,24 +53,39 @@ struct Folders<T> {
     ended: bool,
 }
 
-/// How many folders are read at once: twice as many as long as that gives `WORTH_IT` times as many
-/// names a second, and else as before.
+/// How much a share gives in a second. Folders are of very unequal sizes, and a large one gives
+/// many names in little time. But a share that serves one call at a time cannot give more of both.
+#[derive(Clone, Copy, Debug, Default)]
+struct Gives {
+    folders: f64,
+    names: f64,
+}
+
+/// How many folders are read at once: twice as many as long as that gives `WORTH_IT` times as much,
+/// and else as before.
 #[derive(Debug)]
 struct Pace {
     at_most: usize,
     at_once: usize,
-    /// The names a second that half as many gave, while `at_once` is tried.
-    half_gave: Option<f64>,
-    /// The names a second when `at_once` was settled on. A share that gives less than half of it
-    /// has changed.
-    settled_at: f64,
+    /// What half as many gave, while `at_once` is tried.
+    half_gave: Option<Gives>,
+    /// What `at_once` gave when it was settled on. A share that gives less than half of it has
+    /// changed.
+    settled_at: Gives,
     try_more_at: Option<Instant>,
     try_more_after: Duration,
-    /// Folders begun before `at_once` changed, which are not measured.
+    /// How many folders were being read when `at_once` changed. As many of the next ones are not
+    /// measured.
     begun_before: usize,
     measured_since: Option<Instant>,
     folders: usize,
     names: usize,
+}
+
+impl Gives {
+    fn at_least(self, times: f64, other: Gives) -> bool {
+        self.folders >= times * other.folders && self.names >= times * other.names
+    }
 }
 
 impl Pace {
@@ -76,7 +94,7 @@ impl Pace {
             at_most,
             at_once: AT_FIRST.min(at_most),
             half_gave: None,
-            settled_at: 0.0,
+            settled_at: Gives::default(),
             try_more_at: None,
             try_more_after: TRIED_AGAIN_AFTER,
             begun_before: 0,
@@ -99,15 +117,18 @@ impl Pace {
             return;
         };
         self.folders += 1;
-        self.names += names + A_FOLDER_COUNTS_AS;
+        self.names += names;
         let time = now.saturating_duration_since(since);
-        if time < MEASURED_FOR || self.folders < 2 * self.at_once {
+        if time < MEASURED_FOR || self.folders < MEASURED_FOLDERS * self.at_once {
             return;
         }
-        let gives = self.names as f64 / time.as_secs_f64();
+        let gives = Gives {
+            folders: self.folders as f64 / time.as_secs_f64(),
+            names: self.names as f64 / time.as_secs_f64(),
+        };
         self.measure_from(now);
         let before = self.at_once;
-        self.judge(gives, now);
+        self.judge(gives, time, now);
         if self.at_once != before {
             (self.measured_since, self.begun_before) = (None, reading);
         }
@@ -117,24 +138,27 @@ impl Pace {
         (self.measured_since, self.folders, self.names) = (Some(now), 0, 0);
     }
 
-    /// `at_once` folders at a time gave `gives` names a second.
-    fn judge(&mut self, gives: f64, now: Instant) {
-        if let Some(half_gave) = self.half_gave.take() {
-            if gives < half_gave * WORTH_IT {
+    /// `at_once` folders at a time gave `gives` for `time`.
+    fn judge(&mut self, gives: Gives, time: Duration, now: Instant) {
+        match self.half_gave {
+            Some(half_gave) if !gives.at_least(WORTH_IT, half_gave) => {
                 self.at_once /= 2;
-                self.settled_at = half_gave;
-                self.try_more_at = Some(now + self.try_more_after);
-                self.try_more_after *= 2;
+                (self.half_gave, self.settled_at) = (None, half_gave);
+                self.try_more_at = Some(now + self.try_more_after.max(4 * time));
+                self.try_more_after = (2 * self.try_more_after).min(TRIED_AGAIN_AT_LAST);
                 return;
             }
-            self.try_more_after = TRIED_AGAIN_AFTER;
-        } else if gives < self.settled_at / 2.0 {
-            *self = Pace::new(self.at_most);
-            return;
-        } else if self.try_more_at.is_some_and(|at| now < at) {
-            return;
+            Some(_) => {
+                (self.half_gave, self.settled_at) = (None, gives);
+                self.try_more_after = TRIED_AGAIN_AFTER;
+            }
+            None if self.settled_at.at_least(2.0, gives) => {
+                *self = Pace::new(self.at_most);
+                return;
+            }
+            None if self.try_more_at.is_some_and(|at| now < at) => return,
+            None => {}
         }
-        self.settled_at = gives;
         if 2 * self.at_once <= self.at_most {
             self.half_gave = Some(gives);
             self.at_once *= 2;
@@ -294,13 +318,17 @@ pub(crate) fn with_readers<T: Send, R>(
         let _ends = EndsReaders(&ahead);
         walk(&ahead)
     });
-    let folders = lock_even_if_poisoned(&ahead.folders);
-    let (read, names) = folders.so_far;
+    let ((read, names), at_once) = {
+        let folders = lock_even_if_poisoned(&ahead.folders);
+        (folders.so_far, folders.pace.at_once)
+    };
     if read > 0 {
-        eprintln!(
-            "folders read ahead: {read}, {:.0} names a second, at last {} at once",
-            names as f64 / began.elapsed().as_secs_f64(),
-            folders.pace.at_once
+        let a_second = names as f64 / began.elapsed().as_secs_f64();
+        // `eprintln!` panics when the terminal that Glimt was started from is gone, and the tree
+        // read would be lost.
+        let _ = writeln!(
+            std::io::stderr(),
+            "folders read ahead: {read}, {a_second:.0} names a second, at last {at_once} at once"
         );
     }
     walked
@@ -344,18 +372,23 @@ mod tests {
         }
     }
 
-    /// The numbers of folders read at once over `seconds`, on a share that gives `names(at_once)`
-    /// names a second in folders of 80 names.
+    /// The numbers of folders read at once over `seconds`, on a share that gives a folder of
+    /// `names(n)` names, the n-th read, after `takes(at_once, names)` seconds.
     fn paces(
         pace: &mut Pace,
         now: &mut Instant,
         seconds: f64,
-        names: fn(usize) -> f64,
+        names: fn(usize) -> usize,
+        takes: fn(f64, f64) -> f64,
     ) -> Vec<usize> {
         let (end, mut seen) = (*now + Duration::from_secs_f64(seconds), vec![pace.at_once]);
-        while *now < end {
-            *now += Duration::from_secs_f64(100.0 / names(pace.at_once));
-            pace.folder_read(80, false, pace.at_once - 1, *now);
+        for n in 0.. {
+            let names = names(n);
+            *now += Duration::from_secs_f64(takes(pace.at_once as f64, names as f64));
+            if *now > end {
+                break;
+            }
+            pace.folder_read(names, false, pace.at_once - 1, *now);
             if seen.last() != Some(&pace.at_once) {
                 seen.push(pace.at_once);
             }
@@ -363,23 +396,45 @@ mod tests {
         seen
     }
 
+    fn far_away(at_once: f64, _: f64) -> f64 {
+        0.012 / at_once
+    }
+
+    fn one_disk(_: f64, names: f64) -> f64 {
+        0.06 + names / 10_000.0
+    }
+
     /// Risk: a share with one slow disk gets a queue that the image shown waits behind, or a fast
     /// one stays slow.
     #[test]
     fn as_many_folders_are_read_at_once_as_the_share_gives_more_for() {
-        let far_away: fn(usize) -> f64 = |at_once| 10_000.0 * at_once as f64;
-        let one_disk: fn(usize) -> f64 = |_| 500.0;
         let (mut pace, mut now) = (Pace::new(8), Instant::now());
-        assert_eq!(paces(&mut pace, &mut now, 3.0, far_away), [2, 4, 8]);
-        assert_eq!(paces(&mut pace, &mut now, 30.0, far_away), [8]);
-        // It becomes slow: two again, and four tried now and then, less and less often.
-        let seen = paces(&mut pace, &mut now, 60.0, one_disk);
-        assert_eq!(seen, [8, 2, 4, 2, 4, 2, 4, 2]);
-        // And fast again.
-        assert_eq!(paces(&mut pace, &mut now, 90.0, far_away).last(), Some(&8));
+        let even = |_| 80;
+        assert_eq!(paces(&mut pace, &mut now, 3.0, even, far_away), [2, 4, 8]);
+        assert_eq!(paces(&mut pace, &mut now, 30.0, even, far_away), [8]);
+        // It becomes slow: two again, and four tried now and then.
+        let seen = paces(&mut pace, &mut now, 300.0, even, one_disk);
+        assert_eq!(seen[..4], [8, 2, 4, 2]);
+        assert!(seen[1..].iter().all(|&n| n < 8), "{seen:?}");
+        // And fast again, within the longest time between two tries.
+        let seen = paces(&mut pace, &mut now, 125.0, even, far_away);
+        assert_eq!(seen.last(), Some(&8), "{seen:?}");
         // A kind of mount that serves fewer gets no more.
         let mut pace = Pace::new(4);
-        assert_eq!(paces(&mut pace, &mut now, 60.0, far_away), [2, 4]);
+        assert_eq!(paces(&mut pace, &mut now, 60.0, even, far_away), [2, 4]);
+    }
+
+    /// Risk: one large folder among small ones is taken for a share that gives more.
+    #[test]
+    fn a_large_folder_among_small_ones_brings_no_more_readers() {
+        for first in 0..9 {
+            let (mut pace, mut now) = (Pace::new(8), Instant::now());
+            paces(&mut pace, &mut now, 0.07 * first as f64, |_| 10, one_disk);
+            let mixed = |n| if n % 9 == 8 { 1000 } else { 10 };
+            let seen = paces(&mut pace, &mut now, 300.0, mixed, one_disk);
+            assert!(seen.iter().all(|&n| n < 8), "{first}: {seen:?}");
+            assert!(seen.len() > 2, "{first}: {seen:?}");
+        }
     }
 
     /// Risk: the time that an image took is counted as the share's, and the readers go up or down
@@ -390,8 +445,48 @@ mod tests {
         for n in 0..200 {
             now += Duration::from_millis(50);
             pace.folder_read(80, n % 3 == 0, 1, now);
+            assert_eq!(pace.at_once, AT_FIRST, "{n}");
         }
-        assert_eq!(pace.at_once, AT_FIRST);
+    }
+
+    /// Risk: all the readers start at once, whatever the share gives.
+    #[test]
+    fn no_more_folders_are_read_at_once_than_the_pace_says() {
+        let (started, starts) = std::sync::mpsc::channel();
+        let (go, gone) = std::sync::mpsc::channel::<()>();
+        let gone = Mutex::new(gone);
+        let read = |_: &Path| {
+            started.send(()).unwrap();
+            let _ = lock_even_if_poisoned(&gone).recv_timeout(Duration::from_secs(20));
+            read_whole(())
+        };
+        let names = ["b", "c", "d", "e"].map(PathBuf::from);
+        with_readers(8, read, |ahead| {
+            ahead.take(Path::new("a"), names.iter().cloned());
+            for _ in 0..AT_FIRST {
+                starts.recv_timeout(Duration::from_secs(10)).unwrap();
+            }
+            assert!(starts.recv_timeout(Duration::from_millis(100)).is_err());
+            drop(go);
+        });
+    }
+
+    /// Risk: the tree is told as failed, or the walk waits for ever.
+    #[test]
+    fn a_thread_that_the_system_refuses_costs_speed_alone() {
+        for threads in 0..3 {
+            let worked = std::sync::atomic::AtomicUsize::new(0);
+            let work = || {
+                worked.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            };
+            let few = || beside(3, work, || "own");
+            assert_eq!(
+                crate::support::threads::with_few_threads(threads, few),
+                "own"
+            );
+            // The first of the threads only waits for the others to start.
+            assert_eq!(worked.into_inner(), usize::saturating_sub(threads, 1));
+        }
     }
 
     #[test]

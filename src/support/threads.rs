@@ -34,6 +34,11 @@ const MOST_STUCK: usize = 32;
 #[cfg(test)]
 pub(crate) static BREAKING_FILES: Mutex<Vec<std::path::PathBuf>> = Mutex::new(Vec::new());
 
+#[cfg(test)]
+thread_local! {
+    static THREADS_IN_TEST: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
 thread_local! {
     /// Whether this thread waits for room in the decode budget (`WaitingForRoom`). The `Progress`
     /// of its job, which another thread reads, holds it too.
@@ -1049,6 +1054,23 @@ pub(crate) fn in_parts<T: Sync, R: Send>(
     results
 }
 
+/// Runs `work`, in which `at_once` called in this thread gets only `threads`, as from a system that
+/// has no more.
+#[cfg(test)]
+pub(crate) fn with_few_threads<R>(threads: usize, work: impl FnOnce() -> R) -> R {
+    THREADS_IN_TEST.set(Some(threads));
+    let done = work();
+    THREADS_IN_TEST.set(None);
+    done
+}
+
+#[cfg(test)]
+fn refused_in_test(started: usize) -> Option<std::io::Error> {
+    (THREADS_IN_TEST.get())
+        .filter(|&threads| started >= threads)
+        .map(|_| std::io::ErrorKind::WouldBlock.into())
+}
+
 /// As `at_once`, for works of which none may be left out: a thread that the system refuses panics
 /// the caller, once the works started before it have ended.
 pub(crate) fn all_at_once<'a, R: Send + 'a, W: FnOnce() -> R + Send + 'a>(
@@ -1056,7 +1078,7 @@ pub(crate) fn all_at_once<'a, R: Send + 'a, W: FnOnce() -> R + Send + 'a>(
     each: impl FnMut(R),
 ) {
     if let Err(e) = at_once(works, each) {
-        std::panic::resume_unwind(Box::new(format!("a thread was refused: {e}")));
+        panic!("a thread was refused: {e}");
     }
 }
 
@@ -1074,6 +1096,11 @@ pub(crate) fn at_once<'a, R: Send + 'a, W: FnOnce() -> R + Send + 'a>(
         let mut running = Vec::new();
         let mut refused = Ok(());
         for work in works {
+            #[cfg(test)]
+            if let Some(e) = refused_in_test(running.len()) {
+                refused = Err(e);
+                break;
+            }
             #[allow(clippy::disallowed_methods)] // the one place a scope's thread starts
             let started = std::thread::Builder::new().spawn_scoped(s, work);
             match started {
