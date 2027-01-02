@@ -7429,6 +7429,7 @@ section "a tree on a slow share opened again: only the folders that changed are 
 # first only those that were on their way at the close, at most one for each of its eight readers.
 # Then one folder gets an image, and the third time only that one is read. 1.8.1 reads all each
 # time. F5 reads all of them, as it always did.
+faults=yes
 if ! grep -q " $share fuse.sshfs" /proc/mounts; then
     fail "no FUSE share at $share: run.sh's containers need --privileged for /dev/fuse"
 else
