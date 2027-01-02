@@ -1930,7 +1930,7 @@ impl crate::App {
                     new_keys.extend(key.take().map(|key| (kept, key)));
                     true
                 }
-                None => !is_read_again(name),
+                None => !is_read_again(name) || left_out.contains(Path::new(name)),
             };
             kept += usize::from(stays);
             stays
@@ -1943,7 +1943,7 @@ impl crate::App {
                 *identity = *now;
                 true
             }
-            None => !is_read_again(name),
+            None => !is_read_again(name) || left_out.contains(Path::new(name)),
         });
         let c = &self.config;
         let order = (c.sort, c.sort_ascending, c.sort_case_sensitive);
@@ -1984,8 +1984,11 @@ impl crate::App {
         let is_in_a_part = |name: &OsString| {
             let name = name.as_encoded_bytes();
             let slashes = (name.iter().enumerate()).filter(|(_, b)| **b == b'/');
-            (slashes.map(|(end, _)| end).chain([name.len()]))
-                .any(|end| parts.contains(&name[..end]))
+            // The first is the folder listed, left out when much of it could not be looked at.
+            ([0].into_iter()
+                .chain(slashes.map(|(end, _)| end))
+                .chain([name.len()]))
+            .any(|end| parts.contains(&name[..end]))
         };
         let place: HashMap<&OsString, usize> = (rows.names_of_every_type().enumerate())
             .map(|(i, f)| (f, i))
@@ -4292,6 +4295,7 @@ mod tests {
                 first: 0,
                 folder: Path::new("s"),
                 dirs: &[],
+                unseen: Some(&[]),
                 types: Types::of(&new),
             };
             sent.listed_before.note_folder(&read, &mut sent.read_whole);
@@ -5529,6 +5533,105 @@ mod tests {
         // The sort's thread saves after its answer and cannot be waited for, so what the save is
         // decided from is checked.
         assert_eq!(read(&app), Some(ListRead::PartsLeftOut));
+    }
+
+    /// Two links to images, one of them shown, whose looks fail while the tree is read again. Risk:
+    /// they leave the list, and the image shown changes, until F5.
+    #[test]
+    fn entries_that_cannot_be_looked_at_stay_in_the_list() {
+        let dir = temp_dir();
+        let places = ["a.png", "sub/b.png", "elsewhere/e.png"];
+        for place in places {
+            fs::create_dir_all(dir.join("tree").join(place).parent().unwrap()).unwrap();
+            save_images(&dir.join("tree"), 2, &[place]);
+        }
+        let tree = crate::files::base::paths::real_dir(&dir.join("tree"));
+        std::os::unix::fs::symlink("../elsewhere/e.png", tree.join("sub/link.png")).unwrap();
+        std::os::unix::fs::symlink("a.png", tree.join("z.png")).unwrap();
+        let (mut app, ctx) = app_on(&tree);
+        app.config.auto_refresh = false;
+        app.folder.subfolders_this_session = true;
+        open_now(&mut app, &ctx, tree.clone());
+        let is_listed = |a: &crate::App| !a.folder.is_listing();
+        wait_until(&mut app, &ctx, is_listed);
+        let all = [
+            "a.png",
+            "elsewhere/e.png",
+            "sub/b.png",
+            "sub/link.png",
+            "z.png",
+        ];
+        assert_eq!(app.list.files(), all);
+        app.show_file(&ctx, 3);
+        let share = crate::support::test_support::SimulatedShare::over(&tree);
+        share.fails(&tree.join("sub/link.png"), libc::EIO);
+        fs::remove_file(tree.join("sub/b.png")).unwrap();
+        let with_them = ["a.png", "elsewhere/e.png", "sub/link.png", "z.png"];
+        let links = [tree.join("sub/link.png"), tree.join("z.png")];
+        // First the folder that changed alone, and then the whole tree.
+        for (reads, not_seen) in [
+            (super::ListingReads::Folders([tree.join("sub")].into()), 1),
+            (super::ListingReads::Whole, 2),
+        ] {
+            if not_seen == 2 {
+                share.fails(&links[1], libc::EIO);
+            }
+            app.start_listing_of(&ctx, reads);
+            let start = std::time::Instant::now();
+            while !is_listed(&app) {
+                assert!(start.elapsed() < std::time::Duration::from_secs(10));
+                app.receive_listing(&ctx, std::time::Duration::from_millis(1));
+                let shown = app.list.files().get(app.list.shown()).cloned();
+                assert_eq!(shown, Some("sub/link.png".into()));
+            }
+            assert_eq!(app.list.files(), with_them);
+            let mut left_out = app.folder.left_out.clone();
+            left_out.sort();
+            assert_eq!(left_out, links[..not_seen]);
+            let told = app.notice.text().unwrap_or_default();
+            let name = links[not_seen - 1].file_name().unwrap().to_str().unwrap();
+            assert!(told.contains(name), "{told}");
+        }
+        // The share answers again, and the next change reads both.
+        drop(share);
+        fs::remove_file(tree.join("z.png")).unwrap();
+        app.start_listing_of(
+            &ctx,
+            super::ListingReads::Folders([tree.join("elsewhere")].into()),
+        );
+        wait_until(&mut app, &ctx, is_listed);
+        assert_eq!(
+            app.list.files(),
+            ["a.png", "elsewhere/e.png", "sub/link.png"]
+        );
+        assert!(app.folder.left_out.is_empty());
+    }
+
+    /// Of more entries than are kept, the folder is left out once, and keeps what it showed.
+    #[test]
+    fn a_folder_with_very_many_entries_not_looked_at_keeps_its_images() {
+        let dir = temp_dir();
+        save_images(&dir, 2, &["a.png"]);
+        let dir = crate::files::base::paths::real_dir(&dir);
+        let links: Vec<_> = (0..60).map(|n| dir.join(format!("l{n:02}.png"))).collect();
+        for link in &links {
+            std::os::unix::fs::symlink("a.png", link).unwrap();
+        }
+        for recursive in [false, true] {
+            let (mut app, ctx) = app_on(&dir);
+            app.config.auto_refresh = false;
+            app.folder.subfolders_this_session = recursive;
+            open_now(&mut app, &ctx, dir.clone());
+            let is_listed = |a: &crate::App| !a.folder.is_listing();
+            wait_until(&mut app, &ctx, is_listed);
+            assert_eq!(app.list.files().len(), 61);
+            let share = crate::support::test_support::SimulatedShare::over(&dir);
+            links.iter().for_each(|link| share.fails(link, libc::EIO));
+            app.start_listing(&ctx);
+            wait_until(&mut app, &ctx, is_listed);
+            assert_eq!(app.list.files().len(), 61);
+            assert_eq!(app.folder.left_out, slice::from_ref(&dir));
+        }
     }
 
     /// Risk: a file whose folder could not be listed is taken for one on a disk without identities,
@@ -6791,6 +6894,7 @@ mod tests {
             first,
             folder: &rel,
             dirs: &dirs,
+            unseen: Some(&[]),
             types,
         };
         fed.sent

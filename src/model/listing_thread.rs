@@ -289,6 +289,7 @@ impl Listing {
                     first,
                     folder: &folder,
                     dirs: read.dirs,
+                    unseen: read.unseen,
                     types: read.types,
                 };
                 self.send_part(&read, &mut sent, &part_tx);
@@ -309,8 +310,9 @@ impl Listing {
                 .map(|((_, _, tree, unread), _)| (Vec::new(), tree, unread)),
                 false => {
                     let tree = vec![(d.clone(), only_time(d))];
-                    (list_folder_counted(d, self.types, &self.counted))
-                        .map(|(_, files)| (files, tree, Vec::new()))
+                    let mut unseen = Vec::new();
+                    (list_folder_counted(d, self.types, &self.counted, &mut unseen))
+                        .map(|(_, files)| (files, tree, unseen))
                         .map_err(|e| (d.clone(), e))
                 }
             };
@@ -581,7 +583,12 @@ impl Listing {
                 PassedOver::ALink => has_link = true,
             }
         }
-        let unread: HashSet<&Path> = left_out.iter().map(|(path, _)| path.as_path()).collect();
+        // A folder read with many entries not looked at (`listing::keep_unseen`) is among them, and
+        // what is below it was read.
+        let was_read: HashSet<&Path> = read.iter().map(|(path, _)| path.as_path()).collect();
+        let unread: HashSet<&Path> = (left_out.iter().map(|(path, _)| path.as_path()))
+            .filter(|path| !was_read.contains(path))
+            .collect();
         // What was known below a folder that cannot be read now is known no more.
         watched.retain(|(path, _)| {
             !folders.replaces(&in_tree(path)) && !path.ancestors().any(|at| unread.contains(at))
@@ -637,8 +644,9 @@ impl Listing {
     fn list_alone(&self) -> Result<(ListedTree, Vec<PassedOver>), Unread> {
         // The time is taken first, so a change made while the folder is read is seen too.
         let read = vec![(self.dir.clone(), only_time(&self.dir))];
-        (list_folder_counted(&self.dir, self.types, &self.counted))
-            .map(|(dirs, files)| ((dirs, files, read, Vec::new()), Vec::new()))
+        let mut left_out = Vec::new();
+        (list_folder_counted(&self.dir, self.types, &self.counted, &mut left_out))
+            .map(|(dirs, files)| ((dirs, files, read, left_out), Vec::new()))
             .map_err(|e| (self.dir.clone(), e))
     }
 

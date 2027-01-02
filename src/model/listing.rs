@@ -42,6 +42,8 @@ pub const SORTS: [(Sort, &str, &str); 8] = [
 /// player reads the start of its file then, and the share would serve Glimt's looks between the
 /// player's reads.
 const PROGRAM_STARTS_FOR: std::time::Duration = std::time::Duration::from_secs(3);
+/// Of the entries of a folder that could not be looked at.
+const MOST_UNSEEN_KEPT: usize = 50;
 
 /// How long the walk of a tree on a share waits for an image that the window waits for. An image
 /// whose decode takes longer, on a share that stopped answering, no longer holds the walk.
@@ -996,14 +998,26 @@ impl NameHashes {
     pub fn note_folder(&self, folder: &FolderReadWhole, read: &mut ReadWhole) {
         let at = folder.folder.as_os_str().as_encoded_bytes();
         let images = &folder.so_far[folder.first..];
-        let found = images.iter().filter(|f| self.holds(&f.0)).count();
+        // Too many of its entries could not be looked at to tell which names are gone.
+        let Some(unseen) = folder.unseen else {
+            return;
+        };
+        // They may be images or folders, and are there.
+        let unseen: Vec<OsString> = (unseen.iter())
+            .map(|n| folder.folder.join(n).into_os_string())
+            .collect();
+        let found = (images.iter().map(|f| &f.0).chain(&unseen))
+            .filter(|name| self.holds(name))
+            .count();
         let fewer = self
             .in_folder
             .get(at)
             .is_some_and(|&had| had as usize > found);
         let subfolders: HashSet<Vec<u8>> = (folder.dirs.iter())
             .filter_map(|d| d.file_name())
-            .map(|n| folder.folder.join(n).into_os_string().into_encoded_bytes())
+            .map(|n| folder.folder.join(n).into_os_string())
+            .chain(unseen)
+            .map(OsString::into_encoded_bytes)
             .collect();
         let mut below = self.below.get(at).into_iter().flatten();
         let is_read_by_rule = |child: &Vec<u8>| {
@@ -1031,6 +1045,9 @@ pub struct FolderReadWhole<'a> {
     pub folder: &'a Path,
     /// As full paths.
     pub dirs: &'a [PathBuf],
+    /// The names of the entries that could not be looked at, or `None` when they were too many to
+    /// keep (`keep_unseen`).
+    pub unseen: Option<&'a [OsString]>,
     /// By which the walk left out a hidden folder.
     pub types: Types,
 }
@@ -1164,7 +1181,30 @@ struct FolderReadAhead {
     identity: Option<DiskIdentity>,
     /// Taken before the folder was read, as the walk does.
     state: FolderState,
-    listed: std::io::Result<(Vec<PathBuf>, Vec<ListedName>)>,
+    listed: FolderListed,
+    unseen: Vec<UnseenEntry>,
+}
+
+/// The folders and the images of a folder.
+type FolderListed = std::io::Result<(Vec<PathBuf>, Vec<ListedName>)>;
+
+/// The name of an entry that could not be looked at, with why.
+type UnseenEntry = (OsString, std::io::Error);
+
+/// What the listing of a folder is told of an entry beside its kind.
+enum EntryFound {
+    ALink,
+    /// It may be an image, a folder or a link to one.
+    Unseen(UnseenEntry),
+}
+
+impl EntryFound {
+    fn unseen(self) -> Option<UnseenEntry> {
+        match self {
+            EntryFound::ALink => None,
+            EntryFound::Unseen(entry) => Some(entry),
+        }
+    }
 }
 
 /// A folder or file that a listing could not read, with why. When it is the one folder listed, the
@@ -1680,6 +1720,14 @@ impl ListingCounter {
             images: 0,
         }
     }
+
+    fn folder_read_ahead(&self, files: &[ListedName]) {
+        let mut folder_counted = self.folder_opened();
+        files
+            .iter()
+            .for_each(|(f, _)| folder_counted.image_found(f));
+        folder_counted.done();
+    }
 }
 
 /// The window's side of one listing's counts.
@@ -2164,16 +2212,17 @@ pub fn walk_tree(
         let mut gate = ReadsFirst::new(Default::default(), awaited.clone(), true);
         // The walk works out itself where a link leads.
         let is_folder = || matches!(crate::files::file_io::is_link(folder), Ok(false));
-        let what = (!stop.load(Relaxed) && is_folder()).then(|| FolderReadAhead {
-            identity: crate::files::base::identity::disk_identity(folder),
-            state: FolderState::of(folder, crate::files::file_io::look_through),
-            listed: list_folder_after(
-                folder,
-                types,
-                &mut || gate.before_a_look(folder),
-                &mut || has_link.store(true, Relaxed),
-                None,
-            ),
+        let what = (!stop.load(Relaxed) && is_folder()).then(|| {
+            let identity = crate::files::base::identity::disk_identity(folder);
+            let state = FolderState::of(folder, crate::files::file_io::look_through);
+            let before_each = &mut || gate.before_a_look(folder);
+            let (listed, unseen) = list_for_walk(folder, types, before_each, &has_link, None);
+            FolderReadAhead {
+                identity,
+                state,
+                listed,
+                unseen,
+            }
         });
         let listed = what.as_ref().and_then(|read| read.listed.as_ref().ok());
         read_ahead::Read {
@@ -2215,14 +2264,13 @@ fn walk_tree_with(
     let passed = std::cell::RefCell::new(Vec::new());
     // Whether the folder walked last was read ahead, and so is not counted yet.
     let was_ahead = std::cell::Cell::new(false);
+    // Of the folder walked last.
+    let unseen = std::cell::RefCell::new(Vec::new());
     let list = |folder: &Path, types: Types| {
-        list_folder_after(
-            folder,
-            types,
-            &mut || gate.borrow_mut().before_a_look(folder),
-            &mut || has_link.store(true, Relaxed),
-            Some(counted),
-        )
+        let before_each = &mut || gate.borrow_mut().before_a_look(folder);
+        let (listed, not_seen) = list_for_walk(folder, types, before_each, has_link, Some(counted));
+        unseen.replace(not_seen);
+        listed
     };
     let canonical = |p: &Path| std::fs::canonicalize(p);
     let known: HashMap<&Path, &FolderState> = (some.iter())
@@ -2252,8 +2300,11 @@ fn walk_tree_with(
         |folder| passed.borrow_mut().push(folder),
         |folder, todo| {
             let next = todo.iter().rev().map(|rel| dir.join(rel));
-            let read = ahead.take(&dir.join(folder), next);
+            let mut read = ahead.take(&dir.join(folder), next);
             was_ahead.set(read.is_some());
+            if let Some(read) = &mut read {
+                unseen.replace(std::mem::take(&mut read.unseen));
+            }
             read
         },
     );
@@ -2271,15 +2322,12 @@ fn walk_tree_with(
                 continue;
             }
         };
+        let unseen = keep_unseen(&dir.join(&rel), unseen.take(), &mut left_out);
         // One that was gone is not counted, as `list_folder_after` counts none either.
         // A look at it may have failed before its read worked.
         let was_there = state != FolderState::default() || !(dirs.is_empty() && files.is_empty());
         if was_ahead.get() && was_there {
-            let mut folder_counted = counted.folder_opened();
-            files
-                .iter()
-                .for_each(|(f, _)| folder_counted.image_found(f));
-            folder_counted.done();
+            counted.folder_read_ahead(&files);
         }
         read.push((dir.join(&rel), state));
         let is_top = rel.as_os_str().is_empty();
@@ -2297,6 +2345,7 @@ fn walk_tree_with(
             first,
             folder: &rel,
             dirs: &dirs,
+            unseen: unseen.as_deref(),
             types,
         });
         if is_top {
@@ -2308,6 +2357,43 @@ fn walk_tree_with(
         passed.push(PassedOver::ALink);
     }
     Ok(((own, out, read, left_out), passed))
+}
+
+/// Adds to `left_out` what could not be looked at in the folder `dir`: each entry, or the folder
+/// once when they are more than `MOST_UNSEEN_KEPT`, as on a share that gives no entry's type and
+/// dropped. Returns their names, or `None` when they were too many.
+fn keep_unseen(
+    dir: &Path,
+    unseen: Vec<UnseenEntry>,
+    left_out: &mut Vec<Unread>,
+) -> Option<Vec<OsString>> {
+    if unseen.len() > MOST_UNSEEN_KEPT {
+        left_out.extend((unseen.into_iter().next()).map(|(_, e)| (dir.to_path_buf(), e)));
+        return None;
+    }
+    let keep = |(name, e): UnseenEntry| {
+        left_out.push((dir.join(&name), e));
+        name
+    };
+    Some(unseen.into_iter().map(keep).collect())
+}
+
+/// Lists a folder for the walk, with what could not be looked at in it, and notes in `has_link` an
+/// entry that is a link or may be one.
+fn list_for_walk(
+    folder: &Path,
+    types: Types,
+    before_each: &mut dyn FnMut(),
+    has_link: &std::sync::atomic::AtomicBool,
+    counted: Option<&ListingCounter>,
+) -> (FolderListed, Vec<UnseenEntry>) {
+    let mut unseen = Vec::new();
+    let found = &mut |found: EntryFound| {
+        has_link.store(true, std::sync::atomic::Ordering::Relaxed);
+        unseen.extend(found.unseen());
+    };
+    let listed = list_folder_after(folder, types, before_each, found, counted);
+    (listed, unseen)
 }
 
 /// The form Glimt keeps and compares files by: its folder's real path with its own name. The file's
@@ -2330,30 +2416,40 @@ pub fn holds_links(folder: &Path) -> bool {
 /// Only files are images: a pipe or a link to /dev/zero named a.jpg would block or fill memory when
 /// read.
 pub fn kind(entry: &std::fs::DirEntry) -> (bool, bool) {
-    let (file, folder, _) = kind_and_link(entry);
+    let (file, folder, _) = kind_and_found(entry);
     (file, folder)
 }
 
-/// As `kind`, and whether the entry is a link, which one whose own kind cannot be told counts as.
-fn kind_and_link(entry: &std::fs::DirEntry) -> (bool, bool, bool) {
-    use crate::files::file_io::Look;
+/// As `kind`, and what else the listing of a folder is told of the entry.
+fn kind_and_found(entry: &std::fs::DirEntry) -> (bool, bool, Option<EntryFound>) {
+    use crate::files::file_io::{Look, look_through};
+    // One that the user may not look at stays so, and counts as a link, as it may be one.
+    let unseen = |e: std::io::Error| match crate::files::file_io::names_no_file(&e)
+        || e.kind() == std::io::ErrorKind::PermissionDenied
+    {
+        true => EntryFound::ALink,
+        false => EntryFound::Unseen((entry.file_name(), e)),
+    };
     match crate::files::file_io::entry_kind(entry) {
         // A link that cannot be followed is neither, so it is not read as an image or folder.
         Look::There(kind, _) if kind.is_symlink() => {
             let path = entry.path();
-            let is_file = crate::files::file_io::is_surely_file(&path);
-            if is_file && let Some(folder) = path.parent() {
+            let leads_to = match look_through(&path) {
+                Look::There(meta, _) => meta,
+                Look::Gone(_) => return (false, false, Some(EntryFound::ALink)),
+                Look::CannotTell(e, _) => return (false, false, Some(unseen(e))),
+            };
+            if leads_to.is_file()
+                && let Some(folder) = path.parent()
+            {
                 lock_even_if_poisoned(&FOLDERS_WITH_LINKS).insert(folder.to_owned());
             }
-            (
-                is_file,
-                !is_file && crate::files::file_io::is_surely_dir(&path),
-                true,
-            )
+            let link = Some(EntryFound::ALink);
+            (leads_to.is_file(), leads_to.is_dir(), link)
         }
-        Look::There(kind, _) => (kind.is_file(), kind.is_dir(), false),
-        Look::Gone(_) => (false, false, false),
-        Look::CannotTell(..) => (false, false, true),
+        Look::There(kind, _) => (kind.is_file(), kind.is_dir(), None),
+        Look::Gone(_) => (false, false, None),
+        Look::CannotTell(e, _) => (false, false, Some(unseen(e))),
     }
 }
 
@@ -2363,27 +2459,34 @@ fn kind_and_link(entry: &std::fs::DirEntry) -> (bool, bool, bool) {
 /// An error when the folder could not be opened or its reading failed partway: taken as empty, a
 /// share that failed for a moment would empty the list, and the selection with it.
 pub fn list_folder(dir: &Path, types: Types) -> std::io::Result<(Vec<PathBuf>, Vec<ListedName>)> {
-    list_folder_after(dir, types, &mut || {}, &mut || {}, None)
+    list_folder_after(dir, types, &mut || {}, &mut |_| {}, None)
 }
 
-/// As `list_folder`, with the images counted as they are found.
+/// As `list_folder`, with the images counted as they are found, and what could not be looked at
+/// added to `left_out`.
 pub(crate) fn list_folder_counted(
     dir: &Path,
     types: Types,
     counted: &ListingCounter,
+    left_out: &mut Vec<Unread>,
 ) -> std::io::Result<(Vec<PathBuf>, Vec<ListedName>)> {
-    list_folder_after(dir, types, &mut || {}, &mut || {}, Some(counted))
+    let mut unseen = Vec::new();
+    let found = &mut |found: EntryFound| unseen.extend(found.unseen());
+    let listed = list_folder_after(dir, types, &mut || {}, found, Some(counted))?;
+    keep_unseen(dir, unseen, left_out);
+    Ok(listed)
 }
 
 /// As `list_folder`, with `before_each` called before the look at each entry. A share that gives no
 /// entry's type with its names, as gvfsd-fuse does, has each one looked at on its own, and the
 /// image awaited would wait behind hundreds of calls.
-/// `link_found` is called for each entry that is a link or may be one, hidden ones too.
+/// `found` is called for each entry that is a link or may be one, hidden ones too, but what could
+/// not be looked at comes as one only when the listing would show its name.
 fn list_folder_after(
     dir: &Path,
     types: Types,
     before_each: &mut dyn FnMut(),
-    link_found: &mut dyn FnMut(),
+    found: &mut dyn FnMut(EntryFound),
     counted: Option<&ListingCounter>,
 ) -> std::io::Result<(Vec<PathBuf>, Vec<ListedName>)> {
     use crate::files::base::identity::identity_of_entry;
@@ -2397,9 +2500,15 @@ fn list_folder_after(
         let entry = entry?;
         let path = entry.path();
         before_each();
-        let (file, folder, link) = kind_and_link(&entry);
-        if link {
-            link_found();
+        let (file, folder, what) = kind_and_found(&entry);
+        match what {
+            Some(EntryFound::Unseen(_))
+                if !lists_folder_named(entry.file_name().as_encoded_bytes(), types) =>
+            {
+                found(EntryFound::ALink);
+            }
+            Some(what) => found(what),
+            None => {}
         }
         if file && is_listed(&path, types) {
             let name = entry.file_name();
@@ -2623,6 +2732,7 @@ mod tests {
             first: 0,
             folder,
             dirs,
+            unseen: Some(&[]),
             types: super::Types::NONE,
         };
         hashes.note_folder(&folder(&top, std::path::Path::new(""), &dirs), &mut read);
@@ -2676,6 +2786,7 @@ mod tests {
                 first: 0,
                 folder: std::path::Path::new(""),
                 dirs: &dirs,
+                unseen: Some(&[]),
                 types,
             };
             hashes.note_folder(&folder, &mut read);
@@ -2685,6 +2796,7 @@ mod tests {
                 first: 1,
                 folder: std::path::Path::new(".inner"),
                 dirs: &[],
+                unseen: Some(&[]),
                 types,
             };
             hashes.note_folder(&through_link, &mut read);
@@ -3172,6 +3284,68 @@ mod tests {
         }
     }
 
+    /// An image and a subfolder whose look fails while the folder's own read answers, as on a share
+    /// that gives links and drops for a moment. Risk: they are missing from the list, untold, until
+    /// F5.
+    #[test]
+    fn an_entry_that_cannot_be_looked_at_is_left_out_and_told() {
+        let dir = fs::canonicalize(temp_dir()).unwrap();
+        fs::create_dir_all(dir.join("real")).unwrap();
+        for name in ["real/a.jpg", "b.jpg"] {
+            fs::write(dir.join(name), "x").unwrap();
+        }
+        let links = ["c.jpg", "folder", ".hidden.jpg", "denied.jpg", "loop.jpg"];
+        let links = links.map(|name| dir.join(name));
+        let to = ["b.jpg", "real", "b.jpg", "b.jpg", "loop.jpg"];
+        for (link, to) in links.iter().zip(to) {
+            std::os::unix::fs::symlink(to, link).unwrap();
+        }
+        let share = crate::support::test_support::SimulatedShare::over(&dir);
+        (links[..3].iter()).for_each(|link| share.fails(link, libc::EIO));
+        share.fails(&links[3], libc::EACCES);
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let mut unseen = Vec::new();
+        // The names of the list while the tree is read again, the last one gone.
+        let list: Vec<OsString> = ["b.jpg", "c.jpg", "folder/a.jpg", "real/a.jpg", "gone.jpg"]
+            .map(Into::into)
+            .to_vec();
+        let hashes = super::NameHashes::of(&list).sorted();
+        let mut parts = super::ReadWhole::default();
+        let (_, files, read, mut left_out) = super::list_tree(
+            &dir,
+            super::Types::EVERY,
+            &stop,
+            &Default::default(),
+            |_| {},
+            |part| {
+                hashes.note_folder(part, &mut parts);
+                unseen.push((part.folder.to_owned(), part.unseen.unwrap().to_vec()));
+            },
+        )
+        .unwrap();
+        let gone: Vec<&OsString> = list.iter().filter(|n| parts.leaves_out(n)).collect();
+        assert_eq!(
+            gone,
+            ["gone.jpg"],
+            "left out of the list by the tree's parts"
+        );
+        assert_eq!((files.len(), read.len()), (2, 2));
+        left_out.sort_by(|a, b| a.0.cmp(&b.0));
+        let told: Vec<_> = (left_out.iter())
+            .map(|(path, e)| (path, e.raw_os_error()))
+            .collect();
+        let eio = Some(libc::EIO);
+        assert_eq!(told, [(&links[0], eio), (&links[1], eio)]);
+        unseen[0].1.sort();
+        let of_top = (PathBuf::new(), vec!["c.jpg".into(), "folder".into()]);
+        assert_eq!(unseen, [of_top, ("real".into(), Vec::new())]);
+        // And in a folder without those below it.
+        let (counted, _) = super::ListingCounter::new(super::Types::EVERY);
+        let mut left_out = Vec::new();
+        super::list_folder_counted(&dir, super::Types::EVERY, &counted, &mut left_out).unwrap();
+        assert_eq!(left_out.len(), 2);
+    }
+
     /// Risk: `--remote select` misses it in a tree with Include Subfolders.
     #[test]
     fn a_file_through_a_link_in_the_tree_has_its_real_name() {
@@ -3309,13 +3483,15 @@ mod tests {
         let (counted, progress) = super::ListingCounter::new(super::Types::IMAGES);
         // A file is no folder, and cannot be read as one.
         let not_a_folder = dir.join("a/0.jpg");
-        assert!(super::list_folder_counted(&not_a_folder, types, &counted).is_err());
+        assert!(
+            super::list_folder_counted(&not_a_folder, types, &counted, &mut Vec::new()).is_err()
+        );
         assert_eq!(progress.folders_and_images(), (0, 0));
         // The walk goes on past b, which cannot be read, and counts the top, a and c.
         let failing = dir.join("b");
         let list = |folder: &std::path::Path, types| match folder == failing {
             true => Err(io::Error::from(io::ErrorKind::PermissionDenied)),
-            false => super::list_folder_counted(folder, types, &counted),
+            false => super::list_folder_counted(folder, types, &counted, &mut Vec::new()),
         };
         let real = |p: &std::path::Path| fs::canonicalize(p);
         let walked = super::walk_by(
@@ -3336,7 +3512,7 @@ mod tests {
         assert_eq!(progress.folders_and_images(), (3, 3));
         // The listing before, told to stop, still counts into its own counts alone.
         let (_newer_counter, newer) = super::ListingCounter::new(super::Types::IMAGES);
-        super::list_folder_counted(&dir.join("a"), types, &counted).unwrap();
+        super::list_folder_counted(&dir.join("a"), types, &counted, &mut Vec::new()).unwrap();
         assert_eq!(newer.folders_and_images(), (0, 0));
         assert_eq!(progress.folders_and_images(), (4, 5));
     }
@@ -3797,6 +3973,7 @@ mod tests {
             first: 0,
             folder: std::path::Path::new("d"),
             dirs: &[],
+            unseen: Some(&[]),
             types: super::Types::NONE,
         };
         hashes.note_folder(&folder, &mut read);
