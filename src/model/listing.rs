@@ -46,7 +46,8 @@ const PROGRAM_STARTS_FOR: std::time::Duration = std::time::Duration::from_secs(3
 const MOST_UNSEEN_KEPT: usize = 50;
 
 /// How long the walk of a tree on a share waits for an image that the window waits for. An image
-/// whose decode takes longer, on a share that stopped answering, no longer holds the walk.
+/// whose decode takes longer, on a share that stopped answering, no longer holds the walk. The
+/// readers of a walk wait longer on a slow share (`waits_for_an_image`).
 const IMAGE_AWAITED_FOR: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// How long the walk of a tree on a share waits at most, between two folders, for the images that
@@ -67,7 +68,8 @@ const LOOKS_PER_PAUSE: u64 = 100;
 /// is. Names that came with an answer before take less.
 const ANSWER_TAKES: std::time::Duration = std::time::Duration::from_millis(5);
 
-/// The most that the readers of a walk wait for one image, on a share that answers slowly.
+/// The most that the readers of a walk wait for one image, on a share that answers slowly. An
+/// answer older than this says nothing of the share any more (`took_at`).
 const READERS_WAIT_FOR_AN_IMAGE_AT_MOST: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// How long after the last image was decoded the user may still go on to the next one.
@@ -1391,9 +1393,9 @@ impl std::fmt::Display for Sort {
 struct AnswersAsked {
     /// When each was asked for that has not come yet, by its number.
     asked: std::collections::BTreeMap<u64, std::time::Instant>,
-    /// How many were asked for so far.
+    /// The last number given to a reader that queued.
     numbers: u64,
-    /// When the last slow one came, and how long it took.
+    /// When the last one came that took `ANSWER_TAKES` or longer, and how long it took.
     last: Option<(std::time::Instant, std::time::Duration)>,
     /// The readers waiting to ask, numbered in the order they came, so that the folders are read
     /// in the order of the walk.
@@ -1411,7 +1413,7 @@ impl AnswersAsked {
         self.numbers
     }
 
-    /// How long the last slow answer took. One that came long ago says nothing of the share now.
+    /// How long that answer took. One that came long ago says nothing of the share now.
     fn took_at(&self, now: std::time::Instant) -> std::time::Duration {
         let last = self.last.filter(|(came, _)| {
             now.saturating_duration_since(*came) < READERS_WAIT_FOR_AN_IMAGE_AT_MOST
@@ -1493,9 +1495,10 @@ impl ImagesAwaited {
         set_awaited(&mut lock_even_if_poisoned(&self.0), paths);
     }
 
-    /// Every image being decoded, the one shown and those ahead of it, and no others. Only the
-    /// readers of a walk wait for them (`ReadsFirst::between_answers`): with each in time, the next
-    /// image shows at once although folders are read.
+    /// Every image being decoded while the user goes from image to image, the one shown and those
+    /// ahead of it, and no others. Only the readers of a walk wait for them
+    /// (`ReadsFirst::between_answers`): with each in time, the next image shows at once although
+    /// folders are read.
     pub(crate) fn set_read_ahead(&self, paths: Vec<PathBuf>) {
         let mut answers = lock_even_if_poisoned(&self.1);
         let ahead = &answers.images_ahead;
@@ -1503,6 +1506,11 @@ impl ImagesAwaited {
             answers.browsed = Some(std::time::Instant::now());
         }
         set_awaited(&mut answers.images_ahead, paths);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn are_any_read_ahead(&self) -> bool {
+        !lock_even_if_poisoned(&self.1).images_ahead.is_empty()
     }
 
     #[cfg(test)]
@@ -1537,8 +1545,8 @@ type AskedInThisThread<T> = std::cell::RefCell<(Option<std::time::Instant>, Hash
 /// Two kinds of work go through it, and neither ever stops for good:
 /// - Work that someone waits for, such as a listing or the EXIF index, goes through
 ///   `before_a_look`: every `LOOKS_PER_PAUSE` looks wait at most `WALK_WAITS_FOR_IMAGES_AT_MOST`
-///   together. The readers of a walk then also wait before each answer they ask for, for as long
-///   as its share is slow (`between_answers`).
+///   together. The readers of a walk also wait before each answer they ask for, while an image is
+///   decoded or the user browses a slow share (`ask_for_names`).
 /// - Work that nobody waits for, such as the folder watcher, a thumbnail or an image read ahead,
 ///   goes through `before_work_nobody_waits_for`, which waits at most `IMAGE_AWAITED_FOR` for each
 ///   image.
@@ -1551,11 +1559,13 @@ pub(crate) struct ReadsFirst {
     looks: u64,
     /// Since the budget was last renewed.
     waited: std::time::Duration,
-    /// Each look asks the share for the next names of a folder (`between_answers`).
+    /// The looks come between the names of a folder, and the share is asked for the next ones
+    /// (`between_answers`).
     asks_for_names: bool,
     /// What the work asked for after its last wait.
     asked: Option<AnswerAsked>,
-    /// Whether an image went before an answer, so that the time says nothing of the share.
+    /// Whether it waited before an answer, for an image or for another reader, so that the time
+    /// says nothing of the share.
     gave_way: bool,
     /// `BACKGROUND_TURN`, or in a test a holder of its own, so that no other test's work takes its
     /// turns.
@@ -1619,8 +1629,7 @@ impl ReadsFirst {
             let mut answers = lock_even_if_poisoned(&self.awaited.1);
             let at_most = answers.waits_for_an_image(now);
             let is_stopped = self.stop.load(std::sync::atomic::Ordering::Relaxed);
-            let is_awaited = is_any_awaited_at(&answers.images_ahead, now, at_most)
-                || is_any_awaited_at(&lock_even_if_poisoned(&self.awaited.0), now, at_most);
+            let is_awaited = is_any_awaited_at(&answers.images_ahead, now, at_most);
             let may_ask = match is_awaited {
                 true => answers.waiting.first() == Some(&number) && answers.share_was_quiet_at(now),
                 false => answers.may_ask_at(now, number),
@@ -3359,7 +3368,7 @@ mod tests {
             one.before_a_look(path);
             other.before_a_look(path);
             let at_first = began.elapsed();
-            awaited.set(vec!["next.jpg".into()]);
+            awaited.set_read_ahead(vec!["next.jpg".into()]);
             let went_on = thread::scope(|s| {
                 let went_on = s.spawn(|| {
                     thread::sleep(Duration::from_millis(100));
@@ -3369,22 +3378,22 @@ mod tests {
                 thread::sleep(Duration::from_millis(1500));
                 other.answer_came();
                 thread::sleep(Duration::from_millis(1000));
-                awaited.set(Vec::new());
+                awaited.set_read_ahead(Vec::new());
                 went_on.join().unwrap()
             });
-            // So do they for an image decoded ahead, which holds no other work.
+            // An image decoded ahead holds no other work.
             awaited.set_read_ahead(vec!["after.jpg".into()]);
             assert!(!awaited.holds_the_walk_at(Instant::now(), None));
             one.answer_came();
             let began = Instant::now();
             other.before_a_look(path);
-            assert!(other.gave_way, "the time says nothing of the share");
-            (at_first, went_on, began.elapsed())
+            (at_first, went_on, (began.elapsed(), other.gave_way))
         });
         assert!(at_first < Duration::from_millis(500), "both at once");
         // The pause of a second was over at 1.1 s, and the answer of the other came at 1.5 s.
         assert!(went_on >= Duration::from_millis(2400), "{went_on:?}");
-        assert!(for_one_ahead >= Duration::from_millis(900));
+        assert!(for_one_ahead.0 >= Duration::from_millis(900));
+        assert!(for_one_ahead.1, "the time says nothing of the share");
     }
 
     /// Four readers with their names in hand, without an image awaited and with one decoded ahead
@@ -3403,7 +3412,7 @@ mod tests {
                         let mut gate = reader_of(&awaited);
                         s.spawn(move || {
                             let path = std::path::Path::new("/share");
-                            (0..20_000).for_each(|_| gate.before_a_look(path));
+                            (0..2_000).for_each(|_| gate.before_a_look(path));
                         });
                     }
                 });

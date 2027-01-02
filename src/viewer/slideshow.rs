@@ -1003,6 +1003,8 @@ mod tests {
         );
         let awaited = app.decoding.images_awaited().paths();
         assert!(awaited.contains(&app.path(newest)), "awaited: {awaited:?}");
+        // The readers of a tree wait for each decode only while the user browses.
+        assert!(!app.decoding.images_awaited().are_any_read_ahead());
         // Its decode is not taken yet, so the tick waits for it.
         app.slideshow.shown_at = Some(Instant::now() - Duration::from_secs(9999));
         app.slideshow_tick(&ctx);

@@ -687,7 +687,7 @@ impl crate::App {
     /// Tells the walk of a tree on a share which images the window waits for: those of
     /// `awaited_places`, and the next and previous one that an arrow key shows. Called whenever
     /// they or their decodes change, so that an image read ahead counts as soon as it is the next
-    /// one.
+    /// one. While the user browses, the readers of a walk are told of every image being decoded.
     fn publish_awaited_images(&self) {
         let pending = self.list.decodes_pending();
         let arrows = [1, -1].into_iter().filter_map(|d| self.step(d, false));
@@ -697,7 +697,10 @@ impl crate::App {
             .map(|i| self.path(i))
             .collect();
         self.decoding.images_awaited.set(awaited);
-        let ahead = pending.keys().filter(|(i, _)| *i < self.list.files().len());
+        // A slideshow decodes one image after the other, so the tree whose images it shows would
+        // never be read.
+        let is_browsing = !self.slideshow.is_running();
+        let ahead = (pending.keys()).filter(|(i, _)| is_browsing && *i < self.list.files().len());
         let ahead = ahead.map(|&(i, _)| self.path(i)).collect();
         self.decoding.images_awaited.set_read_ahead(ahead);
     }
