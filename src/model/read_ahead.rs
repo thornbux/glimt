@@ -2,7 +2,7 @@
 //! gives more for.
 
 use crate::support::threads::{at_once, lock_even_if_poisoned};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex};
@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 /// How many folders are read at once at first. Two cost a share that has one slow disk little.
 const AT_FIRST: usize = 2;
 /// How much more twice as many must give to be kept. A simulated disk that served one call at a
-/// time gave at most 1.16 times as much to eight readers as to one, and a share 4 ms away 2.1 times
-/// as much to three as to one.
+/// time gave at most 1.16 times as much to eight readers as to one, and a share 4 ms away 2.1
+/// times as much to three as to one.
 const WORTH_IT: f64 = 1.25;
 /// The shortest time that a number of readers is measured.
 const MEASURED_FOR: Duration = Duration::from_millis(300);
@@ -20,9 +20,15 @@ const MEASURED_FOR: Duration = Duration::from_millis(300);
 const MEASURED_FOLDERS: usize = 4;
 /// How long after more readers gave nothing they are tried again, twice as long each time.
 const TRIED_AGAIN_AFTER: Duration = Duration::from_secs(10);
-/// The longest of these, for a share that was slow for a while. A try that took long is followed by
-/// four times its own time all the same, so that the tries take about a fifth of the time at most.
+/// The longest of these, for a share that was slow for a while. A try that took long is followed
+/// by four times its own time all the same, so that the tries take about a fifth of the time at
+/// most.
 const TRIED_AGAIN_AT_LAST: Duration = Duration::from_secs(120);
+
+/// How long a folder is read before others go before it, so that a tree read fast comes in
+/// order. It is longer than the second that a reader waits at most for an image before it
+/// begins.
+const HOLDS_OTHERS_FOR: Duration = Duration::from_millis(1500);
 
 /// What a reader read of a folder.
 pub(crate) struct Read<T> {
@@ -30,25 +36,31 @@ pub(crate) struct Read<T> {
     pub(crate) what: Option<T>,
     /// How many names the folder gave.
     pub(crate) names: usize,
-    /// Whether an image or a program being started went first, so that the time says nothing of the
-    /// share.
+    /// Whether an image or a program being started went first, so that the time says nothing of
+    /// the share.
     pub(crate) gave_way: bool,
 }
 
-/// What the readers have read and are to read, by the folders' paths.
-pub(crate) struct ReadAhead<T> {
-    folders: Mutex<Folders<T>>,
+/// What the readers have read and are to read, by the folders' paths. `E` is what comes of a
+/// folder while it is still being read.
+pub(crate) struct ReadAhead<T, E> {
+    folders: Mutex<Folders<T, E>>,
     changed: Condvar,
     /// Whether any reader reads ahead.
     has_readers: bool,
 }
 
-struct Folders<T> {
+struct Folders<T, E> {
     /// The one the walk comes to first is last.
     wanted: Vec<PathBuf>,
-    reading: HashSet<PathBuf>,
+    /// Since when.
+    reading: HashMap<PathBuf, Instant>,
     /// `None` for one that the walk must read itself.
     read: HashMap<PathBuf, Option<T>>,
+    /// Not yet given to the walk, in the order it came.
+    early: Vec<E>,
+    /// Whether a reader is there, so that each folder wanted will be read.
+    is_served: bool,
     pace: Pace,
     /// The folders and names read ahead since the start, for the line in the terminal.
     so_far: (usize, usize),
@@ -63,8 +75,8 @@ struct Gives {
     names: f64,
 }
 
-/// How many folders are read at once: twice as many as long as that gives `WORTH_IT` times as much,
-/// and else as before.
+/// How many folders are read at once: twice as many as long as that gives `WORTH_IT` times as
+/// much, and else as before.
 #[derive(Debug)]
 struct Pace {
     at_most: usize,
@@ -174,30 +186,84 @@ impl Pace {
     }
 }
 
-impl<T> ReadAhead<T> {
-    /// What a reader read of `folder`, waited for when it is being read. `None` when the walk must
-    /// read it itself. `next` are the folders the walk comes to after it, the first of them first.
-    pub(crate) fn take(&self, folder: &Path, next: impl Iterator<Item = PathBuf>) -> Option<T> {
+impl<T, E> ReadAhead<T, E> {
+    /// The folder that the walk takes now, with what a reader read of it: `folder`, or while that
+    /// one has been read for a while, one of the next in `todo` that is read already. `folder`
+    /// then goes back into `todo`, whose last is the next. So a large folder on a slow share holds
+    /// back none of the others. With `None` the walk must read the folder itself. Until then
+    /// `early` gets what comes of the folders being read.
+    pub(crate) fn take(
+        &self,
+        folder: PathBuf,
+        todo: &mut Vec<PathBuf>,
+        mut early: impl FnMut(E),
+    ) -> (PathBuf, Option<T>) {
         if !self.has_readers {
-            return None;
+            return (folder, None);
         }
         let mut folders = lock_even_if_poisoned(&self.folders);
         // Few enough that the folders read take little memory.
-        let mut wanted: Vec<PathBuf> = (next.take(2 * folders.pace.at_once))
-            .filter(|f| !folders.reading.contains(f) && !folders.read.contains_key(f))
+        let ahead = 2 * folders.pace.at_once;
+        let mut wanted: Vec<PathBuf> = (std::iter::once(&folder).chain(todo.iter().rev()))
+            .filter(|f| !folders.reading.contains_key(*f) && !folders.read.contains_key(*f))
+            .take(ahead)
+            .cloned()
             .collect();
         wanted.reverse();
         folders.wanted = wanted;
         self.changed.notify_all();
         loop {
-            if let Some(read) = folders.read.remove(folder) {
-                return read;
+            if !folders.early.is_empty() {
+                let came = std::mem::take(&mut folders.early);
+                // The readers go on while the window gets its part.
+                drop(folders);
+                came.into_iter().for_each(&mut early);
+                folders = lock_even_if_poisoned(&self.folders);
+                continue;
             }
-            if !folders.reading.contains(folder) {
-                return None;
+            if let Some(read) = folders.read.remove(&folder) {
+                return (folder, read);
             }
-            folders = (self.changed.wait(folders)).unwrap_or_else(|e| e.into_inner());
+            let read_for = folders.reading.get(&folder).map(Instant::elapsed);
+            let holds_for = read_for.map(|read_for| HOLDS_OTHERS_FOR.saturating_sub(read_for));
+            // Only among the next ones, as `todo` may hold a hundred thousand.
+            let is_read = |at: &usize| folders.read.contains_key(&todo[*at]);
+            let next = (0..todo.len()).rev().take(4 * folders.pace.at_most);
+            if holds_for == Some(Duration::ZERO)
+                && let Some(at) = next.into_iter().find(is_read)
+            {
+                let other = todo.remove(at);
+                todo.push(folder);
+                let read = folders.read.remove(&other).flatten();
+                return (other, read);
+            }
+            // The last one holds back no other.
+            let has_reader = folders.is_served && !todo.is_empty();
+            if !has_reader && !folders.reading.contains_key(&folder) {
+                folders.wanted.retain(|f| *f != folder);
+                return (folder, None);
+            }
+            folders = match holds_for.filter(|time| !time.is_zero()) {
+                Some(time) => {
+                    (self.changed.wait_timeout(folders, time))
+                        .unwrap_or_else(|e| e.into_inner())
+                        .0
+                }
+                None => (self.changed.wait(folders)).unwrap_or_else(|e| e.into_inner()),
+            };
         }
+    }
+
+    /// Gives the walk what has come of a folder that is still being read. What comes before the
+    /// folder is read is given before it.
+    pub(crate) fn give_early(&self, came: E) {
+        lock_even_if_poisoned(&self.folders).early.push(came);
+        self.changed.notify_all();
+    }
+
+    fn is_served(&self, is_served: bool) {
+        lock_even_if_poisoned(&self.folders).is_served = is_served;
+        self.changed.notify_all();
     }
 
     /// Waits until the walk asks for folders ahead. False when it ended without.
@@ -235,7 +301,7 @@ impl<T> ReadAhead<T> {
             if folders.reading.len() < folders.pace.at_once
                 && let Some(folder) = folders.wanted.pop()
             {
-                folders.reading.insert(folder.clone());
+                folders.reading.insert(folder.clone(), Instant::now());
                 return Some(folder);
             }
             folders = (self.changed.wait(folders)).unwrap_or_else(|e| e.into_inner());
@@ -245,13 +311,13 @@ impl<T> ReadAhead<T> {
 
 /// A folder that a reader reads. Its drop hands it over, also when the reading panics, as the walk
 /// would else wait for it for ever.
-struct Reading<'a, T> {
-    ahead: &'a ReadAhead<T>,
+struct Reading<'a, T, E> {
+    ahead: &'a ReadAhead<T, E>,
     folder: PathBuf,
     read: Read<T>,
 }
 
-impl<T> Drop for Reading<'_, T> {
+impl<T, E> Drop for Reading<'_, T, E> {
     fn drop(&mut self) {
         let mut folders = lock_even_if_poisoned(&self.ahead.folders);
         let folder = std::mem::take(&mut self.folder);
@@ -267,21 +333,32 @@ impl<T> Drop for Reading<'_, T> {
 }
 
 /// Ends the readers also when the walk panics, as its thread then waits for them.
-struct EndsReaders<'a, T>(&'a ReadAhead<T>);
+struct EndsReaders<'a, T, E>(&'a ReadAhead<T, E>);
 
-impl<T> Drop for EndsReaders<'_, T> {
+impl<T, E> Drop for EndsReaders<'_, T, E> {
     fn drop(&mut self) {
         lock_even_if_poisoned(&self.0.folders).ended = true;
         self.0.changed.notify_all();
     }
 }
 
-/// How many folders of a tree on a mount of `kind` may be read at once (`Pace` finds how many are).
-/// Measured with 1, 2, 4 and 8 readers over a network that took 0.5 and 4 ms to answer, while a
-/// photo was read from the same share. On cifs and NFS eight read a tree 2 to 7 times as fast as
-/// one, and the photo came at most 12 ms later. On sshfs the photo waited behind eight. On gvfs to
-/// smb four read hardly faster than two, and the photo took three times as long. A kind not
-/// measured has one reader.
+/// Held by the thread that starts the readers and is one of them. Its drop, also when a reader
+/// panics, comes once the others have ended, and the walk then waits for no folder that nobody
+/// reads.
+struct Serves<'a, T, E>(&'a ReadAhead<T, E>);
+
+impl<T, E> Drop for Serves<'_, T, E> {
+    fn drop(&mut self) {
+        self.0.is_served(false);
+    }
+}
+
+/// How many folders of a tree on a mount of `kind` may be read at once (`Pace` finds how many
+/// are). Measured with 1, 2, 4 and 8 readers over a network that took 0.5 and 4 ms to answer,
+/// while a photo was read from the same share. On cifs and NFS eight read a tree 2 to 7 times as
+/// fast as one, and the photo came at most 12 ms later. On sshfs the photo waited behind eight. On
+/// gvfs to smb four read hardly faster than two, and the photo took three times as long. A kind
+/// not measured has one reader.
 pub(crate) fn readers_on(kind: Option<&str>) -> usize {
     match kind {
         Some("cifs" | "smb3" | "nfs" | "nfs4") => 8,
@@ -293,16 +370,18 @@ pub(crate) fn readers_on(kind: Option<&str>) -> usize {
 /// Runs `walk` in this thread, with up to `readers` others that `read` the folders it asks for
 /// ahead (`ReadAhead::take`). With fewer than two the walk reads every folder itself, and a thread
 /// that the system refuses costs speed alone.
-pub(crate) fn with_readers<T: Send, R>(
+pub(crate) fn with_readers<T: Send, E: Send, R>(
     readers: usize,
-    read: impl Fn(&Path) -> Read<T> + Sync,
-    walk: impl FnOnce(&ReadAhead<T>) -> R,
+    read: impl Fn(&Path, &ReadAhead<T, E>) -> Read<T> + Sync,
+    walk: impl FnOnce(&ReadAhead<T, E>) -> R,
 ) -> R {
     let ahead = ReadAhead {
         folders: Mutex::new(Folders {
             wanted: Vec::new(),
-            reading: HashSet::new(),
+            reading: HashMap::new(),
             read: HashMap::new(),
+            early: Vec::new(),
+            is_served: false,
             pace: Pace::new(readers),
             so_far: (0, 0),
             ended: false,
@@ -316,8 +395,10 @@ pub(crate) fn with_readers<T: Send, R>(
     // One thread starts the others once the walk asks for folders ahead, so a share that does not
     // answer for the tree's own folder holds no more than this one and the walk's.
     let start_the_readers = || {
+        ahead.is_served(true);
+        let _serves = Serves(&ahead);
         if ahead.is_asked_for_folders() {
-            let read_on = || ahead.read_until_ended(&read);
+            let read_on = || ahead.read_until_ended(&|folder| read(folder, &ahead));
             beside(readers - 1, read_on, read_on);
         }
     };
@@ -377,6 +458,12 @@ mod tests {
             what: Some(what),
             names: 1,
             gave_way: false,
+        }
+    }
+
+    fn wait_until_served<T, E>(ahead: &ReadAhead<T, E>) {
+        while !lock_even_if_poisoned(&ahead.folders).is_served {
+            std::thread::yield_now();
         }
     }
 
@@ -457,7 +544,8 @@ mod tests {
         }
     }
 
-    /// Risk: an image awaited now and then makes a try of more readers last, and waits behind them.
+    /// Risk: an image awaited now and then makes a try of more readers last, and waits behind
+    /// them.
     #[test]
     fn an_image_ends_a_try_of_more_readers() {
         let (mut pace, mut now) = (Pace::new(8), Instant::now());
@@ -498,19 +586,27 @@ mod tests {
         let (started, starts) = std::sync::mpsc::channel();
         let (go, gone) = std::sync::mpsc::channel::<()>();
         let gone = Mutex::new(gone);
-        let read = |_: &Path| {
+        let read = |_: &Path, _: &ReadAhead<(), ()>| {
             started.send(()).unwrap();
             let _ = lock_even_if_poisoned(&gone).recv_timeout(Duration::from_secs(20));
             read_whole(())
         };
-        let names = ["b", "c", "d", "e"].map(PathBuf::from);
         with_readers(8, read, |ahead| {
-            ahead.take(Path::new("a"), names.iter().cloned());
-            for _ in 0..AT_FIRST {
-                starts.recv_timeout(Duration::from_secs(10)).unwrap();
-            }
-            assert!(starts.recv_timeout(Duration::from_millis(100)).is_err());
-            drop(go);
+            let take = || {
+                ahead.take(
+                    "a".into(),
+                    &mut ["d", "c", "b"].map(PathBuf::from).into(),
+                    |()| {},
+                )
+            };
+            std::thread::scope(|s| {
+                s.spawn(take);
+                for _ in 0..AT_FIRST {
+                    starts.recv_timeout(Duration::from_secs(10)).unwrap();
+                }
+                assert!(starts.recv_timeout(Duration::from_millis(100)).is_err());
+                drop(go);
+            });
         });
     }
 
@@ -532,28 +628,37 @@ mod tests {
         }
     }
 
+    /// The first folder is read to its end only when the test says so. Risk: one large folder on a
+    /// slow share holds back all the others, and the list stands still for an hour.
     #[test]
-    fn the_folders_that_come_next_are_read_at_once() {
-        let (started, starts) = std::sync::mpsc::channel();
+    fn a_folder_still_being_read_holds_back_no_other() {
         let (go, gone) = std::sync::mpsc::channel::<()>();
         let gone = Mutex::new(gone);
-        let read = |folder: &Path| {
-            started.send(folder.to_owned()).unwrap();
-            // Held until both have started, or the test has failed.
-            let _ = lock_even_if_poisoned(&gone).recv_timeout(Duration::from_secs(20));
+        let read = |folder: &Path, ahead: &ReadAhead<PathBuf, &str>| {
+            if folder == Path::new("large") {
+                ahead.give_early("some");
+                let _ = lock_even_if_poisoned(&gone).recv_timeout(Duration::from_secs(20));
+                ahead.give_early("the rest");
+            }
             read_whole(folder.to_owned())
         };
-        let names = ["b", "c"].map(PathBuf::from);
         with_readers(3, read, |ahead| {
-            assert_eq!(ahead.take(Path::new("a"), names.iter().cloned()), None);
-            let mut both = [0, 1].map(|_| starts.recv_timeout(Duration::from_secs(10)).unwrap());
-            both.sort();
-            assert_eq!(both, names);
-            go.send(()).unwrap();
-            go.send(()).unwrap();
-            for name in &names {
-                assert_eq!(ahead.take(name, std::iter::empty()).as_ref(), Some(name));
+            let (mut came, mut took) = (Vec::new(), Vec::new());
+            let mut todo: Vec<PathBuf> = (0..40).map(|n| n.to_string().into()).collect();
+            let all = todo.len() + 1;
+            // As the readers are there once the walk has read the top folder.
+            wait_until_served(ahead);
+            todo.push("large".into());
+            while let Some(folder) = todo.pop() {
+                let (folder, read) = ahead.take(folder, &mut todo, |early| came.push(early));
+                assert_eq!(read.as_ref(), Some(&folder));
+                took.push(folder);
+                if took.len() == all - 1 {
+                    assert_eq!(todo, [Path::new("large")]);
+                    go.send(()).unwrap();
+                }
             }
+            assert_eq!((took.len(), came), (all, vec!["some", "the rest"]));
         });
     }
 
@@ -561,15 +666,13 @@ mod tests {
     #[test]
     #[should_panic(expected = "a reader fails")]
     fn a_reader_that_panics_does_not_hold_the_walk() {
-        let (started, starts) = std::sync::mpsc::channel();
-        let read = |_: &Path| -> Read<()> {
-            started.send(()).unwrap();
-            panic!("a reader fails")
-        };
+        let read = |_: &Path, _: &ReadAhead<(), ()>| -> Read<()> { panic!("a reader fails") };
         with_readers(2, read, |ahead| {
-            ahead.take(Path::new("a"), std::iter::once("b".into()));
-            starts.recv().unwrap();
-            assert_eq!(ahead.take(Path::new("b"), std::iter::empty()), None);
+            wait_until_served(ahead);
+            for folder in ["a", "b", "c", "d"] {
+                let (_, read) = ahead.take(folder.into(), &mut vec!["e".into()], |()| {});
+                assert_eq!(read, None);
+            }
         });
     }
 }

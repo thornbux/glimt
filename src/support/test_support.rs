@@ -44,6 +44,9 @@ static OWN_WRITER: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// test's clearing never drops its saves.
 static SAVED_LISTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// The folders that give their names slowly (`make_folder_slow`).
+static SLOW_FOLDERS: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
+
 /// The rules of every simulated share that a test has put over its folder. Every thread shares
 /// them, as the work that looks runs in threads of its own, and each share holds rules only for the
 /// names in its own folder.
@@ -2868,6 +2871,19 @@ pub(crate) fn shared_setting_set(changed: bool) {
         "a test changed a setting that every window of the process shares: hold \
          test_support::change_shared_settings() while it is changed"
     );
+}
+
+/// A listing of `dir` waits 5 ms for each name from now on, as on a slow server.
+pub(crate) fn make_folder_slow(dir: &std::path::Path) {
+    crate::support::threads::lock_even_if_poisoned(&SLOW_FOLDERS).push(dir.to_owned());
+}
+
+pub(crate) fn wait_in_slow_folder(dir: &std::path::Path) {
+    let slow =
+        crate::support::threads::lock_even_if_poisoned(&SLOW_FOLDERS).contains(&dir.to_owned());
+    if slow {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
 }
 
 #[cfg(test)]

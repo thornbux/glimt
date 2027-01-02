@@ -4302,8 +4302,7 @@ mod tests {
             let mut sent = parts.parts_sent();
             sent.on_a_share = on_a_share;
             let read = FolderReadWhole {
-                so_far: now,
-                first: 0,
+                images: now,
                 folder: Path::new("s"),
                 dirs: &[],
                 unseen: Some(&[]),
@@ -6907,8 +6906,7 @@ mod tests {
             .collect();
         (fed.so_far).extend(images.iter().map(|name| (name.clone(), None)));
         let read = listing::FolderReadWhole {
-            so_far: &fed.so_far,
-            first,
+            images: &fed.so_far[first..],
             folder: &rel,
             dirs: &dirs,
             unseen: Some(&[]),

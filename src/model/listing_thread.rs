@@ -6,8 +6,8 @@ use crate::model::folder::{file_size, modified, send_folder_sizes};
 use crate::model::folder::{send_sizes, send_sizes_unless_on_a_share};
 use crate::model::listing::{
     FolderRead, FolderReadWhole, FolderState, FoldersRead, ListedName, ListedTree, ListingCounter,
-    NameHashes, PassedOver, ReadAlone, ReadWhole, Rows, SortKey, Types, Unread, is_listed,
-    list_folder_counted, walk_tree,
+    NameHashes, PassedOver, ReadAlone, ReadWhole, Rows, SortKey, TreeSoFar, Types, Unread,
+    is_listed, list_folder_counted, walk_tree,
 };
 use crate::model::saved_list;
 use crate::model::saved_list::{ListKey, SaveTicket, SavedListUse};
@@ -224,6 +224,59 @@ impl PartsFrom {
     }
 }
 
+/// The images that the trees of several folders have given, by their paths in the one list.
+struct FoldersFound {
+    /// A folder given lies inside another one given, and is read twice.
+    nested: bool,
+    images: Vec<ListedName>,
+    /// The second read of a folder is no part.
+    read: HashSet<PathBuf>,
+}
+
+impl FoldersFound {
+    /// Adds what `tree`, at `at` in the list, has given since it was added last, and has all of it
+    /// sent. With a folder read twice, its images come only once it is read whole.
+    fn add(&mut self, at: &Path, tree: &TreeSoFar, send: impl FnOnce(&TreeSoFar)) {
+        let in_list = |images: &[ListedName]| -> Vec<ListedName> {
+            (images
+                .iter()
+                .map(|(n, id)| (at.join(n).into_os_string(), *id)))
+            .collect()
+        };
+        let first = self.images.len();
+        let whole = tree
+            .folder
+            .as_ref()
+            .map(|read| (at.join(read.folder), read));
+        let is_told = match &whole {
+            Some((folder, _)) => !self.read.insert(folder.clone()),
+            None => self.nested,
+        };
+        if is_told {
+            return;
+        }
+        let own = whole
+            .as_ref()
+            .map_or(Vec::new(), |(_, read)| in_list(read.images));
+        self.images.extend(match self.nested {
+            true => own.clone(),
+            false => in_list(&tree.images[tree.first..]),
+        });
+        let folder = whole.as_ref().map(|(folder, read)| FolderReadWhole {
+            images: &own,
+            folder,
+            dirs: read.dirs,
+            unseen: read.unseen,
+            types: read.types,
+        });
+        send(&TreeSoFar {
+            images: &self.images,
+            first,
+            folder,
+        });
+    }
+}
+
 /// What a listing thread reads with, and where it sends the list and then the sizes.
 pub(super) struct Listing {
     /// The folder listed, or the one the paths of a collection or of several folders are relative
@@ -270,28 +323,15 @@ impl Listing {
         let mut files: Vec<ListedName> = Vec::new();
         let nested = (folders.iter()).any(|d| folders.iter().any(|o| o != d && d.starts_with(o)));
         let mut sent = self.parts.parts_sent();
-        let mut so_far: Vec<ListedName> = Vec::new();
-        // A folder inside another one given is read twice, and its second read is no part.
-        let mut folders_read: HashSet<PathBuf> = HashSet::new();
+        let mut found = FoldersFound {
+            nested,
+            images: Vec::new(),
+            read: HashSet::new(),
+        };
         for d in folders {
             let at = d.strip_prefix("/").unwrap_or(d).to_path_buf();
-            let mut part = |read: &FolderReadWhole| {
-                let folder = at.join(read.folder);
-                if !folders_read.insert(folder.clone()) {
-                    return;
-                }
-                let first = so_far.len();
-                let images = read.so_far[read.first..].iter();
-                so_far.extend(images.map(|(n, id)| (at.join(n).into_os_string(), *id)));
-                let read = FolderReadWhole {
-                    so_far: &so_far,
-                    first,
-                    folder: &folder,
-                    dirs: read.dirs,
-                    unseen: read.unseen,
-                    types: read.types,
-                };
-                self.send_part(&read, &mut sent, &part_tx);
+            let mut part = |tree: &TreeSoFar| {
+                found.add(&at, tree, |all| self.send_part(all, &mut sent, &part_tx));
             };
             // In the order they were found, as what the parts looked at is kept by that order.
             let listed = match self.recursive {
@@ -331,7 +371,7 @@ impl Listing {
         }
         let mut known = Vec::new();
         if self.recursive {
-            files = so_far;
+            files = found.images;
             known = sent.take_keys();
         }
         // A folder inside another one given has its images listed once.
@@ -476,23 +516,25 @@ impl Listing {
     /// time ago.
     fn send_part(
         &self,
-        read: &FolderReadWhole,
+        found: &TreeSoFar,
         sent: &mut PartsSent,
         part_tx: &mpsc::SyncSender<TreePart>,
     ) {
-        sent.listed_before.note_folder(read, &mut sent.read_whole);
+        if let Some(folder) = &found.folder {
+            (sent.listed_before).note_folder(folder, &mut sent.read_whole);
+        }
         if sent.last.is_some_and(|(t, wait)| t.elapsed() < wait) {
             return;
         }
         let began = Instant::now();
-        let Some(part) = sent.next_part(read.so_far) else {
+        let Some(part) = sent.next_part(found.images) else {
             return;
         };
         // When the channel is full, this part is left out, and its new images and folders go with
         // the next one. What was looked at of its images stays.
         match part_tx.try_send(part) {
             Ok(()) => {
-                sent.part_sent(read.so_far.len());
+                sent.part_sent(found.images.len());
                 self.ctx.request_repaint();
             }
             Err(mpsc::TrySendError::Full(part) | mpsc::TrySendError::Disconnected(part)) => {
@@ -723,7 +765,7 @@ impl Listing {
                         self.ctx.request_repaint();
                     }
                 },
-                |read| self.send_part(read, &mut sent, &part_tx),
+                |found| self.send_part(found, &mut sent, &part_tx),
             ),
             false => self.list_alone(),
         };
