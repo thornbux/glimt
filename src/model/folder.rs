@@ -158,8 +158,9 @@ pub(crate) struct Folder {
     /// Whether the tree was read whole before the listing that runs. The parts clear `listed_as`,
     /// so it is taken when the listing starts.
     tree_read_before: ListRead,
-    /// The folders that the last listing could not read. They are not watched, so a listing of some
-    /// of the tree's folders tries them again too.
+    /// What the last listing could not read: folders, and entries that could not be looked at, or
+    /// their folder when they were many. All but such a folder are not watched, so a listing of
+    /// some of the tree's folders tries them again too.
     left_out: Vec<PathBuf>,
     /// What a listing of some of the tree's folders goes by.
     tree_names: TreeNames,
@@ -3570,6 +3571,16 @@ mod tests {
         // "su" is no folder of "sub/b.png".
         send(&mut app, "su");
         assert_eq!(app.list.files(), ["a.png", "c.png"]);
+        // The listing did not learn whether a file of the part left out has an identity.
+        for (part, known) in [
+            ("c.png", crate::model::list::IdentityInTheList::NotListedYet),
+            ("sub", crate::model::list::IdentityInTheList::NoneOnThisDisk),
+        ] {
+            app.list.note_shown_before_its_listing("c.png".into());
+            send(&mut app, part);
+            let at = app.list.files().iter().position(|f| f == "c.png").unwrap();
+            assert_eq!(app.list.identity_in_the_list(at), known);
+        }
     }
 
     /// The risks: an action on a file that is no longer there, a saved list shown in place of the
@@ -5568,12 +5579,17 @@ mod tests {
         fs::remove_file(tree.join("sub/b.png")).unwrap();
         let with_them = ["a.png", "elsewhere/e.png", "sub/link.png", "z.png"];
         let links = [tree.join("sub/link.png"), tree.join("z.png")];
-        // First the folder that changed alone, and then the whole tree.
+        // First the folder that changed alone, and then the whole tree. After a change elsewhere,
+        // what still fails does not have the whole tree read again.
         for (reads, not_seen) in [
             (super::ListingReads::Folders([tree.join("sub")].into()), 1),
             (super::ListingReads::Whole, 2),
+            (
+                super::ListingReads::Folders([tree.join("elsewhere")].into()),
+                2,
+            ),
         ] {
-            if not_seen == 2 {
+            if reads == super::ListingReads::Whole {
                 share.fails(&links[1], libc::EIO);
             }
             app.start_listing_of(&ctx, reads);
@@ -5588,6 +5604,7 @@ mod tests {
             let mut left_out = app.folder.left_out.clone();
             left_out.sort();
             assert_eq!(left_out, links[..not_seen]);
+            assert!(!app.folder.wants_relist(), "the whole tree is read again");
             let told = app.notice.text().unwrap_or_default();
             let name = links[not_seen - 1].file_name().unwrap().to_str().unwrap();
             assert!(told.contains(name), "{told}");

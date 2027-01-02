@@ -2359,6 +2359,13 @@ fn walk_tree_with(
     Ok(((own, out, read, left_out), passed))
 }
 
+/// Adds an entry that could not be looked at to `unseen`, up to one more than `keep_unseen` keeps.
+fn keep_some(unseen: &mut Vec<UnseenEntry>, found: EntryFound) {
+    if unseen.len() <= MOST_UNSEEN_KEPT {
+        unseen.extend(found.unseen());
+    }
+}
+
 /// Adds to `left_out` what could not be looked at in the folder `dir`: each entry, or the folder
 /// once when they are more than `MOST_UNSEEN_KEPT`, as on a share that gives no entry's type and
 /// dropped. Returns their names, or `None` when they were too many.
@@ -2390,7 +2397,7 @@ fn list_for_walk(
     let mut unseen = Vec::new();
     let found = &mut |found: EntryFound| {
         has_link.store(true, std::sync::atomic::Ordering::Relaxed);
-        unseen.extend(found.unseen());
+        keep_some(&mut unseen, found);
     };
     let listed = list_folder_after(folder, types, before_each, found, counted);
     (listed, unseen)
@@ -2471,7 +2478,7 @@ pub(crate) fn list_folder_counted(
     left_out: &mut Vec<Unread>,
 ) -> std::io::Result<(Vec<PathBuf>, Vec<ListedName>)> {
     let mut unseen = Vec::new();
-    let found = &mut |found: EntryFound| unseen.extend(found.unseen());
+    let found = &mut |found: EntryFound| keep_some(&mut unseen, found);
     let listed = list_folder_after(dir, types, &mut || {}, found, Some(counted))?;
     keep_unseen(dir, unseen, left_out);
     Ok(listed)

@@ -109,8 +109,7 @@ pub(crate) type ListingNumber = u64;
 #[derive(Default)]
 pub(super) struct TreeKnown {
     pub(super) watched: FoldersRead,
-    /// The folders that could not be read. They are not watched, so they are tried again with the
-    /// folders that changed.
+    /// As `Folder::left_out`.
     pub(super) left_out: Vec<PathBuf>,
     pub(super) names: TreeNames,
 }
@@ -506,13 +505,38 @@ impl Listing {
         sent.last = Some((Instant::now(), wait));
     }
 
-    /// Returns the folders to read of `changed` and of those left out before, each above those
-    /// below it. For one that is gone, or whose name something else has taken, it is the nearest
-    /// folder above it that is still there. So it is for one that is not in the tree any more, as a
-    /// hidden folder that no link leads to would come back into the list. `None` when the whole
-    /// tree has to be read: the open folder is gone, there is a new mount below it, or the names
-    /// need it (`TreeNames::need_the_whole_tree`).
-    fn folders_to_walk(&self, changed: &BTreeSet<PathBuf>) -> Option<Vec<PathBuf>> {
+    /// Returns what was left out before and still gives an error, with the error, but for what has
+    /// `changed`. Reading its folder again would leave it out again, and for a link the whole tree
+    /// is read with the open folder, so a link that leads to a dead mount would cost that at each
+    /// change.
+    fn still_left_out(&self, changed: &BTreeSet<PathBuf>) -> Vec<Unread> {
+        let mut gate = listing::ReadsFirst::for_files_anywhere(&self.awaited);
+        (self.known.left_out.iter())
+            .filter(|path| !changed.contains(*path))
+            .filter_map(|path| {
+                gate.before_a_look(path);
+                match look_through(path) {
+                    // One that the user may not look at is told no more.
+                    Look::CannotTell(e, _) if e.kind() != std::io::ErrorKind::PermissionDenied => {
+                        Some((path.clone(), e))
+                    }
+                    Look::There(..) | Look::Gone(_) | Look::CannotTell(..) => None,
+                }
+            })
+            .collect()
+    }
+
+    /// Returns the folders to read of `changed` and of those left out before, but for the ones
+    /// `still_left_out`, each above those below it. For one that is gone, or whose name something
+    /// else has taken, it is the nearest folder above it that is still there. So it is for one that
+    /// is not in the tree any more, as a hidden folder that no link leads to would come back into
+    /// the list. `None` when the whole tree has to be read: the open folder is gone, there is a new
+    /// mount below it, or the names need it (`TreeNames::need_the_whole_tree`).
+    fn folders_to_walk(
+        &self,
+        changed: &BTreeSet<PathBuf>,
+        still_left_out: &[Unread],
+    ) -> Option<Vec<PathBuf>> {
         let mounts = crate::files::base::mounts::mounts_below_or_test(&self.dir);
         if !mounts.is_subset(&self.known.names.mounts) {
             return None;
@@ -522,7 +546,9 @@ impl Listing {
         let watched = self.known.watched.iter().map(|w| &w.0);
         let in_the_tree: HashSet<&Path> =
             (watched.chain(&self.known.left_out).map(PathBuf::as_path)).collect();
-        let asked: BTreeSet<&PathBuf> = changed.iter().chain(&self.known.left_out).collect();
+        let still: HashSet<&PathBuf> = still_left_out.iter().map(|(path, _)| path).collect();
+        let answers = (self.known.left_out.iter()).filter(|path| !still.contains(path));
+        let asked: BTreeSet<&PathBuf> = changed.iter().chain(answers).collect();
         for folder in asked {
             let mut folder = folder.as_path();
             loop {
@@ -665,12 +691,15 @@ impl Listing {
         if let (SavedListUse::ShowThenSave(_), Some(key)) = (&self.saved, &key) {
             self.send_saved_list(key);
         }
-        let starts = match &self.reads {
-            ListingReads::Whole => None,
-            ListingReads::Folders(changed) => match self.folders_to_walk(changed) {
-                None => return self.send_nothing_found(NothingFound::WholeNeeded),
-                starts => starts,
-            },
+        let (starts, mut still_left_out) = match &self.reads {
+            ListingReads::Whole => (None, Vec::new()),
+            ListingReads::Folders(changed) => {
+                let still = self.still_left_out(changed);
+                match self.folders_to_walk(changed, &still) {
+                    None => return self.send_nothing_found(NothingFound::WholeNeeded),
+                    starts => (starts, still),
+                }
+            }
         };
         // Before the walk, so that a mount made during it is seen later.
         let mounts = match self.recursive {
@@ -700,11 +729,18 @@ impl Listing {
         if self.stop.load(Ordering::Relaxed) {
             return;
         }
-        let ((dirs, files, read, left_out), passed_over) = match listed {
+        let ((dirs, files, read, mut left_out), passed_over) = match listed {
             Ok(listed) => listed,
             Err(unread) => return self.send_unread(unread),
         };
         if starts.is_some() {
+            // The walk tells itself of what is in a folder it read.
+            let was_read: HashSet<&Path> = read.iter().map(|(path, _)| path.as_path()).collect();
+            still_left_out.retain(|(path, _)| {
+                !was_read.contains(path.as_path())
+                    && !path.parent().is_some_and(|at| was_read.contains(at))
+            });
+            left_out.append(&mut still_left_out);
             let (files, read) = ((dirs, files, before), (read, left_out));
             return self.send_folders_read_again(files, read, passed_over, sent, &part_tx);
         }
