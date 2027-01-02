@@ -25,9 +25,9 @@ const TRIED_AGAIN_AFTER: Duration = Duration::from_secs(10);
 /// most.
 const TRIED_AGAIN_AT_LAST: Duration = Duration::from_secs(120);
 
-/// How long a folder is read before others go before it, so that a tree read fast comes in
-/// order. It is longer than the second that a reader waits at most for an image before it
-/// begins.
+/// How long the walk waits for a folder, from when its reading began or, before that, from when
+/// the walk came to it, before others go before it, so that a tree read fast comes in order. It
+/// is longer than the second that a reader waits at most for an image before it begins.
 const HOLDS_OTHERS_FOR: Duration = Duration::from_millis(1500);
 
 /// What a reader read of a folder.
@@ -187,8 +187,8 @@ impl Pace {
 }
 
 impl<T, E> ReadAhead<T, E> {
-    /// The folder that the walk takes now, with what a reader read of it: `folder`, or while that
-    /// one has been read for a while, one of the next in `todo` that is read already. `folder`
+    /// The folder that the walk takes now, with what a reader read of it: `folder`, or once the
+    /// walk has waited for it a while, one of the next in `todo` that is read already. `folder`
     /// then goes back into `todo`, whose last is the next. So a large folder on a slow share holds
     /// back none of the others. With `None` the walk must read the folder itself. Until then
     /// `early` gets what comes of the folders being read.
@@ -203,10 +203,10 @@ impl<T, E> ReadAhead<T, E> {
         }
         let mut folders = lock_even_if_poisoned(&self.folders);
         // Few enough that the folders read take little memory.
-        let ahead = (2 * folders.pace.at_once).saturating_sub(folders.read.len());
+        let ahead = 2 * folders.pace.at_once;
         let is_new =
             |f: &&PathBuf| !folders.reading.contains_key(*f) && !folders.read.contains_key(*f);
-        let next = todo.iter().rev().filter(is_new).take(ahead);
+        let next = todo.iter().rev().take(ahead).filter(is_new);
         let mut wanted: Vec<PathBuf> = (Some(&folder).filter(is_new).into_iter().chain(next))
             .cloned()
             .collect();
@@ -666,6 +666,36 @@ mod tests {
                 }
             }
             assert_eq!((took.len(), came), (all, vec!["some", "the rest"]));
+        });
+    }
+
+    /// The folders beside one are read before the walk comes to the folders inside it. Risk: those
+    /// read already count against the ones to read, and a deep tree is read one folder at a time.
+    #[test]
+    fn folders_read_already_take_no_reader_from_those_further_down() {
+        let (begins, begun) = std::sync::mpsc::channel();
+        let (go, gone) = std::sync::mpsc::channel::<()>();
+        let gone = Mutex::new(gone);
+        let read = |folder: &Path, _: &ReadAhead<(), ()>| {
+            begins.send(()).unwrap();
+            if folder.starts_with("deep") {
+                let _ = lock_even_if_poisoned(&gone).recv_timeout(Duration::from_secs(20));
+            }
+            read_whole(())
+        };
+        with_readers(2, read, |ahead| {
+            let mut todo: Vec<PathBuf> = (0..40).map(|n| n.to_string().into()).collect();
+            ahead.take("first".into(), &mut todo, |()| {});
+            let soon = || begun.recv_timeout(Duration::from_secs(10)).unwrap();
+            (0..=2 * AT_FIRST).for_each(|_| soon());
+            todo.extend((0..4).map(|n| format!("deep/{n}").into()));
+            let folder = todo.pop().unwrap();
+            std::thread::scope(|s| {
+                s.spawn(|| ahead.take(folder, &mut todo, |()| {}));
+                // Both readers are in the folders further down before either may go on.
+                (0..2).for_each(|_| soon());
+                drop(go);
+            });
         });
     }
 

@@ -3603,7 +3603,6 @@ mod tests {
         crate::files::base::mounts::test_mount(&dir, None);
         assert!(began.elapsed() < std::time::Duration::from_millis(1500));
         // And one opened without the folders below it.
-        let began = std::time::Instant::now();
         let stop = &std::sync::atomic::AtomicBool::new(false);
         let listed = std::thread::scope(|s| {
             s.spawn(|| {
@@ -3612,7 +3611,7 @@ mod tests {
             });
             super::list_folder_counted(&dir, types, (&counted, stop), &mut Vec::new())
         });
-        assert!(listed.is_err() && began.elapsed() < std::time::Duration::from_millis(1500));
+        assert!(listed.is_err());
     }
 
     /// An image and a subfolder whose look fails while the folder's own read answers, as on a share

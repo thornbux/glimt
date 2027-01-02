@@ -26,8 +26,8 @@ use std::time::{Duration, Instant};
 pub(super) const MOST_FOLDERS_READ_AGAIN: usize = 1_000;
 
 pub(crate) struct TreePart {
-    /// The first folder is read whole, and a part before held some of its images, in the order that
-    /// the share gave them.
+    /// The first folder with images is read whole, and a part before held some of them, in the
+    /// order that the share gave them.
     pub(super) has_first_folder: bool,
     /// The images new to the list since the part before, in the listing's order.
     pub(super) rows: Rows,
@@ -526,7 +526,7 @@ impl Listing {
     ) {
         if let Some(folder) = &found.folder {
             (sent.listed_before).note_folder(folder, &mut sent.read_whole);
-            sent.note_folder_read();
+            sent.note_folder_read(folder.images.len());
         }
         if sent.last.is_some_and(|(t, wait)| t.elapsed() < wait) {
             return;
@@ -854,7 +854,7 @@ pub(super) struct PartsSent {
     pub(super) on_a_share: bool,
     /// When it sent the last part, and how long it waits before the next.
     last: Option<(Instant, Duration)>,
-    /// Whether a folder was read whole, and whether the window is still to be told so
+    /// Whether a folder with images was read whole, and whether the window is still to be told so
     /// (`TreePart::has_first_folder`).
     first_folder: (bool, bool),
     /// How many of the images found so far the parts sent have held.
@@ -933,8 +933,8 @@ impl PartsSent {
         })
     }
 
-    pub(super) fn note_folder_read(&mut self) {
-        if !self.first_folder.0 {
+    pub(super) fn note_folder_read(&mut self, images: usize) {
+        if images > 0 && !self.first_folder.0 {
             self.first_folder = (true, self.up_to > 0);
         }
     }

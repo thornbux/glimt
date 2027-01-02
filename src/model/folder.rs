@@ -5020,9 +5020,11 @@ mod tests {
             let images: Vec<super::ListedName> = ["m.png", "a.png", "s/b.png"]
                 .map(|f| (f.into(), None))
                 .to_vec();
+            // The top folder holds none.
+            sent.note_folder_read(0);
             let told = [(1, !early), (2, true), (3, true)].map(|(n, is_whole)| {
                 if is_whole {
-                    sent.note_folder_read();
+                    sent.note_folder_read(1);
                 }
                 let part = sent.next_part(&images[..n]).unwrap();
                 sent.part_sent(n);
