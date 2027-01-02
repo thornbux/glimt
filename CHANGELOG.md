@@ -5,6 +5,14 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- With Include Subfolders on a slow share, the images of a large folder show and are counted as their names
+  come, and the folders after it no longer wait for it. The list stood still until the whole folder was read,
+  which took half an hour for 100,000 images on one server.
+- Another folder opened while a large one is read from a share ends that reading at once. It went on to the
+  folder's end, and both waited for the same disk.
+
 ## [1.7.0] - 2027-01-02
 
 ### Fixed
