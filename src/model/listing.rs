@@ -1737,16 +1737,33 @@ impl ListingCounter {
         }
     }
 
-    fn folder_read_ahead(&self, files: &[ListedName]) {
-        self.folder_opened().done();
-        self.images_read_ahead(files);
+    fn images_shown<'a>(&self, files: impl Iterator<Item = &'a OsString>) -> usize {
+        files.filter(|f| self.shown.hold_name(Path::new(f))).count()
     }
 
     /// Of a folder that is counted once it is read whole.
     fn images_read_ahead(&self, files: &[ListedName]) {
-        let shown = |(f, _): &&ListedName| self.shown.hold_name(Path::new(f));
-        let images = files.iter().filter(shown).count();
+        let images = self.images_shown(files.iter().map(|(f, _)| f));
         (self.counts.images).fetch_add(images, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Of a folder read whole, whose names in `early` were counted as they came. What the walk read
+    /// itself is counted too, and by another name than the early ones when it came through a link.
+    fn folder_told(
+        &self,
+        files: &[ListedName],
+        early: Option<&HashSet<OsString>>,
+        (was_ahead, is_through_link): (bool, bool),
+    ) {
+        use std::sync::atomic::Ordering::Relaxed;
+        if was_ahead {
+            self.folder_opened().done();
+            let is_new = |f: &&OsString| early.is_none_or(|early| !early.contains(*f));
+            let images = self.images_shown(files.iter().map(|(f, _)| f).filter(is_new));
+            self.counts.images.fetch_add(images, Relaxed);
+        } else if is_through_link && let Some(early) = early {
+            (self.counts.images).fetch_sub(self.images_shown(early.iter()), Relaxed);
+        }
     }
 }
 
@@ -1839,9 +1856,12 @@ impl EarlyNames {
 /// The images of a tree in the order they came, each told once.
 struct ImagesFound<Part> {
     images: Vec<ListedName>,
-    /// The folders whose images all came before the folder was read whole. One whose reading failed
-    /// stays, and its images found stay in the list, as those of a folder left out do.
-    early: HashSet<PathBuf>,
+    /// The names that came of each folder not told whole yet. Those of a folder whose reading
+    /// failed stay in the list, as those of a folder left out do.
+    early: HashMap<PathBuf, HashSet<OsString>>,
+    /// The folders that the walk read itself through a link. A reader may read the same one by its
+    /// own name, and what it gives is then told already.
+    through_links: HashSet<PathBuf>,
     part: Part,
 }
 
@@ -1849,21 +1869,20 @@ impl<Part: FnMut(&TreeSoFar)> ImagesFound<Part> {
     fn new(part: Part) -> Self {
         ImagesFound {
             images: Vec::new(),
-            early: HashSet::new(),
+            early: HashMap::new(),
+            through_links: HashSet::new(),
             part,
         }
     }
 
-    fn came_early(&self, folder: &Path) -> bool {
-        self.early.contains(folder)
-    }
-
     fn early(&mut self, folder: &Path, names: Vec<ListedName>) {
         let first = self.images.len();
-        self.images.extend(in_folder(folder, names));
-        if !self.came_early(folder) {
-            self.early.insert(folder.to_path_buf());
+        let came = names.iter().map(|(name, _)| name.clone());
+        match self.early.get_mut(folder) {
+            Some(before) => before.extend(came),
+            None => drop(self.early.insert(folder.to_path_buf(), came.collect())),
         }
+        self.images.extend(in_folder(folder, names));
         (self.part)(&TreeSoFar {
             images: &self.images,
             first,
@@ -1874,15 +1893,23 @@ impl<Part: FnMut(&TreeSoFar)> ImagesFound<Part> {
     fn whole(
         &mut self,
         files: Vec<ListedName>,
-        (folder, dirs): (&Path, &[PathBuf]),
+        (folder, dirs, is_through_link): (&Path, &[PathBuf], bool),
         unseen: Option<&[OsString]>,
         types: Types,
     ) {
+        if is_through_link {
+            self.through_links.insert(folder.to_path_buf());
+        }
         let first = self.images.len();
+        let early = self.early.remove(folder).unwrap_or_default();
         let mut own = Vec::new();
-        match self.early.remove(folder) {
-            true => own.extend(in_folder(folder, files)),
-            false => self.images.extend(in_folder(folder, files)),
+        if early.is_empty() {
+            self.images.extend(in_folder(folder, files));
+        } else {
+            let new = files.iter().filter(|(name, _)| !early.contains(name));
+            self.images
+                .extend(in_folder(folder, new.cloned().collect()));
+            own.extend(in_folder(folder, files));
         }
         let images = match own.is_empty() {
             true => &self.images[first..],
@@ -2432,8 +2459,11 @@ fn walk_tree_with(
         |folder| passed.borrow_mut().push(folder),
         |folder, todo| {
             let (folder, mut read) = ahead.take(folder, todo, |(rel, names)| {
-                counted.images_read_ahead(&names);
-                found.borrow_mut().early(&rel, names);
+                let mut found = found.borrow_mut();
+                if !found.through_links.contains(&rel) {
+                    counted.images_read_ahead(&names);
+                    found.early(&rel, names);
+                }
             });
             named.replace(Some(folder.clone()));
             was_ahead.set(read.is_some());
@@ -2461,12 +2491,10 @@ fn walk_tree_with(
         // One that was gone is not counted, as `list_folder_after` counts none either.
         // A look at it may have failed before its read worked.
         let was_there = state != FolderState::default() || !(dirs.is_empty() && files.is_empty());
+        let is_link = named.borrow().is_none();
         let mut found = found.borrow_mut();
-        if was_ahead.get() && was_there {
-            // Those that came early are counted.
-            let counted_already = found.came_early(&rel);
-            counted.folder_read_ahead(if counted_already { &[] } else { &files });
-        }
+        let how = (was_ahead.get() && was_there, is_link);
+        counted.folder_told(&files, found.early.get(&*rel), how);
         read.push((dir.join(&rel), state));
         let is_top = rel.as_os_str().is_empty();
         if is_top && let Some(top) = top.take() {
@@ -2476,7 +2504,7 @@ fn walk_tree_with(
         if on_a_share {
             wait_for_reads_that_go_first(stop, awaited, None, WALK_WAITS_FOR_IMAGES_AT_MOST);
         }
-        found.whole(files, (&rel, &dirs), unseen.as_deref(), types);
+        found.whole(files, (&rel, &dirs, is_link), unseen.as_deref(), types);
         if is_top {
             own = dirs;
         }
@@ -2637,16 +2665,16 @@ pub fn list_folder(dir: &Path, types: Types) -> std::io::Result<(Vec<PathBuf>, V
 }
 
 /// As `list_folder`, with the images counted as they are found, and what could not be looked at
-/// added to `left_out`.
+/// added to `left_out`. An error once `stop` is set.
 pub(crate) fn list_folder_counted(
     dir: &Path,
     types: Types,
-    counted: &ListingCounter,
+    (counted, stop): (&ListingCounter, &std::sync::atomic::AtomicBool),
     left_out: &mut Vec<Unread>,
 ) -> std::io::Result<(Vec<PathBuf>, Vec<ListedName>)> {
     let mut unseen = Vec::new();
     let found = &mut |found: EntryFound| keep_some(&mut unseen, found);
-    let listed = list_folder_after(dir, types, &mut |_, _| Ok(()), found, Some(counted))?;
+    let listed = list_folder_after(dir, types, &mut |_, _| goes_on(stop), found, Some(counted))?;
     keep_unseen(dir, unseen, left_out);
     Ok(listed)
 }
@@ -3521,6 +3549,34 @@ mod tests {
         }
     }
 
+    /// The link is read at once, and the folder it leads to slowly by its own name. Risk: each
+    /// image of it is in the list twice, and an operation on them gets each file twice.
+    #[test]
+    fn a_slow_folder_that_a_link_leads_to_is_listed_once() {
+        for (link, after) in [("a", false), ("z", true)] {
+            let dir = fs::canonicalize(temp_dir()).unwrap();
+            fs::create_dir_all(dir.join("m")).unwrap();
+            (0..400).for_each(|i| fs::write(dir.join(format!("m/{i}.jpg")), "x").unwrap());
+            std::os::unix::fs::symlink("m", dir.join(link)).unwrap();
+            crate::support::test_support::make_folder_slow(&dir.join("m"));
+            crate::files::base::mounts::test_mount(&dir, Some("cifs"));
+            let (counted, progress) = super::ListingCounter::new(super::Types::IMAGES);
+            let mut told = 0;
+            let part = |p: &super::TreeSoFar| {
+                told += p.images.len() - p.first;
+            };
+            let types = super::Types::EVERY;
+            let whole = (dir.as_path(), None);
+            let (stop, awaited) = Default::default();
+            let tree = super::walk_tree(whole, types, &stop, &awaited, &counted, |_| {}, part);
+            crate::files::base::mounts::test_mount(&dir, None);
+            let files = tree.unwrap().0.1;
+            let names: std::collections::HashSet<_> = files.iter().map(|f| &f.0).collect();
+            assert_eq!((files.len(), names.len(), told), (400, 400, 400), "{after}");
+            assert_eq!(progress.folders_and_images().1, 400, "{after}");
+        }
+    }
+
     /// Risk: the folder left is read for a quarter of an hour more, while the one opened waits for
     /// the same slow disk.
     #[test]
@@ -3546,6 +3602,17 @@ mod tests {
         );
         crate::files::base::mounts::test_mount(&dir, None);
         assert!(began.elapsed() < std::time::Duration::from_millis(1500));
+        // And one opened without the folders below it.
+        let began = std::time::Instant::now();
+        let stop = &std::sync::atomic::AtomicBool::new(false);
+        let listed = std::thread::scope(|s| {
+            s.spawn(|| {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            });
+            super::list_folder_counted(&dir, types, (&counted, stop), &mut Vec::new())
+        });
+        assert!(listed.is_err() && began.elapsed() < std::time::Duration::from_millis(1500));
     }
 
     /// An image and a subfolder whose look fails while the folder's own read answers, as on a share
@@ -3607,7 +3674,13 @@ mod tests {
         // And in a folder without those below it.
         let (counted, _) = super::ListingCounter::new(super::Types::EVERY);
         let mut left_out = Vec::new();
-        super::list_folder_counted(&dir, super::Types::EVERY, &counted, &mut left_out).unwrap();
+        super::list_folder_counted(
+            &dir,
+            super::Types::EVERY,
+            (&counted, &Default::default()),
+            &mut left_out,
+        )
+        .unwrap();
         assert_eq!(left_out.len(), 2);
     }
 
@@ -3749,14 +3822,25 @@ mod tests {
         // A file is no folder, and cannot be read as one.
         let not_a_folder = dir.join("a/0.jpg");
         assert!(
-            super::list_folder_counted(&not_a_folder, types, &counted, &mut Vec::new()).is_err()
+            super::list_folder_counted(
+                &not_a_folder,
+                types,
+                (&counted, &Default::default()),
+                &mut Vec::new()
+            )
+            .is_err()
         );
         assert_eq!(progress.folders_and_images(), (0, 0));
         // The walk goes on past b, which cannot be read, and counts the top, a and c.
         let failing = dir.join("b");
         let list = |folder: &std::path::Path, types| match folder == failing {
             true => Err(io::Error::from(io::ErrorKind::PermissionDenied)),
-            false => super::list_folder_counted(folder, types, &counted, &mut Vec::new()),
+            false => super::list_folder_counted(
+                folder,
+                types,
+                (&counted, &Default::default()),
+                &mut Vec::new(),
+            ),
         };
         let real = |p: &std::path::Path| fs::canonicalize(p);
         let walked = super::walk_by(
@@ -3777,7 +3861,13 @@ mod tests {
         assert_eq!(progress.folders_and_images(), (3, 3));
         // The listing before, told to stop, still counts into its own counts alone.
         let (_newer_counter, newer) = super::ListingCounter::new(super::Types::IMAGES);
-        super::list_folder_counted(&dir.join("a"), types, &counted, &mut Vec::new()).unwrap();
+        super::list_folder_counted(
+            &dir.join("a"),
+            types,
+            (&counted, &Default::default()),
+            &mut Vec::new(),
+        )
+        .unwrap();
         assert_eq!(newer.folders_and_images(), (0, 0));
         assert_eq!(progress.folders_and_images(), (4, 5));
     }

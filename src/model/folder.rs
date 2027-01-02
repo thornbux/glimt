@@ -1675,11 +1675,27 @@ impl crate::App {
             let anew = part.list_sorted_anew;
             let rows = self.by_types_shown_now(part.rows);
             self.take_listing(ctx, rows, false, (&part.read, anew));
+            if part.has_first_folder {
+                self.go_to_first_of_tree(ctx);
+            }
             took_parts = true;
         }
         if took_parts {
             let took = u64::try_from(began.elapsed().as_micros()).unwrap_or(u64::MAX);
             self.folder.part_taken_in.store(took, Ordering::Relaxed);
+        }
+    }
+
+    /// Glimt showed the first image that a slow share gave by itself. Once the first folder is
+    /// read, it goes to the list's first image, unless the user chose another meanwhile.
+    fn go_to_first_of_tree(&mut self, ctx: &egui::Context) {
+        let shown = self.list.files().get(self.list.shown());
+        if shown.is_some()
+            && self.folder.first_part_shown.as_ref() == shown
+            && !self.slideshow.is_running()
+        {
+            self.show_file(ctx, 0);
+            self.folder.first_part_shown = self.list.files().first().cloned();
         }
     }
 
@@ -4977,6 +4993,45 @@ mod tests {
         assert_eq!(known(&app), None);
     }
 
+    /// Risk: a tree on a slow share stays at the image that the server happened to give first,
+    /// until the whole tree is read.
+    #[test]
+    fn a_tree_goes_to_its_first_image_once_its_first_folder_is_read() {
+        let dir = temp_dir();
+        for user_moves in [false, true] {
+            let (mut app, ctx) = app_on(&dir);
+            wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
+            let listed = |names: &[&str]| names.iter().map(|f| ((*f).into(), None)).collect();
+            app.take_listed_files(&ctx, listed(&["m.png", "n.png"]), false);
+            app.take_listed_files(&ctx, listed(&["a.png"]), false);
+            assert_eq!(app.list.files()[app.list.shown()], "m.png");
+            if user_moves {
+                app.show_file(&ctx, 2);
+            }
+            app.go_to_first_of_tree(&ctx);
+            let shown = if user_moves { "n.png" } else { "a.png" };
+            assert_eq!(app.list.files()[app.list.shown()], shown);
+        }
+        // The thread tells the window so once, and only when some came early.
+        for (early, tells) in [(true, [false, true, false]), (false, [false; 3])] {
+            let (app, _) = app_on(&dir);
+            let order = (listing::Sort::Name, true, true);
+            let mut sent = app.parts_from(order, Default::default()).parts_sent();
+            let images: Vec<super::ListedName> = ["m.png", "a.png", "s/b.png"]
+                .map(|f| (f.into(), None))
+                .to_vec();
+            let told = [(1, !early), (2, true), (3, true)].map(|(n, is_whole)| {
+                if is_whole {
+                    sent.note_folder_read();
+                }
+                let part = sent.next_part(&images[..n]).unwrap();
+                sent.part_sent(n);
+                part.has_first_folder
+            });
+            assert_eq!(told, tells, "early {early}");
+        }
+    }
+
     /// Risk: an image that cannot be decoded is read again for each part, and the tree on a slow
     /// share took twice as long to read.
     #[test]
@@ -5142,7 +5197,6 @@ mod tests {
         // On a share, with an image awaited, the walk waits a second between folders, so each
         // folder comes in a part of its own.
         crate::files::base::mounts::test_mount(&dir, Some("cifs"));
-        (app.decoding.images_awaited()).set(vec![dir.join("awaited.png")]);
         app.config.slideshow_subfolders = true;
         app.config.slideshow_random = false;
         app.config.slideshow_delay = 3600;
@@ -5155,6 +5209,8 @@ mod tests {
             && let Some(part) = app.folder.wait_for_part()
         {
             parts.push(part);
+            // Another image, as the walk waits for each for five seconds at most.
+            (app.decoding.images_awaited()).set(vec![dir.join("awaited.png")]);
         }
         crate::files::base::mounts::test_mount(&dir, None);
         let names_of =

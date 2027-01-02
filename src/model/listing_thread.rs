@@ -26,6 +26,9 @@ use std::time::{Duration, Instant};
 pub(super) const MOST_FOLDERS_READ_AGAIN: usize = 1_000;
 
 pub(crate) struct TreePart {
+    /// The first folder is read whole, and a part before held some of its images, in the order that
+    /// the share gave them.
+    pub(super) has_first_folder: bool,
     /// The images new to the list since the part before, in the listing's order.
     pub(super) rows: Rows,
     /// The folders read whole where the list may hold a name that is gone.
@@ -211,6 +214,7 @@ impl PartsFrom {
                 on_a_share,
             ),
             last: None,
+            first_folder: (false, false),
             up_to: 0,
             listed_before: std::mem::take(&mut self.listed_before).sorted(),
             read_whole: ReadWhole::default(),
@@ -350,7 +354,7 @@ impl Listing {
                 false => {
                     let tree = vec![(d.clone(), only_time(d))];
                     let mut unseen = Vec::new();
-                    (list_folder_counted(d, self.types, &self.counted, &mut unseen))
+                    (list_folder_counted(d, self.types, (&self.counted, &self.stop), &mut unseen))
                         .map(|(_, files)| (files, tree, unseen))
                         .map_err(|e| (d.clone(), e))
                 }
@@ -522,6 +526,7 @@ impl Listing {
     ) {
         if let Some(folder) = &found.folder {
             (sent.listed_before).note_folder(folder, &mut sent.read_whole);
+            sent.note_folder_read();
         }
         if sent.last.is_some_and(|(t, wait)| t.elapsed() < wait) {
             return;
@@ -539,6 +544,7 @@ impl Listing {
             }
             Err(mpsc::TrySendError::Full(part) | mpsc::TrySendError::Disconnected(part)) => {
                 sent.read_whole = part.read;
+                sent.first_folder.1 = part.has_first_folder;
                 sent.list_sorted_anew = part.list_sorted_anew;
             }
         }
@@ -714,9 +720,14 @@ impl Listing {
         // The time is taken first, so a change made while the folder is read is seen too.
         let read = vec![(self.dir.clone(), only_time(&self.dir))];
         let mut left_out = Vec::new();
-        (list_folder_counted(&self.dir, self.types, &self.counted, &mut left_out))
-            .map(|(dirs, files)| ((dirs, files, read, left_out), Vec::new()))
-            .map_err(|e| (self.dir.clone(), e))
+        (list_folder_counted(
+            &self.dir,
+            self.types,
+            (&self.counted, &self.stop),
+            &mut left_out,
+        ))
+        .map(|(dirs, files)| ((dirs, files, read, left_out), Vec::new()))
+        .map_err(|e| (self.dir.clone(), e))
     }
 
     /// Lists a folder, or its tree, whose images it sends as they are read. `before` is the list in
@@ -843,6 +854,9 @@ pub(super) struct PartsSent {
     pub(super) on_a_share: bool,
     /// When it sent the last part, and how long it waits before the next.
     last: Option<(Instant, Duration)>,
+    /// Whether a folder was read whole, and whether the window is still to be told so
+    /// (`TreePart::has_first_folder`).
+    first_folder: (bool, bool),
     /// How many of the images found so far the parts sent have held.
     pub(super) up_to: usize,
     /// As in `PartsFrom`, sorted.
@@ -881,7 +895,7 @@ impl PartsSent {
             .filter(|&i| before.is_empty() || !before.holds(&so_far[i].0))
             .collect();
         let nothing_anew = self.to_sort_anew.is_empty() && self.list_sorted_anew.is_none();
-        if new.is_empty() && self.read_whole.is_empty() && nothing_anew {
+        if new.is_empty() && self.read_whole.is_empty() && nothing_anew && !self.first_folder.1 {
             self.up_to = so_far.len();
             return None;
         }
@@ -912,10 +926,17 @@ impl PartsSent {
         });
         let rows = rows.with_not_shown(listing::NotShown::of(others).into());
         Some(TreePart {
+            has_first_folder: std::mem::take(&mut self.first_folder.1),
             rows,
             read: std::mem::take(&mut self.read_whole),
             list_sorted_anew: self.list_sorted_anew.take(),
         })
+    }
+
+    pub(super) fn note_folder_read(&mut self) {
+        if !self.first_folder.0 {
+            self.first_folder = (true, self.up_to > 0);
+        }
     }
 
     /// Notes that the part made of the first `so_far` images found was sent.
