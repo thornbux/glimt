@@ -7422,6 +7422,64 @@ else
     done
 fi
 
+section "a tree on a slow share opened again: only the folders that changed are read, also when Glimt closed midway"
+# $share's lossyfs reads each folder of /again-* in half a second and logs it (READDIR, as
+# /tmp/lossy-slow names them). With Remember file lists on, a tree of 60 folders, an hour old, is
+# opened, and Glimt closes when 25 of them are read. Opened again, it reads the others, and of the
+# first only those that were on their way at the close, at most one for each of its eight readers.
+# Then one folder gets an image, and the third time only that one is read. 1.8.1 reads all each
+# time. F5 reads all of them, as it always did.
+if ! grep -q " $share fuse.sshfs" /proc/mounts; then
+    fail "no FUSE share at $share: run.sh's containers need --privileged for /dev/fuse"
+else
+    for v in new old; do
+        as_version $v
+        t=/again-$v back=/opt/lossy/again-$v d=$share/again-$v log=/tmp/sharefs.log
+        rm -rf $back; mkdir -p $back
+        convert -size 64x64 xc:red png:$back/red
+        for k in $(seq -w 1 60); do mkdir $back/s$k; cp $back/red $back/s$k/a.png; done
+        rm $back/red; chown -R tester: $back 2>/dev/null
+        touch -d '1 hour ago' $back/s* $back
+        echo $t/s >/tmp/lossy-slow
+        config include_subfolders=true remember_file_lists=true thumbnails=false
+        # The folders read since line $1 of the log, each once.
+        again_reads() { tail -n +$(($1 + 1)) $log | grep "^READDIR $t/s" | cut -d' ' -f2 | sort -u; }
+        from=$(wc -l <$log)
+        start $d
+        until_ok "[ \$(again_reads $from | wc -l) -ge 25 ]" 60 || never_came "25 folders read"
+        quit
+        again_reads $from >/tmp/again-first
+        from=$(wc -l <$log)
+        start $d
+        until_listed $d/s60/a.png 90 || never_came "the tree's list"
+        until_at_rest
+        twice=$(again_reads $from | comm -12 - /tmp/again-first | wc -l)
+        all=($back/s*/a.png)
+        missing=$(remote select "${all[@]/$back/$d}" 2>/dev/null | tr '\0' '\n' | grep -c .)
+        got="$([ $twice -le 8 ] && echo few) read twice, $missing of ${#all[@]} images missing"
+        quit
+        note "$v: $(wc -l </tmp/again-first) folders read before the close, $twice of them again"
+        convert -size 64x64 xc:lime $back/s30/b.png
+        from=$(wc -l <$log)
+        start $d
+        until_listed $d/s30/b.png 90 || never_came "the new image"
+        until_at_rest
+        third=$(again_reads $from | tr '\n' ' ')
+        from=$(wc -l <$log)
+        remote run Refresh >/dev/null 2>&1
+        until_ok "[ \$(again_reads $from | wc -l) -ge 60 ]" 90
+        f5=$(again_reads $from | wc -l)
+        quit
+        rm -f /tmp/lossy-slow
+        if [ $v = new ]; then
+            expect "closed midway: what was read is not read again" "$got" "few read twice, 0 of 60 images missing"
+            expect "opened a third time: only the folder that changed" "$third" "$t/s30 "
+            expect "F5 reads every folder" "$f5" 60
+        else note "old: $got; the third time $(echo $third | wc -w) folders, F5 $f5"; fi
+        rm -rf $back
+    done
+fi
+
 section "a slideshow of a tree on a slow share: the subfolders' images while the tree is read"
 # #256. $share is a second lossyfs over /opt/lossy, mounted with the subtype sshfs, so that
 # Glimt takes it for a share (mount_table::is_network takes fuse.sshfs for one) and its walk of a
