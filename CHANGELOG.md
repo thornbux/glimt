@@ -7,10 +7,10 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- With Include Subfolders on a share, Glimt finds out how many folders to read at once: two at first, and
-  more as long as the share then gives clearly more. On a server with one slow disk, where more did not help,
-  an image waits behind fewer reads; the tree itself is read no faster there. A line in the terminal tells
-  how many were read at once.
+- With Include Subfolders on a cifs (SMB), NFS or sshfs share, Glimt finds out how many folders to read at
+  once: two at first, and more, up to eight (four on sshfs), as long as the share then gives clearly more.
+  On a server with one slow disk, where more did not help, an image waits behind fewer reads; the tree itself
+  is read no faster there. A line in the terminal tells how many were read at once.
 
 ### Fixed
 
