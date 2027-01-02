@@ -4977,6 +4977,24 @@ mod tests {
         assert_eq!(known(&app), None);
     }
 
+    /// Risk: an image that cannot be decoded is read again for each part, and the tree on a slow
+    /// share took twice as long to read.
+    #[test]
+    fn an_image_that_failed_is_not_read_again_at_each_part() {
+        let dir = temp_dir();
+        fs::create_dir(dir.join("b")).unwrap();
+        fs::write(dir.join("b/broken.png"), "x").unwrap();
+        let (mut app, ctx) = app_on(&dir);
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
+        let listed = |names: &[&str]| names.iter().map(|f| ((*f).into(), None)).collect();
+        app.take_listed_files(&ctx, listed(&["b/broken.png"]), false);
+        wait_until(&mut app, &ctx, |a| a.list.decode_errors().contains_key(&0));
+        app.take_listed_files(&ctx, listed(&["a/w.png"]), false);
+        assert_eq!(app.list.files(), ["a/w.png", "b/broken.png"]);
+        assert!(app.list.decode_errors().contains_key(&1));
+        assert!(!app.list.decodes_pending().contains_key(&(1, false)));
+    }
+
     /// The wait is four times as long as the window took, when that is longer than the thread's own
     /// copy (#256).
     #[test]

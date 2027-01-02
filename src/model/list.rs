@@ -511,6 +511,18 @@ impl List {
         let last_slide = (places.next().flatten())
             .or(panes.last().copied())
             .unwrap_or(shown);
+        // Without them, an image on a share that cannot be decoded is read anew for each part of a
+        // tree, and holds up the reading of the tree each time.
+        let decode_errors = match carry {
+            Carry::Moved(_) => {
+                let (at, why): (Vec<usize>, Vec<&ShownText>) = old.decode_errors.iter().unzip();
+                let places = old.places_by_name_in(&rows, &at, &carry).into_iter();
+                (places.zip(why))
+                    .filter_map(|(at, why)| Some((at?, why.clone())))
+                    .collect()
+            }
+            Carry::ByName | Carry::Opened => HashMap::new(),
+        };
         // In another folder the same name is another file.
         let (forgotten_identities, shown_before_its_listing) = match carry {
             Carry::Opened => (HashSet::new(), None),
@@ -531,7 +543,7 @@ impl List {
             panes,
             // Carried by `App::replace_list`, which checks each against the file at its new place.
             loaded_images: HashMap::new(),
-            decode_errors: HashMap::new(),
+            decode_errors,
             full_resolution_errors: HashMap::new(),
             decodes_pending: HashMap::new(),
             matches: None,
