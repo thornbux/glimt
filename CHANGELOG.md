@@ -5,6 +5,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.6.0] - 2027-01-02
+
 ### Added
 
 - Preferences → Look: all menus behind one button, in one row with the toolbar. Off by default.
@@ -6122,7 +6124,8 @@ The first release. Glimt is not 1.0 yet: it is in daily use, but expect rough ed
 - Remote control from the command line: `glimt --remote` and `--remote-all`.
 - Remembers the folder, window size and position.
 
-[Unreleased]: https://github.com/thornbux/glimt/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/thornbux/glimt/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/thornbux/glimt/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/thornbux/glimt/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/thornbux/glimt/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/thornbux/glimt/compare/v1.2.0...v1.3.0
