@@ -11,9 +11,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 - On a slow share, the next image no longer waits many seconds while a tree is read. Glimt reads several
   folders at once there, and since 1.8.0 also beside a large one, so a server that works on one call at a
-  time was never free for an image. The reading now pauses for the image shown and for those read ahead, for
-  as long as the server's own pace asks for. A tree on a slow share is read more slowly while you go from
-  image to image.
+  time was never free for an image. While you go from image to image, the reading now pauses for the image
+  shown and for those read ahead, for as long as the server's own pace asks for, and a tree on a slow share
+  is read more slowly. During a slideshow it is read as before.
 
 ## [1.8.0] - 2027-01-02
 
