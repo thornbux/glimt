@@ -1944,6 +1944,14 @@ msgid "Show the folder path"
 msgstr ""
 
 #: src/ui/preferences.rs
+msgid "All menus behind one button, in one row with the toolbar"
+msgstr ""
+
+#: src/ui/preferences.rs
+msgid "Glimt draws the title bar itself, in the row of the menus"
+msgstr ""
+
+#: src/ui/preferences.rs
 msgid "Show the toolbar"
 msgstr ""
 
@@ -2541,6 +2549,22 @@ msgstr ""
 
 #: src/ui/accessibility.rs
 msgid "not among the matches"
+msgstr ""
+
+#: src/ui/header_bar.rs
+msgid "Menu"
+msgstr ""
+
+#: src/ui/header_bar.rs
+msgid "Maximize"
+msgstr ""
+
+#: src/ui/header_bar.rs
+msgid "Minimize"
+msgstr ""
+
+#: src/ui/header_bar.rs
+msgid "Restore"
 msgstr ""
 
 #: src/ui/info_panel.rs

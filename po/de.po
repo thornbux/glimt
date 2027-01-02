@@ -2210,6 +2210,16 @@ msgstr "Ordnerpfad anzeigen"
 
 #: src/ui/preferences.rs
 #, fuzzy
+msgid "All menus behind one button, in one row with the toolbar"
+msgstr "Alle Menüs hinter einer Schaltfläche, in einer Zeile mit der Werkzeugleiste"
+
+#: src/ui/preferences.rs
+#, fuzzy
+msgid "Glimt draws the title bar itself, in the row of the menus"
+msgstr "Glimt zeichnet die Titelleiste selbst, in der Zeile der Menüs"
+
+#: src/ui/preferences.rs
+#, fuzzy
 msgid "Show the toolbar"
 msgstr "Werkzeugleiste anzeigen"
 
@@ -3147,6 +3157,26 @@ msgstr "{done} von {total}"
 #, fuzzy
 msgid "not among the matches"
 msgstr "nicht unter den Treffern"
+
+#: src/ui/header_bar.rs
+#, fuzzy
+msgid "Menu"
+msgstr "Menü"
+
+#: src/ui/header_bar.rs
+#, fuzzy
+msgid "Maximize"
+msgstr "Maximieren"
+
+#: src/ui/header_bar.rs
+#, fuzzy
+msgid "Minimize"
+msgstr "Minimieren"
+
+#: src/ui/header_bar.rs
+#, fuzzy
+msgid "Restore"
+msgstr "Wiederherstellen"
 
 #: src/ui/info_panel.rs
 #, fuzzy

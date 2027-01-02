@@ -45,6 +45,8 @@ const LOOK: &[&str] = &[
     "Theme",
     "Toolbar icons:",
     "size of the menus, lists and text",
+    "All menus behind one button, in one row with the toolbar",
+    "Glimt draws the title bar itself, in the row of the menus",
 ];
 
 /// The search finds it in English and as shown (`language_names`).
@@ -892,6 +894,11 @@ impl crate::App {
             Action::Toolbar,
             tr("Show the toolbar"),
         );
+        let c = &mut self.config;
+        let compact = tr("All menus behind one button, in one row with the toolbar");
+        changed |= checkbox(ui, &mut c.compact_menu, compact).changed();
+        let own = tr("Glimt draws the title bar itself, in the row of the menus");
+        changed |= checkbox(ui, &mut c.own_title_bar, own).changed();
         let status = tr("Show the status bar");
         self.toggle_box(ui, self.config.status_bar, Action::StatusBar, status);
         let path = tr("Show the folder path");

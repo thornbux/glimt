@@ -2210,6 +2210,16 @@ msgstr "Näytä kansion polku"
 
 #: src/ui/preferences.rs
 #, fuzzy
+msgid "All menus behind one button, in one row with the toolbar"
+msgstr "Kaikki valikot yhden painikkeen takana, samalla rivillä työkalupalkin kanssa"
+
+#: src/ui/preferences.rs
+#, fuzzy
+msgid "Glimt draws the title bar itself, in the row of the menus"
+msgstr "Glimt piirtää otsikkopalkin itse, valikoiden riville"
+
+#: src/ui/preferences.rs
+#, fuzzy
 msgid "Show the toolbar"
 msgstr "Näytä työkalupalkki"
 
@@ -3147,6 +3157,26 @@ msgstr "{done}/{total}"
 #, fuzzy
 msgid "not among the matches"
 msgstr "ei hakutuloksissa"
+
+#: src/ui/header_bar.rs
+#, fuzzy
+msgid "Menu"
+msgstr "Valikko"
+
+#: src/ui/header_bar.rs
+#, fuzzy
+msgid "Maximize"
+msgstr "Suurenna"
+
+#: src/ui/header_bar.rs
+#, fuzzy
+msgid "Minimize"
+msgstr "Pienennä"
+
+#: src/ui/header_bar.rs
+#, fuzzy
+msgid "Restore"
+msgstr "Palauta"
 
 #: src/ui/info_panel.rs
 #, fuzzy

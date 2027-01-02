@@ -43,7 +43,8 @@ holds only its `mod` lines, and a new module goes into the folder of what it doe
 | `src/ui/dialogs.rs` | The file chooser (zenity or kdialog) and the small dialogs |
 | `src/ui/file_list.rs` | The side panel: folder list, file list or icon grid, thumbnails, the status bar |
 | `src/ui/info_panel.rs` | The info panel (Ctrl+K) and what it edits |
-| `src/ui/menus.rs` | The menu bar, the toolbar, and the helpers every menu is drawn with (`menu_item`) |
+| `src/ui/header_bar.rs` | The bar at the top: the menus in a row or behind one button, and the title and the window's buttons when Glimt draws them |
+| `src/ui/menus.rs` | The menus, the toolbar, and the helpers every menu is drawn with (`menu_item`) |
 | `src/ui/window.rs` | The window's size, place and title, and the screen saver kept off |
 | `src/ui/workers.rs` | The thumbnail workers, and what each frame collects from background work (`poll_background`) |
 | `src/ui/accessibility.rs` | Optional screen reader support (AccessKit) |

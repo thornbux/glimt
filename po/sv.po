@@ -2210,6 +2210,16 @@ msgstr "Visa mappsökvägen"
 
 #: src/ui/preferences.rs
 #, fuzzy
+msgid "All menus behind one button, in one row with the toolbar"
+msgstr "Alla menyer bakom en knapp, på samma rad som verktygsfältet"
+
+#: src/ui/preferences.rs
+#, fuzzy
+msgid "Glimt draws the title bar itself, in the row of the menus"
+msgstr "Glimt ritar titelraden själv, på raden med menyerna"
+
+#: src/ui/preferences.rs
+#, fuzzy
 msgid "Show the toolbar"
 msgstr "Visa verktygsfältet"
 
@@ -3147,6 +3157,26 @@ msgstr "{done} av {total}"
 #, fuzzy
 msgid "not among the matches"
 msgstr "inte bland träffarna"
+
+#: src/ui/header_bar.rs
+#, fuzzy
+msgid "Menu"
+msgstr "Meny"
+
+#: src/ui/header_bar.rs
+#, fuzzy
+msgid "Maximize"
+msgstr "Maximera"
+
+#: src/ui/header_bar.rs
+#, fuzzy
+msgid "Minimize"
+msgstr "Minimera"
+
+#: src/ui/header_bar.rs
+#, fuzzy
+msgid "Restore"
+msgstr "Återställ"
 
 #: src/ui/info_panel.rs
 #, fuzzy

@@ -326,6 +326,7 @@ impl App {
         let fullscreen = self.track_window(ctx);
         self.hide_still_pointer(ctx, fullscreen);
         let bare = fullscreen || self.panel.is_hidden() || self.window.is_kiosk();
+        self.draws_own_title(ctx, bare, fullscreen);
         if !bare {
             self.menu_bar(ui, &mut chosen);
         }
@@ -637,6 +638,7 @@ fn main() -> eframe::Result {
         }
         viewport = viewport.with_maximized(win.maximized);
     }
+    viewport = viewport.with_decorations(!read.config.own_title_bar);
     if start.fullscreen || start.kiosk {
         viewport = viewport.with_fullscreen(true);
     }

@@ -7,6 +7,7 @@ pub(crate) mod accessibility;
 pub(crate) mod actions;
 pub(crate) mod dialogs;
 pub(crate) mod file_list;
+pub(crate) mod header_bar;
 pub(crate) mod help;
 pub(crate) mod info_panel;
 pub(crate) mod menus;

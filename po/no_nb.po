@@ -1934,6 +1934,14 @@ msgid "Show the folder path"
 msgstr "Vis mappestien"
 
 #: src/ui/preferences.rs
+msgid "All menus behind one button, in one row with the toolbar"
+msgstr "Alle menyene bak én knapp, på samme linje som verktøylinjen"
+
+#: src/ui/preferences.rs
+msgid "Glimt draws the title bar itself, in the row of the menus"
+msgstr "Glimt tegner tittellinjen selv, på linje med menyene"
+
+#: src/ui/preferences.rs
 msgid "Show the toolbar"
 msgstr "Vis verktøylinjen"
 
@@ -2532,6 +2540,22 @@ msgstr "{done} av {total}"
 #: src/ui/accessibility.rs
 msgid "not among the matches"
 msgstr "ikke blant treffene"
+
+#: src/ui/header_bar.rs
+msgid "Menu"
+msgstr "Meny"
+
+#: src/ui/header_bar.rs
+msgid "Maximize"
+msgstr "Maksimer"
+
+#: src/ui/header_bar.rs
+msgid "Minimize"
+msgstr "Minimer"
+
+#: src/ui/header_bar.rs
+msgid "Restore"
+msgstr "Gjenopprett"
 
 #: src/ui/info_panel.rs
 msgid "EXIF: {name}"

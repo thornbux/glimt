@@ -2418,6 +2418,16 @@ msgstr "Zobrazit cestu ke složce"
 
 #: src/ui/preferences.rs
 #, fuzzy
+msgid "All menus behind one button, in one row with the toolbar"
+msgstr "Všechny nabídky pod jedním tlačítkem, v jednom řádku s nástrojovou lištou"
+
+#: src/ui/preferences.rs
+#, fuzzy
+msgid "Glimt draws the title bar itself, in the row of the menus"
+msgstr "Glimt kreslí záhlaví okna sám, v řádku s nabídkami"
+
+#: src/ui/preferences.rs
+#, fuzzy
 msgid "Show the toolbar"
 msgstr "Zobrazit nástrojovou lištu"
 
@@ -3173,6 +3183,26 @@ msgstr "{done} z {total}"
 #, fuzzy
 msgid "not among the matches"
 msgstr "není mezi shodami"
+
+#: src/ui/header_bar.rs
+#, fuzzy
+msgid "Menu"
+msgstr "Nabídka"
+
+#: src/ui/header_bar.rs
+#, fuzzy
+msgid "Maximize"
+msgstr "Maximalizovat"
+
+#: src/ui/header_bar.rs
+#, fuzzy
+msgid "Minimize"
+msgstr "Minimalizovat"
+
+#: src/ui/header_bar.rs
+#, fuzzy
+msgid "Restore"
+msgstr "Obnovit"
 
 #: src/ui/info_panel.rs
 #, fuzzy

@@ -2210,6 +2210,16 @@ msgstr "Afficher le chemin du dossier"
 
 #: src/ui/preferences.rs
 #, fuzzy
+msgid "All menus behind one button, in one row with the toolbar"
+msgstr "Tous les menus derrière un seul bouton, sur la même ligne que la barre d'outils"
+
+#: src/ui/preferences.rs
+#, fuzzy
+msgid "Glimt draws the title bar itself, in the row of the menus"
+msgstr "Glimt dessine lui-même la barre de titre, sur la ligne des menus"
+
+#: src/ui/preferences.rs
+#, fuzzy
 msgid "Show the toolbar"
 msgstr "Afficher la barre d'outils"
 
@@ -3147,6 +3157,26 @@ msgstr "{done} sur {total}"
 #, fuzzy
 msgid "not among the matches"
 msgstr "absent des résultats"
+
+#: src/ui/header_bar.rs
+#, fuzzy
+msgid "Menu"
+msgstr "Menu"
+
+#: src/ui/header_bar.rs
+#, fuzzy
+msgid "Maximize"
+msgstr "Agrandir"
+
+#: src/ui/header_bar.rs
+#, fuzzy
+msgid "Minimize"
+msgstr "Réduire"
+
+#: src/ui/header_bar.rs
+#, fuzzy
+msgid "Restore"
+msgstr "Restaurer"
 
 #: src/ui/info_panel.rs
 #, fuzzy

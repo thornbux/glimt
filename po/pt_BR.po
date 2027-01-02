@@ -2418,6 +2418,16 @@ msgstr "Mostrar o caminho da pasta"
 
 #: src/ui/preferences.rs
 #, fuzzy
+msgid "All menus behind one button, in one row with the toolbar"
+msgstr "Todos os menus atrás de um só botão, na mesma linha da barra de ferramentas"
+
+#: src/ui/preferences.rs
+#, fuzzy
+msgid "Glimt draws the title bar itself, in the row of the menus"
+msgstr "O Glimt desenha a barra de título, na linha dos menus"
+
+#: src/ui/preferences.rs
+#, fuzzy
 msgid "Show the toolbar"
 msgstr "Mostrar a barra de ferramentas"
 
@@ -3160,6 +3170,26 @@ msgstr "{done} de {total}"
 #, fuzzy
 msgid "not among the matches"
 msgstr "não está entre os resultados"
+
+#: src/ui/header_bar.rs
+#, fuzzy
+msgid "Menu"
+msgstr "Menu"
+
+#: src/ui/header_bar.rs
+#, fuzzy
+msgid "Maximize"
+msgstr "Maximizar"
+
+#: src/ui/header_bar.rs
+#, fuzzy
+msgid "Minimize"
+msgstr "Minimizar"
+
+#: src/ui/header_bar.rs
+#, fuzzy
+msgid "Restore"
+msgstr "Restaurar"
 
 #: src/ui/info_panel.rs
 #, fuzzy

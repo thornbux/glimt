@@ -2210,6 +2210,16 @@ msgstr "Het mappad tonen"
 
 #: src/ui/preferences.rs
 #, fuzzy
+msgid "All menus behind one button, in one row with the toolbar"
+msgstr "Alle menu's achter één knop, op één regel met de werkbalk"
+
+#: src/ui/preferences.rs
+#, fuzzy
+msgid "Glimt draws the title bar itself, in the row of the menus"
+msgstr "Glimt tekent de titelbalk zelf, op de regel van de menu's"
+
+#: src/ui/preferences.rs
+#, fuzzy
 msgid "Show the toolbar"
 msgstr "De werkbalk tonen"
 
@@ -3147,6 +3157,26 @@ msgstr "{done} van {total}"
 #, fuzzy
 msgid "not among the matches"
 msgstr "niet bij de resultaten"
+
+#: src/ui/header_bar.rs
+#, fuzzy
+msgid "Menu"
+msgstr "Menu"
+
+#: src/ui/header_bar.rs
+#, fuzzy
+msgid "Maximize"
+msgstr "Maximaliseren"
+
+#: src/ui/header_bar.rs
+#, fuzzy
+msgid "Minimize"
+msgstr "Minimaliseren"
+
+#: src/ui/header_bar.rs
+#, fuzzy
+msgid "Restore"
+msgstr "Herstellen"
 
 #: src/ui/info_panel.rs
 #, fuzzy

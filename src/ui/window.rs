@@ -41,6 +41,8 @@ pub(crate) struct Window {
     state: WindowState,
     /// --kiosk: full screen, only the image, only actions that show and browse.
     is_kiosk: bool,
+    /// The desktop was told to draw no title bar.
+    has_own_title: bool,
     /// `--remote quit` came: a kiosk may close.
     kiosk_may_quit: bool,
     /// Window → Projector: a second window with only the image, following this one.
@@ -97,6 +99,7 @@ impl Window {
         Window {
             state: WindowState::default(),
             is_kiosk: kiosk,
+            has_own_title: false,
             kiosk_may_quit: false,
             projector: false,
             projector_size: [0, 0],
@@ -236,6 +239,11 @@ impl Window {
         let gained = focus && !self.has_focus;
         self.has_focus = focus;
         gained
+    }
+
+    /// Returns whether the desktop must be told.
+    pub(crate) fn set_own_title(&mut self, own: bool) -> bool {
+        std::mem::replace(&mut self.has_own_title, own) != own
     }
 
     /// When the pointer has stayed away from it.

@@ -1197,6 +1197,12 @@ const DIFFERENCES: &[(&str, &str, &str)] = &[
         "Pointing at another opens it too; a menu stays open until a click",
     ),
     (
+        "One row at the top",
+        "Two settings in Preferences → Look, both off: all menus behind one button in the row of \
+         the toolbar, and a title bar that Glimt draws in the row of the menus",
+        "The menus in a row, under the desktop's title bar",
+    ),
+    (
         "File types",
         "Types menu beside the sort menu: images, RAW and videos; a file opened directly is \
          listed whatever it says",

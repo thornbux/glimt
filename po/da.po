@@ -2210,6 +2210,16 @@ msgstr "Vis mappestien"
 
 #: src/ui/preferences.rs
 #, fuzzy
+msgid "All menus behind one button, in one row with the toolbar"
+msgstr "Alle menuer bag én knap, på samme linje som værktøjslinjen"
+
+#: src/ui/preferences.rs
+#, fuzzy
+msgid "Glimt draws the title bar itself, in the row of the menus"
+msgstr "Glimt tegner selv titellinjen, på linje med menuerne"
+
+#: src/ui/preferences.rs
+#, fuzzy
 msgid "Show the toolbar"
 msgstr "Vis værktøjslinjen"
 
@@ -3147,6 +3157,26 @@ msgstr "{done} af {total}"
 #, fuzzy
 msgid "not among the matches"
 msgstr "ikke blandt resultaterne"
+
+#: src/ui/header_bar.rs
+#, fuzzy
+msgid "Menu"
+msgstr "Menu"
+
+#: src/ui/header_bar.rs
+#, fuzzy
+msgid "Maximize"
+msgstr "Maksimer"
+
+#: src/ui/header_bar.rs
+#, fuzzy
+msgid "Minimize"
+msgstr "Minimer"
+
+#: src/ui/header_bar.rs
+#, fuzzy
+msgid "Restore"
+msgstr "Gendan"
 
 #: src/ui/info_panel.rs
 #, fuzzy

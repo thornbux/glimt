@@ -533,23 +533,15 @@ impl crate::App {
         self.redecode();
     }
 
-    /// As Geeqie's, and the toolbar under it.
-    pub(crate) fn menu_bar(&mut self, ui: &mut egui::Ui, chosen: &mut Option<Action>) {
-        let bar = egui::Panel::top("menu").show(ui, |ui| {
-            egui::MenuBar::new().ui(ui, |ui| {
-                scroll_menu(ui, tr("File"), |ui| self.menu_file(ui, chosen));
-                scroll_menu(ui, tr("Go"), |ui| self.menu_go(ui, chosen));
-                scroll_menu(ui, tr("Select"), |ui| self.menu_select(ui, chosen));
-                scroll_menu(ui, tr("Edit"), |ui| self.menu_edit(ui, chosen));
-                scroll_menu(ui, tr("View"), |ui| self.menu_view(ui, chosen));
-                scroll_menu(ui, tr("Window"), |ui| self.menu_window(ui, chosen));
-                scroll_menu(ui, tr("Help"), |ui| self.menu_help(ui, chosen));
-            });
-        });
-        self.window.close_menus(ui.ctx(), bar.response.rect);
-        if self.config.toolbar {
-            self.toolbar(ui, chosen);
-        }
+    /// Each in the bar, or under the one menu that holds them all.
+    pub(crate) fn menus(&mut self, ui: &mut egui::Ui, chosen: &mut Option<Action>) {
+        scroll_menu(ui, tr("File"), |ui| self.menu_file(ui, chosen));
+        scroll_menu(ui, tr("Go"), |ui| self.menu_go(ui, chosen));
+        scroll_menu(ui, tr("Select"), |ui| self.menu_select(ui, chosen));
+        scroll_menu(ui, tr("Edit"), |ui| self.menu_edit(ui, chosen));
+        scroll_menu(ui, tr("View"), |ui| self.menu_view(ui, chosen));
+        scroll_menu(ui, tr("Window"), |ui| self.menu_window(ui, chosen));
+        scroll_menu(ui, tr("Help"), |ui| self.menu_help(ui, chosen));
     }
 
     fn menu_file(&mut self, ui: &mut egui::Ui, chosen: &mut Option<Action>) {
@@ -1097,57 +1089,59 @@ impl crate::App {
     }
 
     /// Geeqie's toolbar.
-    fn toolbar(&mut self, ui: &mut egui::Ui, chosen: &mut Option<Action>) {
+    pub(crate) fn toolbar(&mut self, ui: &mut egui::Ui, chosen: &mut Option<Action>) {
         let size = [14.0, 20.0, 28.0][self.config.toolbar_icons.min(2)];
         egui::Panel::top("toolbar").show(ui, |ui| {
             ui.style_mut().override_font_id = Some(egui::FontId::proportional(size));
-            ui.horizontal(|ui| {
-                // The icons the menus show for the same actions.
-                for action in [
-                    Action::Back,
-                    Action::Forward,
-                    Action::ParentFolder,
-                    Action::HomeFolder,
-                ] {
-                    tool_button(ui, chosen, action.icon(), action, false);
-                }
-                tool_button(ui, chosen, Action::Refresh.icon(), Action::Refresh, false);
-                ui.separator();
-                tool_button(ui, chosen, Action::ZoomIn.icon(), Action::ZoomIn, false);
-                tool_button(ui, chosen, Action::ZoomOut.icon(), Action::ZoomOut, false);
-                tool_button(ui, chosen, "1:1", Action::Zoom1To1, false);
-                let fit = self.zoom.is_fitted();
-                tool_button(ui, chosen, Action::ZoomFit.icon(), Action::ZoomFit, fit);
-                ui.separator();
-                let thumbs = self.config.thumbnails;
-                tool_button(
-                    ui,
-                    chosen,
-                    Action::Thumbnails.icon(),
-                    Action::Thumbnails,
-                    thumbs,
-                );
-                let show = if self.slideshow.is_running() {
-                    theme::icon::STOP
-                } else {
-                    theme::icon::PLAY
-                };
-                tool_button(
-                    ui,
-                    chosen,
-                    show,
-                    Action::Slideshow,
-                    self.slideshow.is_running(),
-                );
-                tool_button(
-                    ui,
-                    chosen,
-                    Action::Preferences.icon(),
-                    Action::Preferences,
-                    false,
-                );
-            });
+            ui.horizontal(|ui| self.tool_buttons(ui, chosen));
         });
+    }
+
+    pub(crate) fn tool_buttons(&mut self, ui: &mut egui::Ui, chosen: &mut Option<Action>) {
+        // The icons the menus show for the same actions.
+        for action in [
+            Action::Back,
+            Action::Forward,
+            Action::ParentFolder,
+            Action::HomeFolder,
+        ] {
+            action_button(ui, chosen, action.icon(), action, false);
+        }
+        action_button(ui, chosen, Action::Refresh.icon(), Action::Refresh, false);
+        ui.separator();
+        action_button(ui, chosen, Action::ZoomIn.icon(), Action::ZoomIn, false);
+        action_button(ui, chosen, Action::ZoomOut.icon(), Action::ZoomOut, false);
+        action_button(ui, chosen, "1:1", Action::Zoom1To1, false);
+        let fit = self.zoom.is_fitted();
+        action_button(ui, chosen, Action::ZoomFit.icon(), Action::ZoomFit, fit);
+        ui.separator();
+        let thumbs = self.config.thumbnails;
+        action_button(
+            ui,
+            chosen,
+            Action::Thumbnails.icon(),
+            Action::Thumbnails,
+            thumbs,
+        );
+        let show = if self.slideshow.is_running() {
+            theme::icon::STOP
+        } else {
+            theme::icon::PLAY
+        };
+        action_button(
+            ui,
+            chosen,
+            show,
+            Action::Slideshow,
+            self.slideshow.is_running(),
+        );
+        action_button(
+            ui,
+            chosen,
+            Action::Preferences.icon(),
+            Action::Preferences,
+            false,
+        );
     }
 
     /// A stepped through an animation plays it on instead.
@@ -1536,7 +1530,7 @@ pub(crate) fn tip_of(ctx: &egui::Context, action: Action) -> ShownText {
 }
 
 /// With the action's name and shortcut as tooltip.
-fn tool_button(
+fn action_button(
     ui: &mut egui::Ui,
     chosen: &mut Option<Action>,
     icon: &'static str,
@@ -1544,12 +1538,23 @@ fn tool_button(
     on: bool,
 ) {
     let tip = tip_of(ui.ctx(), action);
-    #[allow(clippy::disallowed_methods)] // An icon alone, noted below by the action's label.
-    let button = egui::Button::selectable(on, icon);
-    let response = ui.add(button).tip(tip);
-    if noted(&response, &action.label()).clicked() {
+    if tool_button(ui, icon, &action.label(), &tip, on) {
         *chosen = Some(action);
     }
+}
+
+/// An icon alone, by the name `label` for a screen reader. Returns whether it was clicked.
+pub(crate) fn tool_button(
+    ui: &mut egui::Ui,
+    icon: &'static str,
+    label: &ShownText,
+    tip: &ShownText,
+    on: bool,
+) -> bool {
+    #[allow(clippy::disallowed_methods)] // An icon alone, noted below by its label.
+    let button = egui::Button::selectable(on, icon);
+    let response = ui.add(button).tip(tip);
+    noted(&response, label).clicked()
 }
 
 /// In the default application when `words` is empty. It waits for the program to exit: a video

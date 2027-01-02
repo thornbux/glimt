@@ -420,6 +420,11 @@ config! {
     /// Folders as a tree from / (Ctrl+T) instead of the subfolders of the current one.
     folder_tree: bool = false,
     toolbar: bool = true,
+    /// The menus behind one button, in one row with the toolbar.
+    compact_menu: bool = false,
+    /// Glimt draws the title and the window's buttons in the row of the menus, and the desktop
+    /// draws none.
+    own_title_bar: bool = false,
     /// When it is off, the bar shows only while a file job takes more than a moment.
     status_bar: bool = true,
     /// For all threads: much less memory, and decoding is up to about 8 % slower. It is read only

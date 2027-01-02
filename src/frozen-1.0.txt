@@ -576,3 +576,5 @@ setting use_desktop_profile
 setting make_missing_sidecars
 setting sort_manager_moves
 setting pane_names
+setting compact_menu
+setting own_title_bar

@@ -40,6 +40,9 @@ pub mod icon {
     pub const BRUSH: &str = "\u{e6f0}"; // paint-brush
     pub const CIRCLE: &str = "\u{e18a}"; // circle
     pub const SQUARE: &str = "\u{e45e}"; // square
+    pub const MENU: &str = "\u{e2f0}"; // list
+    pub const MINIMIZE: &str = "\u{e32a}"; // minus
+    pub const RESTORE: &str = "\u{e1cc}"; // copy-simple
     pub const COLUMNS: &str = "\u{e546}"; // columns
     pub const ROWS: &str = "\u{e5a2}"; // rows
     pub const GRID_FOUR: &str = "\u{e296}"; // grid-four

@@ -2210,6 +2210,16 @@ msgstr "Sýna slóð möppunnar"
 
 #: src/ui/preferences.rs
 #, fuzzy
+msgid "All menus behind one button, in one row with the toolbar"
+msgstr "Allar valmyndir á bak við einn hnapp, í sömu línu og verkfærastikan"
+
+#: src/ui/preferences.rs
+#, fuzzy
+msgid "Glimt draws the title bar itself, in the row of the menus"
+msgstr "Glimt teiknar titilstikuna sjálft, í línu með valmyndunum"
+
+#: src/ui/preferences.rs
+#, fuzzy
 msgid "Show the toolbar"
 msgstr "Sýna verkfærastikuna"
 
@@ -3147,6 +3157,26 @@ msgstr "{done} af {total}"
 #, fuzzy
 msgid "not among the matches"
 msgstr "ekki meðal niðurstaðna"
+
+#: src/ui/header_bar.rs
+#, fuzzy
+msgid "Menu"
+msgstr "Valmynd"
+
+#: src/ui/header_bar.rs
+#, fuzzy
+msgid "Maximize"
+msgstr "Hámarka"
+
+#: src/ui/header_bar.rs
+#, fuzzy
+msgid "Minimize"
+msgstr "Lágmarka"
+
+#: src/ui/header_bar.rs
+#, fuzzy
+msgid "Restore"
+msgstr "Endurheimta"
 
 #: src/ui/info_panel.rs
 #, fuzzy
