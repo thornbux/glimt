@@ -2789,7 +2789,7 @@ mod tests {
             let (tree, awaited) = (tree.clone(), app.decoding.images_awaited().clone());
             threads::spawn_in_a_test(move || {
                 let types = listing::Types::IMAGES;
-                let stop = std::sync::atomic::AtomicBool::new(false);
+                let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
                 listing::list_tree(&tree, types, &stop, &awaited, |_| {}, |_| {}).is_ok()
             })
         };

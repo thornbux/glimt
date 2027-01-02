@@ -1403,9 +1403,18 @@ impl AnswersAsked {
     fn share_was_quiet_at(&self, now: std::time::Instant) -> bool {
         self.awaited == 0
             && self.last.is_none_or(|(came, took)| {
-                let quiet = (2 * took).clamp(WALK_WAITS_FOR_IMAGES_AT_MOST, IMAGE_AWAITED_FOR);
+                let quiet = (2 * took).clamp(WALK_WAITS_FOR_IMAGES_AT_MOST, 2 * IMAGE_AWAITED_FOR);
                 now.saturating_duration_since(came) >= quiet
             })
+    }
+
+    /// How long the readers wait for one image. Each of its four or five calls may stand behind an
+    /// answer asked for before it, so this is longer on a share that answers slowly.
+    fn waits_for_an_image(&self) -> std::time::Duration {
+        let took = self
+            .last
+            .map_or(std::time::Duration::ZERO, |(_, took)| took);
+        (4 * took).clamp(IMAGE_AWAITED_FOR, 6 * IMAGE_AWAITED_FOR)
     }
 }
 
@@ -1467,7 +1476,7 @@ impl ImagesAwaited {
     fn holds_the_walk_at(&self, now: std::time::Instant, except: Option<&Path>) -> bool {
         let awaited = lock_even_if_poisoned(&self.0);
         (except.is_none_or(|own| !awaited.iter().any(|(path, _)| path == own)))
-            && is_any_awaited_at(&awaited, now)
+            && is_any_awaited_at(&awaited, now, IMAGE_AWAITED_FOR)
     }
 
     fn awaits(&self, path: &Path) -> bool {
@@ -1555,16 +1564,17 @@ impl ReadsFirst {
         self.asked = None;
     }
 
-    /// Waits while an image is awaited and the share was not quiet, for at most twice
-    /// `IMAGE_AWAITED_FOR`, as one reader may be stuck on a share that stopped answering.
+    /// Waits while an image is awaited and the share was not quiet, for at most twice the time that
+    /// one image may take, as another reader may be stuck on a share that stopped answering.
     fn ask_for_names(&mut self, number: u64) {
         let began = std::time::Instant::now();
         loop {
             let now = std::time::Instant::now();
-            let is_shown_awaited = self.awaited.holds_the_walk_at(now, None);
             let mut answers = lock_even_if_poisoned(&self.awaited.1);
-            let waits = now.duration_since(began) < 2 * IMAGE_AWAITED_FOR
-                && (is_shown_awaited || is_any_awaited_at(&answers.images_ahead, now))
+            let at_most = answers.waits_for_an_image();
+            let waits = now.duration_since(began) < 2 * at_most
+                && (is_any_awaited_at(&answers.images_ahead, now, at_most)
+                    || is_any_awaited_at(&lock_even_if_poisoned(&self.awaited.0), now, at_most))
                 && !self.stop.load(std::sync::atomic::Ordering::Relaxed);
             let is_first = answers.waiting.first() == Some(&number);
             if !waits || (is_first && answers.share_was_quiet_at(now)) {
@@ -2346,9 +2356,13 @@ fn set_awaited(awaited: &mut Vec<AwaitedSince>, paths: Vec<PathBuf>) {
         .collect();
 }
 
-/// For no longer than `IMAGE_AWAITED_FOR` each.
-fn is_any_awaited_at(awaited: &[AwaitedSince], now: std::time::Instant) -> bool {
-    (awaited.iter()).any(|(_, since)| now.saturating_duration_since(*since) < IMAGE_AWAITED_FOR)
+/// Whether the wait for any of them began less than `at_most` before `now`.
+fn is_any_awaited_at(
+    awaited: &[AwaitedSince],
+    now: std::time::Instant,
+    at_most: std::time::Duration,
+) -> bool {
+    (awaited.iter()).any(|(_, since)| now.saturating_duration_since(*since) < at_most)
 }
 
 /// Waits while a program started on a file may still be reading its start, or while the window
@@ -2430,7 +2444,7 @@ fn inside(real: std::io::Result<PathBuf>, top: &Path) -> Option<PathBuf> {
 pub fn list_tree(
     dir: &Path,
     types: Types,
-    stop: &std::sync::atomic::AtomicBool,
+    stop: &std::sync::Arc<std::sync::atomic::AtomicBool>,
     awaited: &ImagesAwaited,
     top: impl FnOnce(&[PathBuf]),
     part: impl FnMut(&TreeSoFar),
@@ -2457,7 +2471,7 @@ pub fn list_tree(
 pub fn walk_tree(
     (dir, some): (&Path, Option<SomeOfATree>),
     types: Types,
-    stop: &std::sync::atomic::AtomicBool,
+    stop: &std::sync::Arc<std::sync::atomic::AtomicBool>,
     awaited: &ImagesAwaited,
     counted: &ListingCounter,
     top: impl FnOnce(&[PathBuf]),
@@ -2482,7 +2496,7 @@ pub fn walk_tree(
             a_program_is_starting() || awaited.holds_the_walk_at(std::time::Instant::now(), None)
         };
         let gave_way = gives_way();
-        let gate = ReadsFirst::new(Default::default(), awaited.clone(), true);
+        let gate = ReadsFirst::new(stop.clone(), awaited.clone(), true);
         let mut gate = gate.between_answers();
         gate.before_a_look(folder);
         // The walk works out itself where a link leads.
@@ -2524,7 +2538,7 @@ pub fn walk_tree(
 fn walk_tree_with(
     (dir, some): (&Path, Option<SomeOfATree>),
     types: Types,
-    stop: &std::sync::atomic::AtomicBool,
+    stop: &std::sync::Arc<std::sync::atomic::AtomicBool>,
     (awaited, counted, has_link, gives_early): (
         &ImagesAwaited,
         &ListingCounter,
@@ -2541,7 +2555,7 @@ fn walk_tree_with(
     let (mut read, mut left_out) = (Vec::new(), Vec::new());
     let on_a_share = is_on_a_share(dir, true);
     // For the looks at the entries of a folder.
-    let gate = ReadsFirst::new(Default::default(), awaited.clone(), on_a_share);
+    let gate = ReadsFirst::new(stop.clone(), awaited.clone(), on_a_share);
     let gate = std::cell::RefCell::new(gate.between_answers());
     let passed = std::cell::RefCell::new(Vec::new());
     // Whether the folder walked last was read ahead, and so is not counted yet.
@@ -3176,7 +3190,7 @@ mod tests {
             super::list_tree(
                 &dir,
                 types,
-                &AtomicBool::new(false),
+                &std::sync::Arc::new(AtomicBool::new(false)),
                 &Default::default(),
                 |_| {},
                 |_| {},
@@ -3227,7 +3241,7 @@ mod tests {
         let list = |awaited: &ImagesAwaited| {
             let began = Instant::now();
             let types = super::Types::IMAGES;
-            let stop = AtomicBool::new(false);
+            let stop = std::sync::Arc::new(AtomicBool::new(false));
             super::list_tree(&dir, types, &stop, awaited, |_| {}, |_| {}).unwrap();
             began.elapsed()
         };
@@ -3291,6 +3305,24 @@ mod tests {
         assert!(began.elapsed() >= Duration::from_millis(900));
     }
 
+    /// Risk: on a server that takes 6 s for an answer the readers stop waiting before the image has
+    /// come, and ask for more.
+    #[test]
+    fn readers_wait_longer_on_a_share_that_answers_slowly() {
+        use std::time::{Duration, Instant};
+        let secs = Duration::from_secs;
+        for (took, waits, quiet) in [(0, 5, 1), (1, 5, 2), (3, 12, 6), (20, 30, 10)] {
+            let came = Instant::now();
+            let answers = super::AnswersAsked {
+                last: Some((came, secs(took))),
+                ..Default::default()
+            };
+            assert_eq!(answers.waits_for_an_image(), secs(waits), "{took}");
+            assert!(!answers.share_was_quiet_at(came + secs(quiet) - Duration::from_millis(1)));
+            assert!(answers.share_was_quiet_at(came + secs(quiet)), "{took}");
+        }
+    }
+
     /// Risk: a slideshow of four panes with a delay of a second holds the walk for as long as it
     /// runs.
     #[test]
@@ -3327,7 +3359,7 @@ mod tests {
         let (_, files, _, _) = super::list_tree(
             &dir,
             types,
-            &AtomicBool::new(false),
+            &std::sync::Arc::new(AtomicBool::new(false)),
             &awaited,
             |_| {},
             |_| {},
@@ -3394,7 +3426,7 @@ mod tests {
         let (_, all, _, _) = super::list_tree(
             &dir,
             types,
-            &AtomicBool::new(false),
+            &std::sync::Arc::new(AtomicBool::new(false)),
             &Default::default(),
             |_| {},
             |p| {
@@ -3433,7 +3465,7 @@ mod tests {
         symlink(base.join("beside"), tree.join("sub/far")).unwrap();
         symlink("../.inner", tree.join("sub/in")).unwrap();
         let types = super::Types::EVERY;
-        let stop = std::sync::atomic::AtomicBool::new(false);
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         // Also when the tree is named through a link, as its real path is what counts.
         symlink(&tree, base.join("named")).unwrap();
         for top in [tree.clone(), base.join("named")] {
@@ -3609,7 +3641,7 @@ mod tests {
         std::os::unix::fs::symlink("../3", dir.join("1/link")).unwrap();
         std::os::unix::fs::symlink("/", dir.join("2/out")).unwrap();
         fs::write(dir.join("5/gone.jpg"), "x").unwrap();
-        let stop = std::sync::atomic::AtomicBool::new(false);
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let read_on = |kind: &str| {
             crate::files::base::mounts::test_mount(&dir, Some(kind));
             // Removed once its parent is listed, and not counted.
@@ -3748,7 +3780,7 @@ mod tests {
         (0..400).for_each(|i| fs::write(dir.join(format!("{i}.jpg")), "x").unwrap());
         crate::support::test_support::make_folder_slow(&dir);
         crate::files::base::mounts::test_mount(&dir, Some("cifs"));
-        let stop = std::sync::atomic::AtomicBool::new(false);
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let (counted, _) = super::ListingCounter::new(super::Types::IMAGES);
         let began = std::time::Instant::now();
         let part = |_: &super::TreeSoFar| stop.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -3766,7 +3798,7 @@ mod tests {
         crate::files::base::mounts::test_mount(&dir, None);
         assert!(began.elapsed() < std::time::Duration::from_millis(1500));
         // And one opened without the folders below it.
-        let stop = &std::sync::atomic::AtomicBool::new(false);
+        let stop = &std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let listed = std::thread::scope(|s| {
             s.spawn(|| {
                 std::thread::sleep(std::time::Duration::from_millis(50));
@@ -3796,7 +3828,7 @@ mod tests {
         let share = crate::support::test_support::SimulatedShare::over(&dir);
         (links[..3].iter()).for_each(|link| share.fails(link, libc::EIO));
         share.fails(&links[3], libc::EACCES);
-        let stop = std::sync::atomic::AtomicBool::new(false);
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let mut unseen = Vec::new();
         // The names of the list while the tree is read again, the last one gone.
         let list: Vec<OsString> = ["b.jpg", "c.jpg", "folder/a.jpg", "real/a.jpg", "gone.jpg"]
@@ -3855,7 +3887,7 @@ mod tests {
         // Before "real" in name order, so the walk reaches the folder through the link first.
         std::os::unix::fs::symlink("real", dir.join("a-link")).unwrap();
         let types = super::Types::EVERY;
-        let stop = std::sync::atomic::AtomicBool::new(false);
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let (_, files, _, _) =
             super::list_tree(&dir, types, &stop, &Default::default(), |_| {}, |_| {}).unwrap();
         assert_eq!(files[0].0, "real/x.jpg");
@@ -3870,7 +3902,7 @@ mod tests {
         fs::create_dir_all(dir.join("locked")).unwrap();
         fs::write(dir.join("1.jpg"), "x").unwrap();
         let types = super::Types::EVERY;
-        let stop = std::sync::atomic::AtomicBool::new(false);
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         // Once the top folder is read, "locked" becomes a file, which no one, also root, can read
         // as a folder.
         let locked = dir.join("locked");
@@ -4133,7 +4165,7 @@ mod tests {
             super::list_tree(
                 &dir,
                 types,
-                &AtomicBool::new(false),
+                &std::sync::Arc::new(AtomicBool::new(false)),
                 &Default::default(),
                 |_| {},
                 |_| {}
@@ -4146,7 +4178,7 @@ mod tests {
         let stopped = super::list_tree(
             &dir,
             types,
-            &AtomicBool::new(true),
+            &std::sync::Arc::new(AtomicBool::new(true)),
             &Default::default(),
             |_| {},
             |_| {},
@@ -4156,7 +4188,7 @@ mod tests {
         assert!(own.is_empty() && files.is_empty() && read.is_empty() && left_out.is_empty());
         // The top folder's own folders are told before any folder below is read: stopped there,
         // nothing of sub is listed.
-        let stop = AtomicBool::new(false);
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
         let mut told = Vec::new();
         let (_, files, _, _) = super::list_tree(
             &dir,
