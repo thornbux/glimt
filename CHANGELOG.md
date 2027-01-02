@@ -8,10 +8,11 @@ and versions follow [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - With Include Subfolders on a slow share, the images of a large folder show and are counted as their names
-  come, and the folders after it no longer wait for it. The list stood still until the whole folder was read,
-  which took half an hour for 100,000 images on one server.
+  come, unless something else is mounted below the folder opened. On SMB and NFS mounts and sshfs, the folders
+  after it no longer wait for it. The list stood still until the whole folder was read, which took half an hour
+  for 100,000 images on one server.
 - A tree on a slow share is no longer read more slowly while the image shown is one that cannot be decoded.
-- Another folder opened while a large one is read from a share ends that reading at once. It went on to the
+- Another folder opened while a large one is read ends that reading at the next name. It went on to the
   folder's end, and both waited for the same disk.
 - Glimt's own title bar: close, maximize and minimize work while a dialog is open, a dialog as high as the
   window gets the clicks in it, and Tab comes to the menus before the window's buttons.
