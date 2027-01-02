@@ -984,6 +984,9 @@ mod tests {
         let (mut app, ctx) = app_on(&d);
         app.config.slideshow_random = true;
         app.config.slideshow_delay = 3600;
+        app.list.keep_loaded_images(|_, _| false);
+        app.refill_preload();
+        assert!(app.decoding.images_awaited().are_any_read_ahead());
         app.start_slideshow(&ctx);
         for _ in 0..3 {
             tick(&mut app, &ctx);

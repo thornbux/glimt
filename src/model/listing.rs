@@ -1400,7 +1400,8 @@ struct AnswersAsked {
     /// The readers waiting to ask, numbered in the order they came, so that the folders are read
     /// in the order of the walk.
     waiting: std::collections::BTreeSet<u64>,
-    /// Every image being decoded, the one shown and those ahead of it.
+    /// Every image being decoded while the user goes from image to image, the one shown and those
+    /// ahead of it. Empty during a slideshow.
     images_ahead: Vec<AwaitedSince>,
     /// When the images being decoded were last others than before.
     browsed: Option<std::time::Instant>,
@@ -1546,7 +1547,7 @@ type AskedInThisThread<T> = std::cell::RefCell<(Option<std::time::Instant>, Hash
 /// - Work that someone waits for, such as a listing or the EXIF index, goes through
 ///   `before_a_look`: every `LOOKS_PER_PAUSE` looks wait at most `WALK_WAITS_FOR_IMAGES_AT_MOST`
 ///   together. The readers of a walk also wait before each answer they ask for, while an image is
-///   decoded or the user browses a slow share (`ask_for_names`).
+///   decoded for a user who browses, or for a while after on a slow share (`ask_for_names`).
 /// - Work that nobody waits for, such as the folder watcher, a thumbnail or an image read ahead,
 ///   goes through `before_work_nobody_waits_for`, which waits at most `IMAGE_AWAITED_FOR` for each
 ///   image.
