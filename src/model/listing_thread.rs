@@ -516,7 +516,8 @@ impl Listing {
             .filter_map(|path| {
                 gate.before_a_look(path);
                 match look_through(path) {
-                    // One that the user may not look at is told no more.
+                    // One that the user may not look at is asked for again, and the listing leaves
+                    // such an entry out untold.
                     Look::CannotTell(e, _) if e.kind() != std::io::ErrorKind::PermissionDenied => {
                         Some((path.clone(), e))
                     }
