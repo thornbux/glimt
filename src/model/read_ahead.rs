@@ -20,16 +20,18 @@ const MEASURED_FOR: Duration = Duration::from_millis(300);
 const MEASURED_FOLDERS: usize = 4;
 /// How long after more readers gave nothing they are tried again, twice as long each time.
 const TRIED_AGAIN_AFTER: Duration = Duration::from_secs(10);
-/// The longest of these, for a share that was slow for a while. But they are always so long that
-/// the tries take at most a fifth of the time.
+/// The longest of these, for a share that was slow for a while. A try that took long is followed by
+/// four times its own time all the same, so that the tries take about a fifth of the time at most.
 const TRIED_AGAIN_AT_LAST: Duration = Duration::from_secs(120);
+
 /// What a reader read of a folder.
 pub(crate) struct Read<T> {
     /// `None` when the walk must read the folder itself.
     pub(crate) what: Option<T>,
     /// How many names the folder gave.
     pub(crate) names: usize,
-    /// Whether an image went first, so that the time says nothing of the share.
+    /// Whether an image or a program being started went first, so that the time says nothing of the
+    /// share.
     pub(crate) gave_way: bool,
 }
 
@@ -69,8 +71,8 @@ struct Pace {
     at_once: usize,
     /// What half as many gave, while `at_once` is tried.
     half_gave: Option<Gives>,
-    /// What `at_once` gave when it was settled on. A share that gives less than half of it has
-    /// changed.
+    /// What `at_once` gave when it was settled on. A share that gives less than half of it, in
+    /// folders and in names, has changed.
     settled_at: Gives,
     try_more_at: Option<Instant>,
     try_more_after: Duration,
@@ -107,6 +109,12 @@ impl Pace {
     /// A folder of `names` names was read at `now`, while `reading` others still are. With
     /// `gave_way` the measuring starts over.
     fn folder_read(&mut self, names: usize, gave_way: bool, reading: usize, now: Instant) {
+        if gave_way && let Some(half_gave) = self.half_gave.take() {
+            // Images would else make the try, and the queue that they wait behind, last.
+            self.at_once /= 2;
+            self.settled_at = half_gave;
+            self.try_more_at = Some(now + TRIED_AGAIN_AFTER);
+        }
         if self.begun_before > 0 && !gave_way {
             self.begun_before -= 1;
             return;
@@ -413,7 +421,7 @@ mod tests {
         assert_eq!(paces(&mut pace, &mut now, 3.0, even, far_away), [2, 4, 8]);
         assert_eq!(paces(&mut pace, &mut now, 30.0, even, far_away), [8]);
         // It becomes slow: two again, and four tried now and then.
-        let seen = paces(&mut pace, &mut now, 300.0, even, one_disk);
+        let seen = paces(&mut pace, &mut now, 1000.0, even, one_disk);
         assert_eq!(seen[..4], [8, 2, 4, 2]);
         assert!(seen[1..].iter().all(|&n| n < 8), "{seen:?}");
         // And fast again, within the longest time between two tries.
@@ -447,6 +455,41 @@ mod tests {
             pace.folder_read(80, n % 3 == 0, 1, now);
             assert_eq!(pace.at_once, AT_FIRST, "{n}");
         }
+    }
+
+    /// Risk: an image awaited now and then makes a try of more readers last, and waits behind them.
+    #[test]
+    fn an_image_ends_a_try_of_more_readers() {
+        let (mut pace, mut now) = (Pace::new(8), Instant::now());
+        while pace.at_once == AT_FIRST {
+            now += Duration::from_millis(200);
+            pace.folder_read(80, false, 1, now);
+        }
+        pace.folder_read(80, true, 1, now);
+        assert_eq!(pace.at_once, AT_FIRST);
+        // And no new try at once.
+        paces(&mut pace, &mut now, 9.0, |_| 80, far_away);
+        assert_eq!(pace.at_once, AT_FIRST);
+    }
+
+    /// Risk: folders that became smaller, or larger, pass for a share that gives more.
+    #[test]
+    fn a_share_gives_more_when_it_gives_more_of_both() {
+        let gives = |folders, names| Gives { folders, names };
+        let half = gives(10.0, 1000.0);
+        assert!(gives(13.0, 1300.0).at_least(WORTH_IT, half));
+        assert!(!gives(40.0, 1000.0).at_least(WORTH_IT, half));
+        assert!(!gives(10.0, 4000.0).at_least(WORTH_IT, half));
+    }
+
+    /// `eprintln!` panics when the terminal is gone. Risk: the tree read is then lost.
+    #[test]
+    fn the_line_in_the_terminal_ends_no_listing() {
+        let (code, _) = include_str!("read_ahead.rs")
+            .split_once("mod tests")
+            .unwrap();
+        assert!(code.contains("let _ = writeln!("));
+        assert!(!code.lines().any(|l| l.trim().starts_with("eprintln!")));
     }
 
     /// Risk: all the readers start at once, whatever the share gives.
