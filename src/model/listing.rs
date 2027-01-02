@@ -67,6 +67,12 @@ const LOOKS_PER_PAUSE: u64 = 100;
 /// is. Names that came with an answer before take less.
 const ANSWER_TAKES: std::time::Duration = std::time::Duration::from_millis(5);
 
+/// How long after the last image was decoded the user may still go on to the next one.
+const USER_BROWSES_FOR: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// An answer that takes this long is one the user sees an image wait for.
+const SLOW_ANSWER: std::time::Duration = std::time::Duration::from_millis(250);
+
 /// The folders where a listing found a link to a file (`holds_links`).
 /// shortcut: it only grows, by one path for each such folder listed; forget a folder at its next
 /// listing when a session lists very many of them.
@@ -1389,6 +1395,8 @@ struct AnswersAsked {
     waiting: std::collections::BTreeSet<u64>,
     /// Being decoded ahead of the one shown.
     images_ahead: Vec<AwaitedSince>,
+    /// When the window last asked for an image or got one.
+    browsed: Option<std::time::Instant>,
 }
 
 impl AnswersAsked {
@@ -1406,6 +1414,16 @@ impl AnswersAsked {
                 let quiet = (2 * took).clamp(WALK_WAITS_FOR_IMAGES_AT_MOST, 2 * IMAGE_AWAITED_FOR);
                 now.saturating_duration_since(came) >= quiet
             })
+    }
+
+    /// Whether a reader may ask although no image is awaited. While the user goes from image to
+    /// image on a slow share, the next one waits behind a single answer and not one for each
+    /// reader.
+    fn may_ask_at(&self, now: std::time::Instant) -> bool {
+        let is_slow = self.last.is_some_and(|(_, took)| took >= SLOW_ANSWER);
+        let browses =
+            (self.browsed).is_some_and(|at| now.saturating_duration_since(at) < USER_BROWSES_FOR);
+        self.awaited == 0 || !(is_slow && browses)
     }
 
     /// How long the readers wait for one image. Each of its four or five calls may stand behind an
@@ -1460,7 +1478,11 @@ impl ImagesAwaited {
     /// wait for them (`ReadsFirst::between_answers`): with each in time, the next image shows at
     /// once although folders are read.
     pub(crate) fn set_read_ahead(&self, paths: Vec<PathBuf>) {
-        set_awaited(&mut lock_even_if_poisoned(&self.1).images_ahead, paths);
+        let mut answers = lock_even_if_poisoned(&self.1);
+        if !(paths.is_empty() && answers.images_ahead.is_empty()) {
+            answers.browsed = Some(std::time::Instant::now());
+        }
+        set_awaited(&mut answers.images_ahead, paths);
     }
 
     #[cfg(test)]
@@ -1572,12 +1594,16 @@ impl ReadsFirst {
             let now = std::time::Instant::now();
             let mut answers = lock_even_if_poisoned(&self.awaited.1);
             let at_most = answers.waits_for_an_image();
-            let waits = now.duration_since(began) < 2 * at_most
-                && (is_any_awaited_at(&answers.images_ahead, now, at_most)
-                    || is_any_awaited_at(&lock_even_if_poisoned(&self.awaited.0), now, at_most))
-                && !self.stop.load(std::sync::atomic::Ordering::Relaxed);
-            let is_first = answers.waiting.first() == Some(&number);
-            if !waits || (is_first && answers.share_was_quiet_at(now)) {
+            let is_stopped = self.stop.load(std::sync::atomic::Ordering::Relaxed);
+            let is_awaited = is_any_awaited_at(&answers.images_ahead, now, at_most)
+                || is_any_awaited_at(&lock_even_if_poisoned(&self.awaited.0), now, at_most);
+            // Without an image to wait for, a wait for the others' turns would cost time for each
+            // name.
+            let may_ask = match is_awaited {
+                true => answers.waiting.first() == Some(&number) && answers.share_was_quiet_at(now),
+                false => answers.may_ask_at(now),
+            };
+            if is_stopped || may_ask || now.duration_since(began) >= 2 * at_most {
                 answers.waiting.remove(&number);
                 answers.awaited += 1;
                 break;
@@ -3305,6 +3331,25 @@ mod tests {
         assert!(began.elapsed() >= Duration::from_millis(900));
     }
 
+    /// Risk: the readers of a fast share wait for each other at each name, and a large tree takes
+    /// minutes.
+    #[test]
+    fn readers_hold_back_no_other_while_no_image_is_awaited() {
+        let awaited = super::ImagesAwaited::default();
+        let began = std::time::Instant::now();
+        thread::scope(|s| {
+            for _ in 0..4 {
+                let gate = super::ReadsFirst::new(Default::default(), awaited.clone(), true);
+                let mut gate = gate.between_answers();
+                s.spawn(move || {
+                    (0..20_000).for_each(|_| gate.before_a_look(std::path::Path::new("/share")));
+                });
+            }
+        });
+        // One wait is 20 ms.
+        assert!(began.elapsed() < std::time::Duration::from_secs(3));
+    }
+
     /// Risk: on a server that takes 6 s for an answer the readers stop waiting before the image has
     /// come, and ask for more.
     #[test]
@@ -3320,6 +3365,22 @@ mod tests {
             assert_eq!(answers.waits_for_an_image(), secs(waits), "{took}");
             assert!(!answers.share_was_quiet_at(came + secs(quiet) - Duration::from_millis(1)));
             assert!(answers.share_was_quiet_at(came + secs(quiet)), "{took}");
+        }
+        // While the user browses, a slow share has one answer to work on, and a fast one several.
+        for (took, browsed, one_more) in [(3, true, false), (0, true, true), (3, false, true)] {
+            let now = Instant::now();
+            let answers = super::AnswersAsked {
+                awaited: 1,
+                last: Some((now, secs(took))),
+                browsed: browsed.then_some(now),
+                ..Default::default()
+            };
+            assert_eq!(
+                answers.may_ask_at(now + secs(9)),
+                one_more,
+                "{took} {browsed}"
+            );
+            assert!(answers.may_ask_at(now + secs(10)));
         }
     }
 
