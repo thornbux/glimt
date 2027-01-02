@@ -39,6 +39,10 @@ static WRITTEN_BY: Mutex<BTreeMap<PathBuf, u64>> = Mutex::new(BTreeMap::new());
 /// The newest list of each file that waits to be packed (`save_later`).
 static TO_PACK: Mutex<BTreeMap<PathBuf, (ListKey, Rows, SaveTicket)>> = Mutex::new(BTreeMap::new());
 
+/// Held while a thread that reads folders writes one (`SavedFolders::keep`), and while the saved
+/// lists are removed, so that no file comes into the folder that is being removed.
+pub(super) static WRITES_A_FOLDER: Mutex<()> = Mutex::new(());
+
 /// What makes the listings of a place differ, as the text that the file of its saved list holds and
 /// is named by: the folder's real path, whether its tree is listed, whether hidden files are, and
 /// the order. It holds the files of every type, whichever are shown.
@@ -254,6 +258,7 @@ pub(crate) fn clear_saved_lists() {
         return;
     };
     crate::files::file_io::write_later(move || {
+        let _removing = lock_even_if_poisoned(&WRITES_A_FOLDER);
         crate::files::file_io::remove_own_or_tell(&dir);
     });
 }

@@ -282,9 +282,12 @@ impl Folder {
     }
 
     /// Whether a write found, since this was last asked, that another file has taken a name this
-    /// window's list showed.
-    pub(crate) fn take_list_is_old(&self) -> bool {
-        self.list_is_old.take()
+    /// window's list showed. The next listing then reads every folder, as what was saved of one may
+    /// hold the file that is gone.
+    pub(crate) fn take_list_is_old(&mut self) -> bool {
+        let is_old = self.list_is_old.take();
+        self.reads_anew |= is_old;
+        is_old
     }
 
     pub(crate) fn saves_stopped(&self) -> &SavesStopped {
@@ -463,7 +466,7 @@ impl Folder {
     }
 
     pub(crate) fn reads_tree_in_parts(&self) -> bool {
-        self.listing_rx.is_some() && self.listing_sends_parts
+        self.listing_rx.is_some() && self.listing_sends_parts && self.recursive
     }
 
     /// Waits up to five seconds for the next part, and takes its names. The whole list stays in its
@@ -3612,6 +3615,24 @@ mod tests {
         }
     }
 
+    /// `glimt --slideshow a.png` without Repeat. Risk: it starts before the folder is read, finds
+    /// the one image opened and stops.
+    #[test]
+    fn a_slideshow_from_one_image_starts_once_its_folder_is_read() {
+        let (start, dir) = (temp_dir(), temp_dir());
+        save_images(&start, 2, &["first.png"]);
+        save_images(&dir, 2, &["a.png", "b.png", "c.png"]);
+        let (mut app, ctx) = app_on(&start);
+        (app.config.slideshow_repeat, app.config.slideshow_delay) = (false, 3600);
+        app.slideshow = crate::viewer::slideshow::Slideshow::new(true);
+        app.open(&ctx, dir.join("a.png"));
+        app.receive_looked_up(&ctx, std::time::Duration::from_secs(5));
+        assert!(app.folder.is_listing() && !app.folder.reads_tree_in_parts());
+        wait_until(&mut app, &ctx, |a| !a.folder.is_listing());
+        wait_until(&mut app, &ctx, |a| a.slideshow.is_running());
+        assert_eq!(app.list.files().len(), 3);
+    }
+
     /// Risk: the window stays empty until a large folder opened alone on a slow share is read, and
     /// then holds an image twice.
     #[test]
@@ -3642,11 +3663,15 @@ mod tests {
         let _lists = saved_lists_held();
         let made = temp_dir();
         let dir = crate::files::base::paths::real_dir(&made);
-        for folder in ["same", "changed"] {
+        for folder in ["same", "changed", "linked", "phone"] {
             fs::create_dir(dir.join(folder)).unwrap();
             save_images(&dir.join(folder), 2, &["a.png"]);
         }
+        fs::create_dir(dir.join("empty")).unwrap();
+        std::os::unix::fs::symlink(dir.join("same/a.png"), dir.join("linked/b.png")).unwrap();
         let (mut app, ctx) = app_on(&dir);
+        // The mount found first is the one a folder is on.
+        crate::files::base::mounts::test_mount(&dir.join("phone"), Some("fuse.go-mtpfs"));
         crate::files::base::mounts::test_mount(&dir, Some("cifs"));
         app.set_remember_file_lists(true);
         app.folder.subfolders_this_session = true;
@@ -3673,14 +3698,29 @@ mod tests {
         save_images(&dir.join("changed"), 2, &["b.png"]);
         open_now(&mut app, &ctx, dir.clone());
         listed(&mut app);
-        let now = ["changed/a.png", "changed/b.png", "same/saved.png"];
+        let rest = ["linked/a.png", "linked/b.png", "phone/a.png"];
+        let now = [
+            &["changed/a.png", "changed/b.png"],
+            &rest[..],
+            &["same/saved.png"],
+        ]
+        .concat();
         assert_eq!(app.list.files(), now);
+        for never in ["linked", "phone", "empty"] {
+            let folder = dir.join(never);
+            assert!(saved.recall(&folder, times(&folder)).is_none(), "{never}");
+        }
         let (_, images) =
             (saved.recall(&dir.join("changed"), times(&dir.join("changed")))).unwrap();
         assert_eq!(images.len(), 2, "read and saved");
         app.run(&ctx, actions::Action::Refresh);
         listed(&mut app);
-        let now = ["changed/a.png", "changed/b.png", "same/a.png"];
+        let now = [
+            &["changed/a.png", "changed/b.png"],
+            &rest[..],
+            &["same/a.png"],
+        ]
+        .concat();
         assert_eq!(app.list.files(), now, "F5 reads all");
         assert!(!app.folder.reads_anew);
         // Turned off, nothing of the folders stays.
@@ -3691,6 +3731,7 @@ mod tests {
                 .recall(&dir.join("same"), times(&dir.join("same")))
                 .is_none()
         );
+        crate::files::base::mounts::test_mount(&dir.join("phone"), None);
         crate::files::base::mounts::test_mount(&dir, None);
     }
 

@@ -106,9 +106,8 @@ const IMAGE_EXTS: [&[&str]; 5] = [EXTS, HEIC_EXTS, AVIF_EXTS, JXL_EXTS, SVG_EXTS
 
 /// How long a folder must have stayed as it is before what it holds is saved (`SavedFolders`), so
 /// that no change since its read can have the times it had then. sshfs tells whole seconds, FAT
-/// every other one, and a server's clock may be off by some seconds. In tests it is nothing.
-const SETTLED_AFTER: std::time::Duration =
-    std::time::Duration::from_secs(if cfg!(test) { 0 } else { 60 });
+/// every other one, and a server's clock may be off by some seconds.
+const SETTLED_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// The longest time that a file system gives one and the same change time: some keep whole seconds,
 /// as ext3 does. In tests it is nothing, as their folders are made right before they are read.
@@ -1195,8 +1194,22 @@ impl FolderState {
 
     /// What tells the folder as it was from what it is in a later session, when it had settled at
     /// `looked_at`, before its read. Its device and inode are left out: a share gets another device
-    /// each time it is mounted, and may keep no inodes.
+    /// each time it is mounted, and may keep no inodes. In tests a folder settles at once.
     fn settled_times(&self, looked_at: std::time::SystemTime) -> Option<FolderTimes> {
+        let after = match cfg!(test) {
+            true => std::time::Duration::ZERO,
+            false => SETTLED_AFTER,
+        };
+        self.times_unchanged_for(after, looked_at)
+    }
+
+    /// `None` also for the time 0, which some file systems give every folder, as they do not know
+    /// it.
+    fn times_unchanged_for(
+        &self,
+        after: std::time::Duration,
+        looked_at: std::time::SystemTime,
+    ) -> Option<FolderTimes> {
         let modified = (self.modified?.duration_since(std::time::UNIX_EPOCH)).ok()?;
         let modified = (
             i64::try_from(modified.as_secs()).ok()?,
@@ -1207,7 +1220,7 @@ impl FolderState {
         (times
             .into_iter()
             .flatten()
-            .all(|t| is_past(t, looked_at, SETTLED_AFTER)))
+            .all(|t| t != (0, 0) && is_past(t, looked_at, after)))
         .then_some(FolderTimes(times))
     }
 
@@ -2981,7 +2994,8 @@ pub(crate) fn list_folder_counted(
 
 /// As `list_folder_counted`, for a folder on a share. `part` is told what is found so far, as
 /// `walk_tree` tells it of a tree, and between two answers of the share the reading waits for the
-/// images that the window waits for. The images come in the order they were told.
+/// images that the window waits for. The images come in the order they were told. A folder read so
+/// fast that none was told early is not told at all, as the whole list follows at once.
 pub(crate) fn list_share_folder(
     (dir, saved): (&Path, Option<&SavedFolders>),
     types: Types,
@@ -3011,6 +3025,9 @@ pub(crate) fn list_share_folder(
     gate.answer_came();
     let (dirs, files) = listed?;
     let unseen = keep_unseen(dir, unseen, left_out);
+    if found.images.is_empty() {
+        return Ok((dirs, files));
+    }
     found.whole(files, (top, &dirs, false), unseen.as_deref(), types);
     Ok((dirs, found.images))
 }
@@ -4012,6 +4029,22 @@ mod tests {
                 assert!(of("b") < of("a") && of("c") < of("a"), "{told:?}");
             }
         }
+    }
+
+    /// Risks: a file made in the same second as the folder was read is never seen, and nor is any
+    /// in a folder whose file system gives no time.
+    #[test]
+    fn only_a_folder_unchanged_for_a_minute_has_settled() {
+        let at = |secs| std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+        let settled = |modified, now| {
+            super::FolderState::of_time(Some(at(modified)))
+                .times_unchanged_for(super::SETTLED_AFTER, at(now))
+                .is_some()
+        };
+        assert!(settled(1000, 1061));
+        assert!(!settled(1000, 1059));
+        assert!(!settled(1000, 900), "the server's clock is ahead");
+        assert!(!settled(0, 1000), "a time that is not known");
     }
 
     /// Risk: a large folder opened alone stays empty until all of it is read, minutes on a slow

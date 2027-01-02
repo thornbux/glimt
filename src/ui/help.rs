@@ -751,7 +751,7 @@ pub(crate) const MANUAL: &[(&str, &str)] = &[
          show. A folder opened again shows that list at once while it is read again, and \
          the list read then takes its place, with the image shown and the selection. Until it \
          has come, actions on the files (delete, move, rename, keywords) wait, and so do the \
-         thumbnails. On a network share (SMB, NFS, sshfs, gvfs) what each folder holds is kept there too, \
+         thumbnails. On a network share mounted with cifs (SMB), NFS or sshfs what each folder holds is kept there too, \
          as soon as it is read, and a folder whose modification time is the same is not read again, \
          so a large tree is read once, also when Glimt was closed before it had read all of it; \
          Refresh (F5) reads every folder. The lists name the files of each folder, so turn the setting off before \

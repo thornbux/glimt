@@ -625,8 +625,9 @@ the list of each folder or tree read whole, with the files of every type, one fi
 and order, with and without hidden files, packed, readable only by the user (default
 .IR ~/.cache/glimt/lists ).
 A folder opened again shows it at once while it is read again; actions on its files wait for that
-listing. For each folder of a network share, one file holds what it held, kept as soon as the folder
-is read; while its modification time is the same, the folder is not read again, but for Refresh (F5). Clear saved lists in Preferences removes them, and so does turning the setting off.
+listing. For each folder of a network share mounted with cifs (SMB), NFS or sshfs, one file holds what it
+held, kept as soon as the folder is read; while its modification time is the same, the folder is not
+read again, but for Refresh (F5). Clear saved lists in Preferences removes them, and so does turning the setting off.
 .TP
 .IR $XDG_STATE_HOME/glimt/renames ", " moves " and " deletes
 Where Glimt 0.92 and older kept these logs. Glimt 0.93 and 0.94 put each log there right once.
