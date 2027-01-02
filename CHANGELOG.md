@@ -5,6 +5,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.9.0] - 2027-01-02
+
 ### Added
 
 - With "Remember file lists for faster loading" on, a tree on a network share mounted with cifs (SMB), NFS or
@@ -6175,7 +6177,8 @@ The first release. Glimt is not 1.0 yet: it is in daily use, but expect rough ed
 - Remote control from the command line: `glimt --remote` and `--remote-all`.
 - Remembers the folder, window size and position.
 
-[Unreleased]: https://github.com/thornbux/glimt/compare/v1.8.1...HEAD
+[Unreleased]: https://github.com/thornbux/glimt/compare/v1.9.0...HEAD
+[1.9.0]: https://github.com/thornbux/glimt/compare/v1.8.1...v1.9.0
 [1.8.1]: https://github.com/thornbux/glimt/compare/v1.8.0...v1.8.1
 [1.8.0]: https://github.com/thornbux/glimt/compare/v1.7.0...v1.8.0
 [1.7.0]: https://github.com/thornbux/glimt/compare/v1.6.0...v1.7.0
