@@ -1090,11 +1090,15 @@ impl crate::App {
 
     /// Geeqie's toolbar.
     pub(crate) fn toolbar(&mut self, ui: &mut egui::Ui, chosen: &mut Option<Action>) {
-        let size = [14.0, 20.0, 28.0][self.config.toolbar_icons.min(2)];
         egui::Panel::top("toolbar").show(ui, |ui| {
-            ui.style_mut().override_font_id = Some(egui::FontId::proportional(size));
+            self.set_tool_size(ui);
             ui.horizontal(|ui| self.tool_buttons(ui, chosen));
         });
+    }
+
+    pub(crate) fn set_tool_size(&self, ui: &mut egui::Ui) {
+        let size = [14.0, 20.0, 28.0][self.config.toolbar_icons.min(2)];
+        ui.style_mut().override_font_id = Some(egui::FontId::proportional(size));
     }
 
     pub(crate) fn tool_buttons(&mut self, ui: &mut egui::Ui, chosen: &mut Option<Action>) {

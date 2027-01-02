@@ -397,6 +397,10 @@ impl App {
 // The parts of a frame, in the order `ui` draws them, and what reaches the frame from the threads
 // in the background.
 impl eframe::App for App {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+        self.give_presses_to_desktop(ctx, input);
+    }
+
     /// The last folder is written once on exit, not on every folder change.
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         // Closed to new clients first, because a client coming after the answers would get none.

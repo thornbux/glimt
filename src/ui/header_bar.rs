@@ -12,6 +12,18 @@ const EDGE: f32 = 5.0;
 /// Of the title, which is also what the window is dragged by.
 const LEAST_TITLE: f32 = 40.0;
 
+/// Glimt's own title bar, from one frame to the next.
+#[derive(Default)]
+pub(crate) struct OwnTitle {
+    /// Whether it was drawn in the last frame, as the desktop was told. `None` before the first.
+    was_drawn: Option<bool>,
+    /// The whole row, where the title bar lies.
+    bar: Option<egui::Rect>,
+    /// The title was pressed here and the desktop took the pointer to move the window, so the
+    /// release never comes.
+    given_away: Option<egui::Pos2>,
+}
+
 impl crate::App {
     /// As Geeqie's, and the toolbar under it, unless both are in one row.
     pub(crate) fn menu_bar(&mut self, ui: &mut egui::Ui, chosen: &mut Option<Action>) {
@@ -25,15 +37,23 @@ impl crate::App {
                 // The window's buttons first, so that a narrow window cuts off the others.
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     window_buttons(ui, chosen);
-                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        let whole = ui.max_rect();
-                        ui.set_clip_rect(ui.clip_rect().intersect(whole));
+                    let whole = ui.available_rect_before_wrap();
+                    let mut room = whole;
+                    room.max.x -= LEAST_TITLE;
+                    let menus = egui::UiBuilder::new()
+                        .max_rect(room)
+                        .layout(egui::Layout::left_to_right(egui::Align::Center));
+                    let menus = ui.scope_builder(menus, |ui| {
+                        ui.set_clip_rect(ui.clip_rect().intersect(room));
                         self.menus_in_bar(ui, chosen);
-                        self.title(ui);
                     });
+                    let mut title = whole;
+                    title.min.x = menus.response.rect.right().min(room.right());
+                    self.title(ui, title);
                 });
             });
         });
+        self.window.own_title().bar = Some(bar.response.rect);
         self.window.close_menus(ui.ctx(), bar.response.rect);
         if self.config.toolbar && !compact {
             self.toolbar(ui, chosen);
@@ -48,22 +68,24 @@ impl crate::App {
         let title = with_icon(ui, theme::icon::MENU, tr("Menu"));
         scroll_menu(ui, title, |ui| self.menus(ui, chosen));
         if self.config.toolbar {
-            self.tool_buttons(ui, chosen);
+            ui.scope(|ui| {
+                self.set_tool_size(ui);
+                self.tool_buttons(ui, chosen);
+            });
         }
     }
 
-    /// In what is left of the bar. The window is dragged by it, and a double click makes the window
-    /// as large as the screen or back.
-    fn title(&self, ui: &mut egui::Ui) {
-        let left = ui.available_size();
-        if left.x < LEAST_TITLE {
-            return;
-        }
-        let (rect, response) = ui.allocate_exact_size(left, egui::Sense::click_and_drag());
+    /// The window is dragged by it, and a double click makes the window as large as the screen or
+    /// back.
+    fn title(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
+        // Not focusable, as a key does nothing on it.
+        let response = ui.allocate_rect(rect, egui::Sense::CLICK | egui::Sense::DRAG);
         let title = self.title_text();
         response.widget_info(|| spoken(egui::Role::TitleBar, true, &title));
-        if response.drag_started() {
+        if response.drag_started_by(egui::PointerButton::Primary) {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+            self.window.own_title().given_away = Some(rect.center());
+            ui.ctx().request_repaint();
         }
         if response.double_clicked() {
             toggle_maximized(ui.ctx());
@@ -82,12 +104,70 @@ impl crate::App {
     /// desktop's come back, as the window could else not be moved or closed.
     pub(crate) fn draws_own_title(&mut self, ctx: &egui::Context, bare: bool, fullscreen: bool) {
         let own = self.config.own_title_bar && (fullscreen || !bare);
-        if self.window.set_own_title(own) {
+        // The window was opened as the setting says.
+        let was_drawn = self.window.own_title().was_drawn.replace(own);
+        if was_drawn.unwrap_or(self.config.own_title_bar) != own {
             ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(!own));
+            if is_maximized(ctx) {
+                // GNOME on Wayland gives the window its size anew only when it is asked to.
+                ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+            }
         }
-        if own && !fullscreen {
-            resize_at_edges(ctx);
+        if own
+            && !fullscreen
+            && let Some(pointer) = ctx.pointer_hover_pos()
+            && let Some((_, cursor)) = resized_at(ctx, pointer)
+        {
+            ctx.set_cursor_icon(cursor);
         }
+    }
+
+    /// Before a frame: what the desktop takes over goes to no widget. A press it takes is never
+    /// released as far as egui knows, so a widget that had it would be dragged on.
+    pub(crate) fn give_presses_to_desktop(
+        &mut self,
+        ctx: &egui::Context,
+        input: &mut egui::RawInput,
+    ) {
+        if input.viewport_id != egui::ViewportId::ROOT {
+            return;
+        }
+        if let Some(pos) = self.window.own_title().given_away.take() {
+            let released = egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            };
+            input.events.insert(0, released);
+            input.events.insert(1, egui::Event::PointerGone);
+        }
+        let is_fullscreen = ctx.input(|i| i.viewport().fullscreen).unwrap_or(false);
+        if self.window.own_title().was_drawn != Some(true) || is_fullscreen {
+            return;
+        }
+        // A dialog's backdrop covers the title too, and a click there would close the dialog.
+        let bar = (self.window.own_title().bar).filter(|_| self.modal_open());
+        input.events.retain(|event| {
+            let egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                ..
+            } = event
+            else {
+                return true;
+            };
+            let command = match resized_at(ctx, *pos) {
+                Some((direction, _)) => egui::ViewportCommand::BeginResize(direction),
+                None if bar.is_some_and(|bar| bar.contains(*pos)) => {
+                    egui::ViewportCommand::StartDrag
+                }
+                None => return true,
+            };
+            ctx.send_viewport_cmd(command);
+            false
+        });
     }
 }
 
@@ -120,20 +200,11 @@ fn toggle_maximized(ctx: &egui::Context) {
 }
 
 /// A window without the desktop's frame has no edge of its own to drag.
-fn resize_at_edges(ctx: &egui::Context) {
-    if is_maximized(ctx) {
-        return;
-    }
-    let Some(pointer) = ctx.pointer_hover_pos() else {
-        return;
-    };
-    let Some((direction, cursor)) = edge_at(ctx.viewport_rect(), pointer) else {
-        return;
-    };
-    ctx.set_cursor_icon(cursor);
-    if ctx.input(|i| i.pointer.primary_pressed()) {
-        ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(direction));
-    }
+fn resized_at(
+    ctx: &egui::Context,
+    at: egui::Pos2,
+) -> Option<(egui::ResizeDirection, egui::CursorIcon)> {
+    (!is_maximized(ctx)).then(|| edge_at(ctx.viewport_rect(), at))?
 }
 
 fn edge_at(
@@ -214,6 +285,13 @@ mod tests {
                 let at = middle_of(&texts, icon);
                 assert!(at.x < 360.0, "{icon:?} at {at}, compact {compact}");
             }
+            // And a part of the title, to move the window by.
+            let title = middle_of(&texts, MINIMIZE) - vec2(30.0, 0.0);
+            assert!(
+                texts
+                    .iter()
+                    .any(|(t, r)| t.ends_with("Glimt") && r.left() < title.x)
+            );
             let (_, chosen) = narrow(click_at(middle_of(&texts, CLOSE)));
             assert_eq!(chosen, Some(Action::CloseWindow));
         }
@@ -243,6 +321,102 @@ mod tests {
         assert_eq!(told(true, true, false), [true], "the file list hidden");
         assert_eq!(told(true, false, false), [false]);
         assert_eq!(told(false, false, false), [true]);
+    }
+
+    /// Returns what the desktop was asked, after a frame as eframe draws it.
+    fn frame(
+        app: &mut crate::App,
+        ctx: &egui::Context,
+        events: Vec<egui::Event>,
+        mut content: impl FnMut(&mut egui::Ui),
+    ) -> Vec<ViewportCommand> {
+        let mut input = egui::RawInput {
+            events,
+            screen_rect: Some(egui::Rect::from_min_size(
+                pos2(0.0, 0.0),
+                vec2(900.0, 600.0),
+            )),
+            ..Default::default()
+        };
+        app.give_presses_to_desktop(ctx, &mut input);
+        let out = ctx.run_ui(input, |ui| {
+            app.draws_own_title(ui.ctx(), false, false);
+            app.menu_bar(ui, &mut None);
+            content(ui);
+        });
+        let commands = &out.viewport_output[&egui::ViewportId::ROOT].commands;
+        let asked = |c: &&ViewportCommand| {
+            matches!(
+                c,
+                ViewportCommand::StartDrag | ViewportCommand::BeginResize(_)
+            )
+        };
+        commands.iter().filter(asked).cloned().collect()
+    }
+
+    #[test]
+    fn the_window_is_moved_each_time_its_title_is_dragged() {
+        let dir = temp_dir();
+        save_images(&dir, 4, &["a.png"]);
+        let (mut app, ctx) = app_on(&dir);
+        app.config.own_title_bar = true;
+        let title = pos2(650.0, 12.0);
+        frame(&mut app, &ctx, vec![], |_| {});
+        for _ in 0..2 {
+            let mut asked = Vec::new();
+            let [moved, pressed, _] = <[_; 3]>::try_from(click_at(title)).unwrap();
+            let further = egui::Event::PointerMoved(title + vec2(20.0, 9.0));
+            for event in [moved, pressed, further, egui::Event::PointerGone] {
+                asked.extend(frame(&mut app, &ctx, vec![event], |_| {}));
+            }
+            assert_eq!(asked, [ViewportCommand::StartDrag]);
+            frame(&mut app, &ctx, vec![], |_| {});
+            assert!(!ctx.input(|i| i.pointer.any_down()), "still held");
+        }
+    }
+
+    #[test]
+    fn a_press_at_the_edge_reaches_no_widget() {
+        let dir = temp_dir();
+        save_images(&dir, 4, &["a.png"]);
+        let (mut app, ctx) = app_on(&dir);
+        app.config.own_title_bar = true;
+        let mut was_pressed = false;
+        let mut draw = |app: &mut crate::App, events| {
+            frame(app, &ctx, events, |ui| {
+                let whole = ui.max_rect();
+                let row = ui.interact(
+                    whole,
+                    ui.scope_id().with("row"),
+                    egui::Sense::click_and_drag(),
+                );
+                was_pressed |= row.is_pointer_button_down_on() || row.dragged() || row.clicked();
+            })
+        };
+        draw(&mut app, vec![]);
+        draw(&mut app, vec![]);
+        let [moved, pressed, _] = <[_; 3]>::try_from(click_at(pos2(898.0, 300.0))).unwrap();
+        draw(&mut app, vec![moved]);
+        let asked = draw(&mut app, vec![pressed]);
+        let east = ViewportCommand::BeginResize(ResizeDirection::East);
+        assert_eq!(asked, [east]);
+        let back = egui::Event::PointerMoved(pos2(400.0, 300.0));
+        draw(&mut app, vec![egui::Event::PointerGone]);
+        draw(&mut app, vec![back]);
+        assert!(!was_pressed);
+    }
+
+    #[test]
+    fn a_window_opened_with_its_bar_hidden_has_the_desktops() {
+        let dir = temp_dir();
+        save_images(&dir, 4, &["a.png"]);
+        let (mut app, ctx) = app_on(&dir);
+        app.config.own_title_bar = true;
+        let out = ctx.run_ui(Default::default(), |ui| {
+            app.draws_own_title(ui.ctx(), true, false)
+        });
+        let commands = &out.viewport_output[&egui::ViewportId::ROOT].commands;
+        assert!(commands.contains(&ViewportCommand::Decorations(true)));
     }
 
     #[test]
