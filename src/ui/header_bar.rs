@@ -20,9 +20,18 @@ pub(crate) struct OwnTitle {
     was_drawn: Option<bool>,
     /// The whole row, where the title bar lies.
     bar: Option<egui::Rect>,
+    /// Where the window's buttons were drawn last.
+    buttons: Vec<(WindowButton, egui::Rect)>,
     /// A point in the title, from when the desktop took the pointer to move the window until the
     /// next frame lets the title go: the real release never comes.
     given_away: Option<egui::Pos2>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum WindowButton {
+    Close,
+    Maximize,
+    Minimize,
 }
 
 impl crate::App {
@@ -39,21 +48,25 @@ impl crate::App {
                     self.menus_in_bar(ui, chosen);
                     return;
                 }
-                // The window's buttons first, so that a narrow window cuts off the others.
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    window_buttons(ui, chosen);
                     let whole = ui.available_rect_before_wrap();
-                    let mut room = whole;
-                    room.max.x -= LEAST_TITLE;
-                    let menus = egui::UiBuilder::new()
+                    // A narrow window cuts off the menus, never its own buttons. The menus are
+                    // drawn first, as Tab goes in the order drawn.
+                    let buttons = self.window.own_title().buttons.iter();
+                    let left = (buttons.map(|(_, at)| at.left())).fold(whole.right(), f32::min);
+                    let room = whole.with_max_x(left - LEAST_TITLE);
+                    let in_room = egui::UiBuilder::new()
                         .max_rect(room)
                         .layout(egui::Layout::left_to_right(egui::Align::Center));
-                    let menus = ui.scope_builder(menus, |ui| {
-                        ui.set_clip_rect(ui.clip_rect().intersect(room));
-                        self.menus_in_bar(ui, chosen);
-                    });
-                    let mut title = whole;
-                    title.min.x = menus.response.rect.right().min(room.right());
+                    let mut menus = ui.new_child(in_room);
+                    menus.set_clip_rect(ui.clip_rect().intersect(room));
+                    self.menus_in_bar(&mut menus, chosen);
+                    let menus = menus.min_rect();
+                    ui.set_min_height(menus.height());
+                    let buttons = window_buttons(ui, chosen);
+                    let mut title = ui.available_rect_before_wrap();
+                    title.min.x = menus.right().min(room.right());
+                    self.window.own_title().buttons = buttons;
                     self.title(ui, title);
                 });
             });
@@ -151,49 +164,94 @@ impl crate::App {
         if self.window.own_title().was_drawn != Some(true) || is_fullscreen {
             return;
         }
-        // A dialog's backdrop covers the title too, and a click there would close the dialog.
-        let bar = (self.window.own_title().bar).filter(|_| self.modal_open());
-        input.events.retain(|event| {
-            let egui::Event::PointerButton {
-                pos,
-                button: egui::PointerButton::Primary,
-                pressed: true,
-                ..
-            } = event
-            else {
+        let mut events = std::mem::take(&mut input.events);
+        // A click that is over already is no drag, and the desktop could wait for its release.
+        let released = events.iter().rposition(|event| is_primary(event, false));
+        let mut at = 0;
+        events.retain(|event| {
+            at += 1;
+            let egui::Event::PointerButton { pos, .. } = event else {
                 return true;
             };
+            if !is_primary(event, true) {
+                return true;
+            }
             let command = match resized_at(ctx, *pos) {
                 Some((direction, _)) => egui::ViewportCommand::BeginResize(direction),
-                None if bar.is_some_and(|bar| bar.contains(*pos)) => {
+                None if self.is_in_title_under_a_dialog(ctx, *pos) => {
+                    let mut buttons = self.window.own_title().buttons.iter();
+                    let pressed = buttons.rfind(|(_, at)| at.contains(*pos));
+                    if let Some(&(button, _)) = pressed {
+                        self.press_window_button(ctx, button);
+                        return false;
+                    }
                     egui::ViewportCommand::StartDrag
                 }
                 None => return true,
             };
-            ctx.send_viewport_cmd(command);
+            if released.is_none_or(|released| released < at) {
+                ctx.send_viewport_cmd(command);
+            }
             false
         });
+        input.events = events;
+    }
+
+    /// A dialog's backdrop covers the title and the window's buttons too, and a click there would
+    /// close the dialog. The dialog itself may be as high as the window.
+    fn is_in_title_under_a_dialog(&mut self, ctx: &egui::Context, pos: egui::Pos2) -> bool {
+        let is_in_dialog = || {
+            let dialog = ctx.memory(|m| m.area_rect(m.top_modal_layer()?.id));
+            dialog.is_some_and(|dialog| dialog.contains(pos))
+        };
+        let is_in_bar = (self.window.own_title().bar).is_some_and(|bar| bar.contains(pos));
+        is_in_bar && self.modal_open() && !is_in_dialog()
+    }
+
+    fn press_window_button(&mut self, ctx: &egui::Context, button: WindowButton) {
+        match button {
+            WindowButton::Close => self.ask_to_close(ctx),
+            WindowButton::Maximize => toggle_maximized(ctx),
+            WindowButton::Minimize => {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+            }
+        }
     }
 }
 
-fn window_buttons(ui: &mut egui::Ui, chosen: &mut Option<Action>) {
+fn is_primary(event: &egui::Event, is_press: bool) -> bool {
+    matches!(event, egui::Event::PointerButton { button: egui::PointerButton::Primary, pressed, .. }
+        if *pressed == is_press)
+}
+
+/// Returns where each was drawn.
+fn window_buttons(
+    ui: &mut egui::Ui,
+    chosen: &mut Option<Action>,
+) -> Vec<(WindowButton, egui::Rect)> {
     use theme::icon::{CLOSE, MINIMIZE, RESTORE, SQUARE};
+    let mut drawn = Vec::new();
+    let mut add = |ui: &mut egui::Ui, button, icon, name| {
+        let added = ui.scope(|ui| tool_button(ui, icon, &name, &name, false));
+        drawn.push((button, added.response.rect));
+        added.inner
+    };
     let close = Action::CloseWindow;
-    if tool_button(ui, CLOSE, &close.label(), &close.label(), false) {
+    if add(ui, WindowButton::Close, CLOSE, close.label()) {
         *chosen = Some(close);
     }
     let (icon, name) = match is_maximized(ui.ctx()) {
         true => (RESTORE, tr("Restore")),
         false => (SQUARE, tr("Maximize")),
     };
-    if tool_button(ui, icon, &name, &name, false) {
+    if add(ui, WindowButton::Maximize, icon, name) {
         toggle_maximized(ui.ctx());
     }
-    let name = tr("Minimize");
-    if tool_button(ui, MINIMIZE, &name, &name, false) {
+    if add(ui, WindowButton::Minimize, MINIMIZE, tr("Minimize")) {
         ui.ctx()
             .send_viewport_cmd(egui::ViewportCommand::Minimized(true));
     }
+    drawn
 }
 
 fn is_maximized(ctx: &egui::Context) -> bool {
@@ -234,7 +292,7 @@ fn edge_at(
 
 #[cfg(test)]
 mod tests {
-    use super::{EDGE, edge_at};
+    use super::{EDGE, WindowButton, edge_at};
     use crate::support::test_support::{
         app_on, click_at, middle_of, save_images, temp_dir, texts_drawn,
     };
@@ -337,7 +395,7 @@ mod tests {
         app: &mut crate::App,
         ctx: &egui::Context,
         events: Vec<egui::Event>,
-        mut content: impl FnMut(&mut egui::Ui),
+        mut content: impl FnMut(&mut crate::App, &mut egui::Ui),
     ) -> Vec<ViewportCommand> {
         let mut input = egui::RawInput {
             events,
@@ -351,13 +409,17 @@ mod tests {
         let out = ctx.run_ui(input, |ui| {
             app.draws_own_title(ui.ctx(), false, false);
             app.menu_bar(ui, &mut None);
-            content(ui);
+            content(app, ui);
         });
         let commands = &out.viewport_output[&egui::ViewportId::ROOT].commands;
         let asked = |c: &&ViewportCommand| {
             matches!(
                 c,
-                ViewportCommand::StartDrag | ViewportCommand::BeginResize(_)
+                ViewportCommand::StartDrag
+                    | ViewportCommand::BeginResize(_)
+                    | ViewportCommand::Maximized(_)
+                    | ViewportCommand::Minimized(_)
+                    | ViewportCommand::Close
             )
         };
         commands.iter().filter(asked).cloned().collect()
@@ -370,16 +432,16 @@ mod tests {
         let (mut app, ctx) = app_on(&dir);
         app.config.own_title_bar = true;
         let title = pos2(650.0, 12.0);
-        frame(&mut app, &ctx, vec![], |_| {});
+        frame(&mut app, &ctx, vec![], |_, _| {});
         for _ in 0..2 {
             let mut asked = Vec::new();
             let [moved, pressed, _] = <[_; 3]>::try_from(click_at(title)).unwrap();
             let further = egui::Event::PointerMoved(title + vec2(20.0, 9.0));
             for event in [moved, pressed, further, egui::Event::PointerGone] {
-                asked.extend(frame(&mut app, &ctx, vec![event], |_| {}));
+                asked.extend(frame(&mut app, &ctx, vec![event], |_, _| {}));
             }
             assert_eq!(asked, [ViewportCommand::StartDrag]);
-            frame(&mut app, &ctx, vec![], |_| {});
+            frame(&mut app, &ctx, vec![], |_, _| {});
             assert!(!ctx.input(|i| i.pointer.any_down()), "still held");
         }
     }
@@ -392,7 +454,7 @@ mod tests {
         app.config.own_title_bar = true;
         let mut was_pressed = false;
         let mut draw = |app: &mut crate::App, events| {
-            frame(app, &ctx, events, |ui| {
+            frame(app, &ctx, events, |_, ui| {
                 let whole = ui.max_rect();
                 let row = ui.interact(
                     whole,
@@ -413,6 +475,114 @@ mod tests {
         draw(&mut app, vec![egui::Event::PointerGone]);
         draw(&mut app, vec![back]);
         assert!(!was_pressed);
+    }
+
+    /// A dialog's backdrop covers the bar. Risk: the window can neither be closed nor moved while a
+    /// dialog is open, or a click in a dialog as high as the window moves the window.
+    #[test]
+    fn the_title_bar_works_under_a_dialog_and_not_through_it() {
+        let dir = temp_dir();
+        save_images(&dir, 4, &["a.png"]);
+        let (mut app, ctx) = app_on(&dir);
+        app.config.own_title_bar = true;
+        app.run(&ctx, Action::Rename);
+        let draw = |app: &mut crate::App, events| {
+            frame(app, &ctx, events, |app, ui| app.prompt_dialog(ui.ctx()))
+        };
+        (0..3).for_each(|_| drop(draw(&mut app, vec![])));
+        assert!(app.modal_open());
+        let press = |at| click_at(at)[..2].to_vec();
+        let places = app.window.own_title().buttons.clone();
+        for (button, command) in [
+            (WindowButton::Maximize, ViewportCommand::Maximized(true)),
+            (WindowButton::Minimize, ViewportCommand::Minimized(true)),
+            (WindowButton::Close, ViewportCommand::Close),
+        ] {
+            let at = places.iter().find(|(b, _)| *b == button).unwrap().1;
+            assert_eq!(draw(&mut app, press(at.center())), [command]);
+        }
+        let title = pos2(650.0, 12.0);
+        assert_eq!(draw(&mut app, press(title)), [ViewportCommand::StartDrag]);
+        draw(&mut app, vec![]);
+        assert!(app.modal_open(), "closed by a press on its backdrop");
+        // The bar reaches as far down as the dialog.
+        app.window.own_title().bar = Some(ctx.content_rect());
+        let dialog = ctx.memory(|m| m.area_rect(m.top_modal_layer().unwrap().id));
+        assert!(!app.is_in_title_under_a_dialog(&ctx, dialog.unwrap().center()));
+        assert!(app.is_in_title_under_a_dialog(&ctx, pos2(5.0, 595.0)));
+    }
+
+    /// Risk: the desktop waits for a release that has been, and the window hangs at the pointer.
+    #[test]
+    fn a_click_over_within_a_frame_moves_and_resizes_nothing() {
+        let dir = temp_dir();
+        save_images(&dir, 4, &["a.png"]);
+        let (mut app, ctx) = app_on(&dir);
+        app.config.own_title_bar = true;
+        (0..2).for_each(|_| drop(frame(&mut app, &ctx, vec![], |_, _| {})));
+        let edge = pos2(898.0, 300.0);
+        assert_eq!(frame(&mut app, &ctx, click_at(edge), |_, _| {}), []);
+        let resize = [ViewportCommand::BeginResize(ResizeDirection::East)];
+        // A release of the press before says nothing of this one.
+        let mut again = vec![click_at(edge).pop().unwrap()];
+        again.extend_from_slice(&click_at(edge)[..2]);
+        assert_eq!(frame(&mut app, &ctx, again, |_, _| {}), resize);
+    }
+
+    #[test]
+    fn a_double_click_on_the_title_maximizes() {
+        let dir = temp_dir();
+        save_images(&dir, 4, &["a.png"]);
+        let (mut app, ctx) = app_on(&dir);
+        app.config.own_title_bar = true;
+        (0..2).for_each(|_| drop(frame(&mut app, &ctx, vec![], |_, _| {})));
+        let mut asked = Vec::new();
+        for _ in 0..2 {
+            for event in click_at(pos2(650.0, 12.0)) {
+                asked.extend(frame(&mut app, &ctx, vec![event], |_, _| {}));
+            }
+        }
+        assert_eq!(asked, [ViewportCommand::Maximized(true)]);
+    }
+
+    /// GNOME on Wayland else leaves the window at the size it had with the other title bar.
+    #[test]
+    fn a_maximized_window_is_asked_to_fill_the_screen_in_its_new_frame() {
+        let dir = temp_dir();
+        save_images(&dir, 4, &["a.png"]);
+        let (mut app, ctx) = app_on(&dir);
+        for maximized in [false, true] {
+            app.window.own_title().was_drawn = Some(false);
+            app.config.own_title_bar = true;
+            let mut input = egui::RawInput::default();
+            let window = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+            window.maximized = Some(maximized);
+            let out = ctx.run_ui(input, |ui| app.draws_own_title(ui.ctx(), false, false));
+            let commands = &out.viewport_output[&egui::ViewportId::ROOT].commands;
+            let asked = commands.contains(&ViewportCommand::Maximized(true));
+            assert_eq!(asked, maximized);
+        }
+    }
+
+    #[test]
+    fn tab_comes_to_the_menus_before_the_windows_buttons() {
+        let dir = temp_dir();
+        save_images(&dir, 4, &["a.png"]);
+        let (mut app, ctx) = app_on(&dir);
+        app.config.own_title_bar = true;
+        (0..2).for_each(|_| drop(frame(&mut app, &ctx, vec![], |_, _| {})));
+        let tab = egui::Event::Key {
+            key: egui::Key::Tab,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(&mut app, &ctx, vec![tab], |_, _| {});
+        frame(&mut app, &ctx, vec![], |_, _| {});
+        let focused = ctx.memory(|m| m.focused()).expect("nothing focused");
+        let at = ctx.read_response(focused).unwrap().rect;
+        assert!(at.left() < 100.0, "{at:?}");
     }
 
     #[test]
