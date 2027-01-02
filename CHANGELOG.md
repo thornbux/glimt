@@ -13,6 +13,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - A tree on a slow share is no longer read more slowly while the image shown is one that cannot be decoded.
 - Another folder opened while a large one is read from a share ends that reading at once. It went on to the
   folder's end, and both waited for the same disk.
+- Glimt's own title bar: close, maximize and minimize work while a dialog is open, a dialog as high as the
+  window gets the clicks in it, and Tab comes to the menus before the window's buttons.
 
 ## [1.7.0] - 2027-01-02
 
