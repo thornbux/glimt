@@ -27,7 +27,7 @@ const TRIED_AGAIN_AT_LAST: Duration = Duration::from_secs(120);
 
 /// How long the walk waits for a folder, from when its reading began or, before that, from when
 /// the walk came to it, before others go before it, so that a tree read fast comes in order. It
-/// is longer than the second that a reader waits at most for an image before it begins.
+/// is longer than the second that a reader waits for an image on a share that answers fast.
 const HOLDS_OTHERS_FOR: Duration = Duration::from_millis(1500);
 
 /// What a reader read of a folder.

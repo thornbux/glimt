@@ -5197,8 +5197,8 @@ mod tests {
         let (mut app, ctx) = app_on(&dir);
         assert_eq!(app.list.files(), ["top.png"]);
         // On a share, with an image awaited, the walk waits a second between folders, so each
-        // folder comes in a part of its own.
-        crate::files::base::mounts::test_mount(&dir, Some("cifs"));
+        // folder comes in a part of its own. gvfs has one reader, which takes them in order.
+        crate::files::base::mounts::test_mount(&dir, Some("fuse.gvfsd-fuse"));
         app.config.slideshow_subfolders = true;
         app.config.slideshow_random = false;
         app.config.slideshow_delay = 3600;
@@ -5217,10 +5217,7 @@ mod tests {
         crate::files::base::mounts::test_mount(&dir, None);
         let names_of =
             |part: &[super::ListedName]| part.iter().map(|f| f.0.clone()).collect::<Vec<_>>();
-        // The two folders are read at the same time, and either may come first.
-        let mut parts_names: Vec<Vec<std::ffi::OsString>> =
-            parts.iter().map(|p| names_of(p)).collect();
-        parts_names.sort();
+        let parts_names: Vec<Vec<std::ffi::OsString>> = parts.iter().map(|p| names_of(p)).collect();
         for part in parts {
             app.take_listed_files(&ctx, part, false);
         }
