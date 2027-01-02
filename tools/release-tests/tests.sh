@@ -85,10 +85,10 @@ if [ "$(id -u)" = 0 ]; then
     # free loop device of the host never mounted.
     loop_mount() {
         local try dev
-        for try in 1 2 3 4 5; do
+        for try in {1..20}; do
             dev=$(losetup -f) && dev=${dev%% *} && { [ -e "$dev" ] || mknod "$dev" b 7 "${dev#/dev/loop}"; }
             mount -o loop${3:+,$3} "$1" "$2" 2>/dev/null && return
-            sleep 1
+            sleep 0.$((RANDOM % 9 + 1)) # not in step with the others
         done
     }
     if grep -q '^card=/mnt/[c]ard' "${SCRIPT:-/t/tests.sh}" \
