@@ -7,11 +7,12 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- With "Remember file lists for faster loading" on, a tree on a network share (mounted with cifs, NFS
-  or sshfs) is read once: what each folder holds is kept as soon as it is read, and a folder that has not changed is not
-  read again the next time, also when Glimt was closed midway. F5 reads every folder. A folder put in place
-  of another one with exactly the same modification time is seen only by F5, and a folder with a link in it
-  is always read.
+- With "Remember file lists for faster loading" on, a tree on a network share mounted with cifs (SMB), NFS or
+  sshfs is read once: what each folder holds is kept as soon as it is read, and a folder whose modification
+  time is the same is not read again the next time, also when Glimt was closed midway. F5 reads every folder.
+  It is needed to see a change on a share that does not give a changed folder a new time (such as an exFAT
+  disk shared by another computer), and a folder put in place of another one with exactly the same time. A
+  folder with a link in it is always read.
 - A large folder on a network share, opened without its subfolders, shows its images while it is read.
   Before, only a folder opened with its subfolders did.
 
