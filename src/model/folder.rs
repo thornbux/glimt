@@ -12,8 +12,8 @@ use crate::model::listing::{
     Rows, SortKey, Types, Unread, is_listed, walk,
 };
 use crate::model::listing_thread::{
-    FoldersReadAgain, Listed, ListedRows, Listing, ListingNumber, ListingReads, PartsFrom,
-    TreeKnown, TreeNames, TreePart,
+    FoldersReadAgain, Listed, ListedRows, Listing, ListingNumber, ListingReads, NothingFound,
+    PartsFrom, TreeKnown, TreeNames, TreePart, WhatWasListed,
 };
 use crate::model::saved_list;
 use crate::model::saved_list::{ListKey, SaveTicket, SavedListUse, SavesStopped};
@@ -1723,34 +1723,42 @@ impl crate::App {
         }
         // A part sent after the parts were taken above and before this answer is taken too, as only
         // the parts bring the new names of what is read again.
-        if matches!(listed.files, Ok(ListedRows::InParts(_))) {
+        let is_in_parts = |found: &WhatWasListed| matches!(found.rows, ListedRows::InParts(_));
+        if listed.found.as_ref().is_ok_and(is_in_parts) {
             self.receive_parts(ctx);
         }
         self.folder.subdirs_rx.clear();
         self.folder.part_rx.clear();
         // It was sent before this answer, and is not shown after it.
         self.folder.saved_rx.clear();
-        let Listed {
+        let Listed { found, read_in } = listed;
+        // The rest after the listing counts all that the window makes of it.
+        let listed_from = threads::now();
+        let WhatWasListed {
             dirs,
-            files,
+            rows,
             left_out,
             read,
             tree_names,
-            read_in,
-        } = listed;
-        // The rest after the listing counts all that the window makes of it.
-        let listed_from = threads::now();
+        } = match found {
+            Ok(found) => found,
+            Err(NothingFound::WholeNeeded) => {
+                self.folder.took_for_nothing = read_in;
+                return self.folder.relist_later();
+            }
+            Err(NothingFound::Unread(unread)) => return self.listing_failed(unread),
+        };
         // A folder that could not be read is told, and the list shown stays with its selection: a
         // share that failed for a moment must not empty it. A part left out keeps the files of it
         // that the list shows, and the rest is listed anew, as the part may stay unreadable. A
         // whole list that kept the list's order takes its keys from the list's own rows. When a
         // name of it has left the list since, the list stays as it is and the folder is read again.
-        let (rows, dirs, tree_read) = match files {
-            Ok(ListedRows::Rows(rows)) => {
+        let (rows, dirs, tree_read) = match rows {
+            ListedRows::Rows(rows) => {
                 let rows = self.with_shown_files_of_parts(rows, &left_out);
                 (Some(rows), dirs, ListRead::Whole)
             }
-            Ok(ListedRows::InListOrder(mut kept, mut not_shown)) => {
+            ListedRows::InListOrder(mut kept, mut not_shown) => {
                 // Those of a type unticked since have left the list's rows.
                 let types = self.shown_types();
                 if types != self.folder.listing_shows {
@@ -1764,7 +1772,7 @@ impl crate::App {
             }
             // Folders read again end as a whole listing does. They leave the rest of the tree as it
             // was read, so the tree counts as read whole only when it was before.
-            Ok(ListedRows::InParts(again)) => {
+            ListedRows::InParts(again) => {
                 let dirs = match again.folders.read.contains(Path::new("")) {
                     true => dirs,
                     false => self.folder.subdirs.clone(),
@@ -1772,11 +1780,6 @@ impl crate::App {
                 let rows = self.rows_with_folders_read_again(again, &left_out);
                 (rows, dirs, self.folder.tree_read_before)
             }
-            Ok(ListedRows::WholeNeeded) => {
-                self.folder.took_for_nothing = read_in;
-                return self.folder.relist_later();
-            }
-            Err(unread) => return self.listing_failed(unread),
         };
         self.folder.left_out = left_out.iter().map(|(path, _)| path.clone()).collect();
         self.folder.tree_names = tree_names;
@@ -3281,14 +3284,10 @@ mod tests {
         let watcher = generation.load(std::sync::atomic::Ordering::Relaxed);
         let (tx, rx) = mpsc::channel();
         app.folder.hold_listing(rx);
-        let failed = Err((dir.clone(), io::Error::other("the share failed")));
+        let failed = (dir.clone(), io::Error::other("the share failed"));
         let no_time = std::time::Duration::ZERO;
         let listed = super::Listed {
-            dirs: Vec::new(),
-            files: failed,
-            left_out: Vec::new(),
-            read: Vec::new(),
-            tree_names: Default::default(),
+            found: Err(super::NothingFound::Unread(failed)),
             read_in: no_time,
         };
         tx.send(listed).unwrap();
@@ -3314,14 +3313,10 @@ mod tests {
         app.write_sidecars(&ctx, "Keywords", files, |_, ()| Ok(()), |_, _| None);
         let (tx, rx) = mpsc::channel();
         app.folder.hold_listing(rx);
-        let failed = Err((dir.clone(), io::Error::other("the share failed")));
+        let failed = (dir.clone(), io::Error::other("the share failed"));
         let no_time = std::time::Duration::ZERO;
         let listed = super::Listed {
-            dirs: Vec::new(),
-            files: failed,
-            left_out: Vec::new(),
-            read: Vec::new(),
-            tree_names: Default::default(),
+            found: Err(super::NothingFound::Unread(failed)),
             read_in: no_time,
         };
         tx.send(listed).unwrap();
@@ -3342,11 +3337,10 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         app.folder.hold_listing(rx);
         let listed = super::Listed {
-            dirs: Vec::new(),
-            files: Err((dir.clone(), io::Error::other("the disk failed"))),
-            left_out: Vec::new(),
-            read: Vec::new(),
-            tree_names: Default::default(),
+            found: Err(super::NothingFound::Unread((
+                dir.clone(),
+                io::Error::other("the disk failed"),
+            ))),
             read_in: std::time::Duration::ZERO,
         };
         tx.send(listed).unwrap();
@@ -3444,19 +3438,21 @@ mod tests {
         app.folder.hold_listing(rx);
         let unread = (dir.join("sub"), io::Error::other("Permission denied"));
         let failed = super::Listed {
-            dirs: Vec::new(),
-            files: Ok(super::ListedRows::InParts(super::FoldersReadAgain {
-                folders: listing::ReadAlone {
-                    read: ["sub".into()].into(),
-                    ..Default::default()
-                },
-                names: Vec::new(),
-                keys: Vec::new(),
-                saved_as: None,
-            })),
-            left_out: vec![unread],
-            read: vec![(dir.clone(), Default::default())],
-            tree_names: Default::default(),
+            found: Ok(super::WhatWasListed {
+                dirs: Vec::new(),
+                rows: super::ListedRows::InParts(super::FoldersReadAgain {
+                    folders: listing::ReadAlone {
+                        read: ["sub".into()].into(),
+                        ..Default::default()
+                    },
+                    names: Vec::new(),
+                    keys: Vec::new(),
+                    saved_as: None,
+                }),
+                left_out: vec![unread],
+                read: vec![(dir.clone(), Default::default())],
+                tree_names: Default::default(),
+            }),
             read_in: std::time::Duration::ZERO,
         };
         tx.send(failed).unwrap();
@@ -3496,11 +3492,13 @@ mod tests {
             let (tx, rx) = mpsc::channel();
             app.folder.hold_listing(rx);
             let listed = super::Listed {
-                dirs: Vec::new(),
-                files: Ok(rows),
-                left_out: vec![(dir.join(part), io::Error::other("the share failed"))],
-                read: Vec::new(),
-                tree_names: Default::default(),
+                found: Ok(super::WhatWasListed {
+                    dirs: Vec::new(),
+                    rows,
+                    left_out: vec![(dir.join(part), io::Error::other("the share failed"))],
+                    read: Vec::new(),
+                    tree_names: Default::default(),
+                }),
                 read_in: std::time::Duration::ZERO,
             };
             tx.send(listed).unwrap();
@@ -4395,11 +4393,7 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         app.folder.hold_listing(rx);
         let needed = super::Listed {
-            dirs: Vec::new(),
-            files: Ok(super::ListedRows::WholeNeeded),
-            left_out: Vec::new(),
-            read: Vec::new(),
-            tree_names: Default::default(),
+            found: Err(super::NothingFound::WholeNeeded),
             read_in: Duration::from_secs(10),
         };
         tx.send(needed).unwrap();
@@ -5516,11 +5510,13 @@ mod tests {
         app.folder.hold_listing(rx);
         let a = vec![("a.png".into(), None)];
         tx.send(super::Listed {
-            dirs: Vec::new(),
-            files: Ok(super::ListedRows::Rows(super::Rows::unsorted(a))),
-            left_out: vec![(dir.join("sub"), io::Error::other("the share failed"))],
-            read: Vec::new(),
-            tree_names: Default::default(),
+            found: Ok(super::WhatWasListed {
+                dirs: Vec::new(),
+                rows: super::ListedRows::Rows(super::Rows::unsorted(a)),
+                left_out: vec![(dir.join("sub"), io::Error::other("the share failed"))],
+                read: Vec::new(),
+                tree_names: Default::default(),
+            }),
             read_in: std::time::Duration::ZERO,
         })
         .unwrap();
@@ -5577,14 +5573,16 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         app.folder.hold_listing(rx);
         tx.send(super::Listed {
-            dirs: Vec::new(),
-            files: Ok(super::ListedRows::Rows(super::Rows::unsorted(vec![(
-                "x/a.png".into(),
-                None,
-            )]))),
-            left_out: vec![(dir.join("y"), io::Error::other("the share failed"))],
-            read: Vec::new(),
-            tree_names: Default::default(),
+            found: Ok(super::WhatWasListed {
+                dirs: Vec::new(),
+                rows: super::ListedRows::Rows(super::Rows::unsorted(vec![(
+                    "x/a.png".into(),
+                    None,
+                )])),
+                left_out: vec![(dir.join("y"), io::Error::other("the share failed"))],
+                read: Vec::new(),
+                tree_names: Default::default(),
+            }),
             read_in: std::time::Duration::ZERO,
         })
         .unwrap();
@@ -6854,11 +6852,13 @@ mod tests {
         let key = |_, name: &OsString| sort_key_of(&dir, name, order.0);
         let rows = super::Rows::sorted(files, order, key);
         let listed = super::Listed {
-            dirs: Vec::new(),
-            files: Ok(super::ListedRows::Rows(rows)),
-            left_out,
-            read: Vec::new(),
-            tree_names: Default::default(),
+            found: Ok(super::WhatWasListed {
+                dirs: Vec::new(),
+                rows: super::ListedRows::Rows(rows),
+                left_out,
+                read: Vec::new(),
+                tree_names: Default::default(),
+            }),
             read_in: std::time::Duration::ZERO,
         };
         fed.listing.send(listed).unwrap();
@@ -7596,11 +7596,13 @@ mod tests {
                     };
                     if let Some(f) = fed.as_ref() {
                         let listed = super::Listed {
-                            dirs: Vec::new(),
-                            files: Ok(rows),
-                            left_out,
-                            read: Vec::new(),
-                            tree_names: Default::default(),
+                            found: Ok(super::WhatWasListed {
+                                dirs: Vec::new(),
+                                rows,
+                                left_out,
+                                read: Vec::new(),
+                                tree_names: Default::default(),
+                            }),
                             read_in: std::time::Duration::ZERO,
                         };
                         f.listing.send(listed).unwrap();

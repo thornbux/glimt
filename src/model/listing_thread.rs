@@ -37,15 +37,27 @@ pub(crate) struct TreePart {
 }
 
 pub(crate) struct Listed {
+    pub(super) found: Result<WhatWasListed, NothingFound>,
+    pub(super) read_in: Duration,
+}
+
+/// Why a listing brings nothing to take.
+pub(crate) enum NothingFound {
+    /// The folder could not be read.
+    Unread(Unread),
+    /// The whole tree has to be read instead of some of its folders.
+    WholeNeeded,
+}
+
+pub(crate) struct WhatWasListed {
     pub(super) dirs: Vec<PathBuf>,
-    pub(super) files: Result<ListedRows, Unread>,
-    /// The parts that could not be read and are left out of `files`.
+    pub(super) rows: ListedRows,
+    /// The parts that could not be read and are left out of `rows`.
     pub(super) left_out: Vec<Unread>,
     /// Each folder with what it was when it was read, for the folder watcher and for the next
     /// listing of some of them.
     pub(super) read: FoldersRead,
     pub(super) tree_names: TreeNames,
-    pub(super) read_in: Duration,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -148,8 +160,6 @@ pub(crate) enum ListedRows {
     InListOrder(Vec<ListedName>, listing::NotShown),
     /// Some folders were read again, and their parts brought the names new there.
     InParts(FoldersReadAgain),
-    /// The whole tree has to be read instead, and nothing is taken from this listing.
-    WholeNeeded,
 }
 
 /// By their names relative to the tree.
@@ -337,14 +347,13 @@ impl Listing {
         let rows = sent.sorted(files, known).with_not_shown(not_shown.into());
         // The sizes come after, so the list shows first.
         let paths: Vec<PathBuf> = rows.files().iter().map(|f| self.dir.join(f)).collect();
-        let listed = Listed {
+        let listed = self.listed(Ok(WhatWasListed {
             dirs: Vec::new(),
-            files: Ok(ListedRows::Rows(rows)),
+            rows: ListedRows::Rows(rows),
             left_out,
             read,
             tree_names: TreeNames::default(),
-            read_in: threads::now().saturating_duration_since(self.started),
-        };
+        }));
         if self.tx.send(listed).is_ok() {
             self.ctx.request_repaint();
             let sizes = (paths.into_iter()).filter_map(|p| file_size(&p));
@@ -355,16 +364,19 @@ impl Listing {
     /// Sends that the listing failed. The window keeps the list it shows, and watches no folder
     /// until it is listed again (`listing_failed`).
     fn send_unread(self, unread: Unread) {
-        let failed = Listed {
-            dirs: Vec::new(),
-            files: Err(unread),
-            left_out: Vec::new(),
-            read: Vec::new(),
-            tree_names: TreeNames::default(),
-            read_in: threads::now().saturating_duration_since(self.started),
-        };
-        if self.tx.send(failed).is_ok() {
+        self.send_nothing_found(NothingFound::Unread(unread));
+    }
+
+    fn send_nothing_found(self, why: NothingFound) {
+        if self.tx.send(self.listed(Err(why))).is_ok() {
             self.ctx.request_repaint();
+        }
+    }
+
+    fn listed(&self, found: Result<WhatWasListed, NothingFound>) -> Listed {
+        Listed {
+            found,
+            read_in: threads::now().saturating_duration_since(self.started),
         }
     }
 
@@ -446,14 +458,13 @@ impl Listing {
         if self.stop.load(Ordering::Relaxed) {
             return;
         }
-        let listed = Listed {
+        let listed = self.listed(Ok(WhatWasListed {
             dirs: Vec::new(),
-            files: Ok(ListedRows::Rows(rows)),
+            rows: ListedRows::Rows(rows),
             left_out,
             read: Vec::new(),
             tree_names: TreeNames::default(),
-            read_in: threads::now().saturating_duration_since(self.started),
-        };
+        }));
         if self.tx.send(listed).is_ok() {
             self.ctx.request_repaint();
             send_sizes(sizes.into_iter(), self.size_tx, &self.ctx);
@@ -539,20 +550,6 @@ impl Listing {
             .collect()
     }
 
-    fn send_whole_needed(self) {
-        let listed = Listed {
-            dirs: Vec::new(),
-            files: Ok(ListedRows::WholeNeeded),
-            left_out: Vec::new(),
-            read: Vec::new(),
-            tree_names: TreeNames::default(),
-            read_in: threads::now().saturating_duration_since(self.started),
-        };
-        if self.tx.send(listed).is_ok() {
-            self.ctx.request_repaint();
-        }
-    }
-
     /// Sends what the walk of some folders found as the last part, and then the listing as done,
     /// with every name of the folders. The list replaces the folders' names with what they hold
     /// now. The folders watched are those still in the tree, with the ones read again as they were
@@ -599,7 +596,7 @@ impl Listing {
                 .any(|to| !in_the_tree.contains(to) && !unread.contains(to))
         };
         if whole_needed {
-            return self.send_whole_needed();
+            return self.send_nothing_found(NothingFound::WholeNeeded);
         }
         // Sent whatever the time since the part before, and the listing waits until the window has
         // room, so that the list takes it before the listing ends.
@@ -619,19 +616,18 @@ impl Listing {
             has_link,
             ..names
         };
-        let listed = Listed {
+        let listed = self.listed(Ok(WhatWasListed {
             dirs,
-            files: Ok(ListedRows::InParts(FoldersReadAgain {
+            rows: ListedRows::InParts(FoldersReadAgain {
                 folders,
                 names: files,
                 keys,
                 saved_as,
-            })),
+            }),
             left_out,
             read: watched,
             tree_names,
-            read_in: threads::now().saturating_duration_since(self.started),
-        };
+        }));
         if self.tx.send(listed).is_ok() {
             self.ctx.request_repaint();
         }
@@ -664,7 +660,7 @@ impl Listing {
         let starts = match &self.reads {
             ListingReads::Whole => None,
             ListingReads::Folders(changed) => match self.folders_to_walk(changed) {
-                None => return self.send_whole_needed(),
+                None => return self.send_nothing_found(NothingFound::WholeNeeded),
                 starts => starts,
             },
         };
@@ -731,14 +727,13 @@ impl Listing {
             _ => None,
         };
         // The receiver is gone if another folder was opened meanwhile.
-        let listed = Listed {
+        let listed = self.listed(Ok(WhatWasListed {
             dirs,
-            files: Ok(rows),
+            rows,
             left_out,
             read,
             tree_names,
-            read_in: threads::now().saturating_duration_since(self.started),
-        };
+        }));
         if self.tx.send(listed).is_err() {
             return;
         }
