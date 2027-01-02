@@ -5,6 +5,18 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- With Include Subfolders on a share, Glimt finds out how many folders to read at once: two at first, and
+  more as long as the share then gives clearly more. On a server with one slow disk, where more did not help,
+  an image waits behind fewer reads; the tree itself is read no faster there. A line in the terminal tells
+  how many were read at once.
+
+### Fixed
+
+- A system that refuses another thread while a tree on a share is read makes the reading slower, and no
+  longer ends it with an error.
+
 ## [1.4.0] - 2027-01-01
 
 ### Changed
