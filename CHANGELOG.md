@@ -5,6 +5,14 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- An image or folder that a share could not be asked about, in a folder that could be read, stays in the
+  list and is told, and is read again at the next change. A link, for example, left the list with no word
+  while the share failed for a moment, and came back only at F5.
+- After a listing that failed, another sort order no longer lets an edit of the image opened by name be saved
+  without the check that it is still the same file.
+
 ## [1.6.0] - 2027-01-02
 
 ### Added
